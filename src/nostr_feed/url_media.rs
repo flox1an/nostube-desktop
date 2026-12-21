@@ -6,39 +6,222 @@ use url::Url;
 
 use super::search::http_client;
 use super::types::{VideoItem, VideoVariant};
-use super::{
-    IMGPROXY_BASE_URL, NON_BLOSSOM_THUMB_HOSTS, THUMB_MAX_HEIGHT, THUMB_MAX_WIDTH, VIDEO_EXTENSIONS,
-};
+use super::{IMGPROXY_BASE_URL, THUMB_MAX_HEIGHT, THUMB_MAX_WIDTH, VIDEO_EXTENSIONS};
 
 /// Builds an imgproxy URL that extracts a still frame from the video when the
-/// event carries no thumbnail image. Blossom hash-addressed videos use the
+/// event carries no usable thumbnail image. Blossom hash-addressed videos use the
 /// fixed preset route; everything else uses the unsigned directive route.
 pub fn video_frame_thumbnail_url(video: &VideoItem) -> Option<String> {
-    let video_url = select_extractable_video_url(video)?;
+    let (url, ext) = frame_source(video)?;
+    frame_url(&url, ext, &video.pubkey)
+}
 
-    if let Some((sha256, ext, host)) = parse_blossom_asset_url(video_url) {
-        let filename = match ext {
-            Some(ext) => format!("{sha256}.{ext}"),
-            None => sha256,
-        };
+fn frame_source(video: &VideoItem) -> Option<(String, &'static str)> {
+    let url = select_extractable_video_url(video)?;
+    let mime = video
+        .variants
+        .iter()
+        .find(|variant| variant.url == url)
+        .and_then(|variant| variant.mime_type.as_deref());
+    Some((url.to_owned(), video_extension_for_mime(mime)))
+}
+
+fn frame_url(url: &str, ext: &str, author: &str) -> Option<String> {
+    // The preset identifies videos by extension, including extensionless Blossom hashes.
+    if let Some((hash, None, host)) = parse_blossom_asset_url(url) {
+        return proxied_thumbnail_url(
+            &format!("https://{host}/{hash}.{ext}"),
+            author,
+            ImageKind::Video,
+        );
+    }
+    proxied_thumbnail_url(url, author, ImageKind::Video)
+}
+
+fn video_extension_for_mime(mime: Option<&str>) -> &'static str {
+    match mime.map(|m| m.trim().to_ascii_lowercase()).as_deref() {
+        Some("video/webm") => "webm",
+        Some("video/quicktime") => "mov",
+        Some("video/x-matroska") => "mkv",
+        _ => "mp4",
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum ImageKind {
+    Video,
+    Avatar,
+    Banner,
+    Poster,
+}
+
+impl ImageKind {
+    pub(crate) fn bounds(self) -> (u32, u32) {
+        match self {
+            Self::Video => (480, 560),
+            Self::Avatar => (128, 128),
+            Self::Banner => (1200, 300),
+            Self::Poster => (480, 270),
+        }
+    }
+
+    fn preset(self) -> &'static str {
+        match self {
+            Self::Avatar => "profile-avatar-v1",
+            Self::Banner => "embed-card-v1",
+            Self::Video | Self::Poster => "feed-preview-v1",
+        }
+    }
+}
+
+fn proxied_thumbnail_url(source_url: &str, author_pubkey: &str, kind: ImageKind) -> Option<String> {
+    if let Some((sha256, ext, host)) = parse_blossom_asset_url(source_url) {
+        let filename = crate::blossom::filename(&sha256, ext.as_deref());
+        let preset = kind.preset();
         let mut url = Url::parse(&format!(
-            "{IMGPROXY_BASE_URL}/v1/preset/feed-preview-v1/{filename}"
+            "{IMGPROXY_BASE_URL}/v1/preset/{preset}/{filename}"
         ))
         .ok()?;
         {
             let mut query = url.query_pairs_mut();
             query.append_pair("xs", &host);
-            if is_sha256_hex(&video.pubkey) {
-                query.append_pair("as", &video.pubkey);
+            if is_sha256_hex(author_pubkey) {
+                query.append_pair("as", author_pubkey);
             }
         }
         return Some(url.to_string());
     }
 
-    let encoded = utf8_percent_encode(video_url, NON_ALPHANUMERIC);
+    let (w, h) = if kind == ImageKind::Video {
+        (480, 480)
+    } else {
+        kind.bounds()
+    };
+    let encoded = utf8_percent_encode(source_url, NON_ALPHANUMERIC);
     Some(format!(
-        "{IMGPROXY_BASE_URL}/insecure/f:webp/q:82/rs:fit:480:480/plain/{encoded}"
+        "{IMGPROXY_BASE_URL}/insecure/f:webp/q:82/rs:fit:{w}:{h}/plain/{encoded}"
     ))
+}
+
+/// Key by the first usable event image, regardless of which fallback succeeds.
+/// A video without an image has no request at all when frame extraction is disabled.
+pub fn video_thumbnail_key(video: &VideoItem, use_proxy: bool) -> Option<String> {
+    video
+        .thumbnail_url
+        .iter()
+        .chain(&video.thumbnail_fallbacks)
+        .map(|url| url.trim())
+        .find(|url| allowed_image_url(url, use_proxy).is_some())
+        .map(str::to_owned)
+        .or_else(|| {
+            if use_proxy {
+                video_frame_thumbnail_url(video)
+            } else {
+                None
+            }
+        })
+}
+
+/// Only the event fields needed after layout. Build proxy and mirror URLs off the UI thread.
+pub(crate) struct ImageRequest {
+    author: String,
+    images: Vec<String>,
+    frame: Option<(String, &'static str)>,
+}
+
+impl ImageRequest {
+    pub(crate) fn single(url: &str, author: &str) -> Self {
+        Self {
+            author: author.to_owned(),
+            images: vec![url.to_owned()],
+            frame: None,
+        }
+    }
+
+    pub(crate) fn video(video: &VideoItem, use_proxy: bool) -> Self {
+        Self {
+            author: video.pubkey.clone(),
+            images: video
+                .thumbnail_url
+                .iter()
+                .chain(&video.thumbnail_fallbacks)
+                .cloned()
+                .collect(),
+            frame: if use_proxy { frame_source(video) } else { None },
+        }
+    }
+
+    pub(crate) fn candidates(
+        &self,
+        kind: ImageKind,
+        use_proxy: bool,
+        servers: &[String],
+    ) -> Vec<String> {
+        let mut out = image_candidates(
+            kind,
+            self.images.iter().map(String::as_str),
+            &self.author,
+            use_proxy,
+            servers,
+        );
+        if use_proxy
+            && let Some((url, ext)) = &self.frame
+            && let Some(frame) = frame_url(url, ext, &self.author)
+            && !out.contains(&frame)
+        {
+            out.push(frame);
+        }
+        out
+    }
+}
+
+fn is_image_proxy(url: &Url) -> bool {
+    url.host_str()
+        .is_some_and(|host| host.trim_end_matches('.') == "imgproxy.nostu.be")
+}
+
+fn allowed_image_url(raw: &str, use_proxy: bool) -> Option<Url> {
+    let url = Url::parse(raw).ok()?;
+    (matches!(url.scheme(), "http" | "https")
+        && url.has_host()
+        && (use_proxy || !is_image_proxy(&url)))
+    .then_some(url)
+}
+
+pub(super) fn image_candidates<'a>(
+    kind: ImageKind,
+    images: impl IntoIterator<Item = &'a str>,
+    author: &str,
+    use_proxy: bool,
+    blossom_servers: &[String],
+) -> Vec<String> {
+    let servers = normalize_blossom_servers(blossom_servers);
+    let mut out = Vec::new();
+    let mut push = |url: String| {
+        if !out.contains(&url) {
+            out.push(url);
+        }
+    };
+    for image in images {
+        let image = image.trim();
+        let Some(url) = allowed_image_url(image, use_proxy) else {
+            continue;
+        };
+        if is_image_proxy(&url) {
+            push(image.to_owned());
+            continue;
+        }
+        if use_proxy && let Some(proxied) = proxied_thumbnail_url(image, author, kind) {
+            push(proxied);
+        }
+        push(image.to_owned());
+        if let Some((hash, ext, _)) = parse_blossom_asset_url(image) {
+            for mirror in crate::blossom::mirrors(&servers, &hash, ext.as_deref()) {
+                push(mirror);
+            }
+        }
+    }
+    out
 }
 
 fn select_extractable_video_url(video: &VideoItem) -> Option<&str> {
@@ -68,40 +251,8 @@ fn is_extractable_video_url(raw: &str) -> bool {
 }
 
 fn parse_blossom_asset_url(raw_url: &str) -> Option<(String, Option<String>, String)> {
-    let parsed = Url::parse(raw_url).ok()?;
-    let host = parsed.host_str()?.to_ascii_lowercase();
-    if NON_BLOSSOM_THUMB_HOSTS
-        .iter()
-        .any(|blocked| host.contains(blocked))
-    {
-        return None;
-    }
-    let segment = parsed.path().trim_start_matches('/');
-    if segment.is_empty() || segment.contains('/') {
-        return None;
-    }
-    if let Some((stem, ext)) = segment.rsplit_once('.') {
-        let valid_ext = !ext.is_empty()
-            && ext.len() <= 10
-            && ext.bytes().all(|byte| byte.is_ascii_alphanumeric());
-        if is_sha256_hex(stem) && valid_ext {
-            return Some((
-                stem.to_ascii_lowercase(),
-                Some(ext.to_ascii_lowercase()),
-                host,
-            ));
-        }
-        return None;
-    }
-    is_sha256_hex(segment).then(|| (segment.to_ascii_lowercase(), None, host))
-}
-
-pub(super) fn normalize_blossom_servers(blossom_servers: &[String]) -> Vec<String> {
-    blossom_servers
-        .iter()
-        .map(|s| s.trim().trim_end_matches('/').to_string())
-        .filter(|s| !s.is_empty() && is_http_url(s))
-        .collect()
+    let blob = crate::blossom::parse(raw_url, crate::blossom::Purpose::Preview)?;
+    Some((blob.hash, blob.ext, blob.host))
 }
 
 /// Extracts `(pubkey_hex, relay_hints)` from an `npub1...` or `nprofile1...` string
@@ -131,6 +282,7 @@ pub async fn fetch_image_bgra(
     max_w: u32,
     max_h: u32,
     cache_enabled: bool,
+    use_proxy: bool,
 ) -> Result<(u32, u32, Vec<u8>)> {
     if !is_http_url(url) {
         bail!("image URL must be http or https: {url}");
@@ -139,8 +291,30 @@ pub async fn fetch_image_bgra(
         bail!("image dimensions must be greater than zero");
     }
 
+    // A raw event URL can redirect to the proxy even if the cascade excluded it.
+    let client = if use_proxy {
+        http_client()
+    } else {
+        if is_image_proxy(&Url::parse(url)?) {
+            bail!("image proxy disabled");
+        }
+        static DIRECT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+        DIRECT.get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(10))
+                .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                    if is_image_proxy(attempt.url()) || attempt.previous().len() >= 10 {
+                        attempt.error("image redirect blocked")
+                    } else {
+                        attempt.follow()
+                    }
+                }))
+                .build()
+                .expect("build direct image client")
+        })
+    };
     let bytes = crate::media_cache::MediaCache::global()
-        .fetch_image_bytes(http_client(), url, cache_enabled)
+        .fetch_image_bytes(client, url, cache_enabled)
         .await?;
 
     tokio::task::spawn_blocking(move || decode_image_bgra(&bytes, max_w, max_h))
@@ -152,7 +326,7 @@ pub async fn fetch_image_bgra(
 /// and converts pixel bytes from RGBA to BGRA (matching GPUI's RenderImage format).
 #[allow(dead_code)]
 pub async fn fetch_thumbnail_bgra(url: &str) -> Result<(u32, u32, Vec<u8>)> {
-    fetch_image_bgra(url, THUMB_MAX_WIDTH, THUMB_MAX_HEIGHT, true).await
+    fetch_image_bgra(url, THUMB_MAX_WIDTH, THUMB_MAX_HEIGHT, true, false).await
 }
 
 pub fn format_duration(secs: u64) -> String {
@@ -193,26 +367,11 @@ pub(super) fn short_pubkey(pubkey: &str) -> String {
     pubkey.chars().take(8).collect()
 }
 
-pub(super) fn is_sha256_hex(s: &str) -> bool {
-    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
-}
+pub(crate) use crate::blossom::{is_sha256_hex, normalize_blossom_servers};
 
 pub(super) fn extract_blossom_hash_and_ext(raw_url: &str) -> Option<(String, Option<String>)> {
-    let parsed = Url::parse(raw_url).ok()?;
-    let segment = parsed.path_segments()?.next_back()?;
-    if let Some((stem, ext)) = segment.rsplit_once('.') {
-        if is_sha256_hex(stem) {
-            let ext = ext.trim().to_ascii_lowercase();
-            let ext_opt =
-                (!ext.is_empty() && ext.bytes().all(|b| b.is_ascii_alphanumeric())).then_some(ext);
-            return Some((stem.to_ascii_lowercase(), ext_opt));
-        }
-        return None;
-    }
-    if is_sha256_hex(segment) {
-        return Some((segment.to_ascii_lowercase(), None));
-    }
-    None
+    let blob = crate::blossom::parse(raw_url, crate::blossom::Purpose::VideoHint)?;
+    Some((blob.hash, blob.ext))
 }
 
 fn extract_url_extension(raw_url: &str) -> Option<String> {
@@ -479,5 +638,50 @@ fn find_next_http_url(text: &str) -> Option<usize> {
         (Some(a), None) => Some(a),
         (None, Some(b)) => Some(b),
         (None, None) => None,
+    }
+}
+
+#[cfg(test)]
+mod parser_tests {
+    use super::*;
+    use crate::media_cache::parse_blossom_url;
+
+    #[test]
+    fn blossom_parser_policies() {
+        let hash = "AB".repeat(32);
+        for (prefix, suffix, disk, image, video) in [
+            (
+                "https://cdn.test/",
+                ".JPEG?x=1",
+                Some("jpg"),
+                Some("jpeg"),
+                Some("jpeg"),
+            ),
+            ("https://cdn.test/files/", ".mp4", None, None, Some("mp4")),
+            ("https://image.nostr.build/", ".png", None, None, None),
+            ("https://imgproxy.nostu.be/", ".png", None, None, None),
+            ("https://cdn.test/", ".bad-ext", Some(""), None, Some("")),
+            ("https://cdn.test/", ".webp/", Some("webp"), None, None),
+            ("ftp://cdn.test/", "", None, None, None),
+        ] {
+            let url = format!("{prefix}{hash}{suffix}");
+            let expected = |ext: &str| {
+                (
+                    hash.to_lowercase(),
+                    (!ext.is_empty()).then(|| ext.to_owned()),
+                )
+            };
+            assert_eq!(parse_blossom_url(&url), disk.map(expected), "{url}");
+            assert_eq!(
+                parse_blossom_asset_url(&url).map(|(h, e, _)| (h, e)),
+                image.map(expected),
+                "{url}"
+            );
+            assert_eq!(
+                extract_blossom_hash_and_ext(&url),
+                video.map(expected),
+                "{url}"
+            );
+        }
     }
 }

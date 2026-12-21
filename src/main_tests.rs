@@ -34,6 +34,7 @@ fn test_video(id: &str, kind: u16, dimensions: Option<&str>) -> VideoItem {
         author_profile: None,
         author_name: None,
         thumbnail_url: None,
+        thumbnail_fallbacks: Vec::new(),
         duration_secs: 0,
         published_at: 0,
         video_urls: vec!["https://cdn.example/v.mp4".to_string()],
@@ -83,6 +84,41 @@ fn portrait_orientation_prefers_dimensions_and_short_kind() {
 }
 
 #[test]
+fn parse_video_chapters_matches_web_rules() {
+    let desc = "\
+not a chapter
+00:00 - Intro
+01:30 Main topic
+00:70 Bad timestamp
+01:02:03 Deep dive
+00:00 Duplicate intro
+05:00 Past end";
+    assert_eq!(
+        parse_video_chapters(desc, Some(4000.0)),
+        vec![
+            (0, "Intro".to_string()),
+            (90, "Main topic".to_string()),
+            (300, "Past end".to_string()),
+            (3723, "Deep dive".to_string()),
+        ]
+    );
+    assert_eq!(
+        parse_video_chapters(desc, Some(120.0)),
+        vec![(0, "Intro".to_string()), (90, "Main topic".to_string())]
+    );
+}
+
+#[test]
+fn find_inline_timestamps_skips_url_ports() {
+    let text = "Check 2:15 and 1:02:03 now https://example.com:8080/x\n0:61 12:345";
+    let found: Vec<_> = find_inline_timestamps(text)
+        .into_iter()
+        .map(|(r, secs)| (&text[r], secs))
+        .collect();
+    assert_eq!(found, vec![("2:15", 135), ("1:02:03", 3723)]);
+}
+
+#[test]
 fn next_queue_item_advances_and_stops_at_end() {
     let videos = vec![test_video("a", 34235, None), test_video("b", 34235, None)];
     let (next, num, total) = next_queue_item(&videos, Some("a")).expect("next item");
@@ -90,4 +126,18 @@ fn next_queue_item_advances_and_stops_at_end() {
     assert_eq!((num, total), (2, 2));
     assert!(next_queue_item(&videos, Some("b")).is_none());
     assert!(next_queue_item(&videos, None).is_none());
+}
+
+#[test]
+fn relative_age_labels_in_both_languages() {
+    use crate::i18n::Language;
+    assert_eq!(relative_age(30, Language::En), "just now");
+    assert_eq!(relative_age(60, Language::En), "1 minute ago");
+    assert_eq!(relative_age(5 * 60, Language::De), "vor 5 Minuten");
+    assert_eq!(relative_age(3600, Language::De), "vor 1 Stunde");
+    assert_eq!(relative_age(2 * 86_400, Language::En), "2 days ago");
+    assert_eq!(relative_age(14 * 86_400, Language::De), "vor 2 Wochen");
+    assert_eq!(relative_age(65 * 86_400, Language::En), "2 months ago");
+    assert_eq!(relative_age(400 * 86_400, Language::De), "vor 1 Jahr");
+    assert_eq!(relative_time_label(0, Language::En), None);
 }

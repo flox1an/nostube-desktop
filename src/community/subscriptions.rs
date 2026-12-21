@@ -290,6 +290,7 @@ fn merge_duplicate_item(existing: &mut VideoItem, candidate: VideoItem) {
         }
         if winner.thumbnail_url.is_none() {
             winner.thumbnail_url = existing.thumbnail_url.clone();
+            winner.thumbnail_fallbacks = existing.thumbnail_fallbacks.clone();
         }
         *existing = winner;
     } else {
@@ -307,6 +308,7 @@ fn merge_duplicate_item(existing: &mut VideoItem, candidate: VideoItem) {
         }
         if existing.thumbnail_url.is_none() {
             existing.thumbnail_url = candidate.thumbnail_url;
+            existing.thumbnail_fallbacks = candidate.thumbnail_fallbacks;
         }
     }
 }
@@ -335,6 +337,7 @@ mod tests {
             author_profile: None,
             author_name: None,
             thumbnail_url: None,
+            thumbnail_fallbacks: Vec::new(),
             duration_secs: 120,
             published_at,
             video_urls: vec![format!("https://cdn.example/{id}.mp4")],

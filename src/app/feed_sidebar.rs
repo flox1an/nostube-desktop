@@ -30,7 +30,12 @@ impl NosTubeApp {
 
         let current_id = self.selected_video.as_ref().map(|v| v.id.as_str());
         let mut rows = Vec::with_capacity(self.videos.len());
-        for (idx, video) in self.videos.iter().enumerate() {
+        for (idx, video) in self
+            .videos
+            .iter()
+            .filter(|v| !self.is_muted_video(v))
+            .enumerate()
+        {
             let is_current = current_id == Some(video.id.as_str());
             rows.push(self.render_compact_video_row(
                 "feed-row",
@@ -202,9 +207,7 @@ impl NosTubeApp {
                     .overflow_y_scroll()
                     .track_scroll(&self.feed_scroll_handle)
                     .on_scroll(cx.listener(|this, _, _, cx| {
-                        let max_y = this.feed_scroll_handle.max_offset().y;
-                        let offset_y = this.feed_scroll_handle.offset().y;
-                        if max_y > px(0.0) && (-offset_y) + px(220.0) >= max_y {
+                        if wants_next_page(&this.feed_scroll_handle) {
                             this.load_more_videos(cx);
                         }
                     }))

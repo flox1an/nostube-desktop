@@ -207,6 +207,7 @@ pub(crate) fn video_page(
 pub async fn search_videos(
     query: &str,
     limit: usize,
+    offset: usize,
     options: &SearchOptions,
     safety: &SearchSafety,
     blossom_servers: &[String],
@@ -220,6 +221,9 @@ pub async fn search_videos(
         ("q", query.to_string()),
         ("limit", limit.clamp(1, 100).to_string()),
     ];
+    if offset > 0 {
+        params.push(("offset", offset.to_string()));
+    }
     params.extend(search_query_params(options, safety));
     let hide_nsfw = normalize_nsfw_filter(&safety.nsfw_filter) == "hide";
     fetch_search_items(&endpoint, &params, hide_nsfw, blossom_servers).await
@@ -229,6 +233,7 @@ pub async fn search_videos(
 pub async fn fetch_tag_videos(
     tag: &str,
     limit: usize,
+    offset: usize,
     options: &SearchOptions,
     safety: &SearchSafety,
     blossom_servers: &[String],
@@ -240,6 +245,9 @@ pub async fn fetch_tag_videos(
     let endpoint = format!("{SEARCH_SERVICE_URL}/api/tags");
     let mut params: Vec<(&str, String)> =
         vec![("t", tag), ("limit", limit.clamp(1, 100).to_string())];
+    if offset > 0 {
+        params.push(("offset", offset.to_string()));
+    }
     params.extend(search_query_params(options, safety));
     let hide_nsfw = normalize_nsfw_filter(&safety.nsfw_filter) == "hide";
     fetch_search_items(&endpoint, &params, hide_nsfw, blossom_servers).await
@@ -457,15 +465,14 @@ pub(super) fn map_related_hit(
         && !normalized_blossom_servers.is_empty()
         && let Some((sha256, ext)) = resolve_blossom_hash_and_ext(&primary_variant, None)
     {
-        for server in normalized_blossom_servers {
-            let candidate = format!("{server}/{sha256}.{ext}");
+        for candidate in crate::blossom::mirrors(normalized_blossom_servers, &sha256, Some(&ext)) {
             if seen_urls.insert(candidate.clone()) {
                 video_urls.push(candidate);
             }
         }
     }
 
-    let thumbnail_url = hit
+    let mut thumbnail_candidates = hit
         .thumbnail_variants
         .iter()
         .flat_map(|variant| {
@@ -474,8 +481,16 @@ pub(super) fn map_related_hit(
         })
         .chain(hit.images.iter().map(String::as_str))
         .map(str::trim)
-        .find(|url| !url.is_empty() && is_http_url(url))
-        .map(ToOwned::to_owned);
+        .filter(|url| !url.is_empty() && is_http_url(url))
+        .fold(Vec::<String>::new(), |mut acc, url| {
+            if !acc.iter().any(|seen| seen == url) {
+                acc.push(url.to_owned());
+            }
+            acc
+        })
+        .into_iter();
+    let thumbnail_url = thumbnail_candidates.next();
+    let thumbnail_fallbacks: Vec<String> = thumbnail_candidates.collect();
 
     let title = {
         let trimmed = hit.title.trim();
@@ -506,6 +521,7 @@ pub(super) fn map_related_hit(
         author_profile: None,
         author_name: None,
         thumbnail_url,
+        thumbnail_fallbacks,
         duration_secs,
         published_at: normalize_published_at(hit.published_at, hit.created_at),
         video_urls,
@@ -617,6 +633,7 @@ pub(super) fn map_search_hit(
         .map(str::trim)
         .filter(|url| !url.is_empty() && is_http_url(url))
         .map(ToOwned::to_owned);
+    let thumbnail_fallbacks = Vec::new();
     let mime_type = hit
         .mime_type
         .as_deref()
@@ -648,8 +665,7 @@ pub(super) fn map_search_hit(
         && !normalized_blossom_servers.is_empty()
         && let Some((sha256, ext)) = resolve_blossom_hash_and_ext(&primary_variant, None)
     {
-        for server in normalized_blossom_servers {
-            let candidate = format!("{server}/{sha256}.{ext}");
+        for candidate in crate::blossom::mirrors(normalized_blossom_servers, &sha256, Some(&ext)) {
             if seen_urls.insert(candidate.clone()) {
                 video_urls.push(candidate);
             }
@@ -697,6 +713,7 @@ pub(super) fn map_search_hit(
         author_profile: None,
         author_name: None,
         thumbnail_url,
+        thumbnail_fallbacks,
         duration_secs,
         published_at: normalize_published_at(hit.published_at, hit.created_at),
         video_urls,

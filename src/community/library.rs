@@ -400,6 +400,7 @@ mod tests {
             author_profile: None,
             author_name: None,
             thumbnail_url: None,
+            thumbnail_fallbacks: Vec::new(),
             duration_secs: 120,
             published_at: 0,
             video_urls: vec![format!("https://example.com/{id}.mp4")],

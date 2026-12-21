@@ -10,7 +10,9 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::Semaphore;
 use url::Url;
 
-const HASH_LEN: usize = 64;
+#[cfg(test)]
+use crate::blossom::is_non_blossom_host;
+pub(crate) use crate::blossom::normalize_extension;
 const MAX_CONCURRENT_VIDEO_DOWNLOADS: usize = 2;
 const DEFAULT_MAX_CACHE_BYTES: u64 = 2048 * 1024 * 1024;
 
@@ -613,53 +615,9 @@ pub fn classify_url(raw_url: &str) -> CacheTarget {
     }
 }
 
-/// Servers that look like Blossom servers (64-hex filenames) but resize/re-encode
-/// content, so the SHA-256 in the URL does not match the returned bytes.
-pub const NON_BLOSSOM_SERVERS: &[&str] = &[
-    "video.nostr.build",
-    "image.nostr.build",
-    "pfp.nostr.build",
-    "cdn.nostrcheck.me",
-    "imgproxy.nostu.be",
-];
-
-pub fn is_non_blossom_host(host: &str) -> bool {
-    let lower = host.to_ascii_lowercase();
-    NON_BLOSSOM_SERVERS
-        .iter()
-        .any(|server| lower.contains(server))
-}
-
-/// Extracts `(lowercase_sha256, optional_ext)` if the URL is from a real Blossom
-/// server and served at the root path (`/<sha256>` or `/<sha256>.<ext>`).
 pub fn parse_blossom_url(raw_url: &str) -> Option<(String, Option<String>)> {
-    let parsed = Url::parse(raw_url.trim()).ok()?;
-    if !matches!(parsed.scheme(), "http" | "https") {
-        return None;
-    }
-    if parsed.host_str().is_some_and(is_non_blossom_host) {
-        return None;
-    }
-    let path = parsed.path();
-    if path.starts_with("/v1/") || path.starts_with("/insecure/") || path.starts_with("/thumb/") {
-        return None;
-    }
-    // Per the Blossom spec, blobs live directly at `/<sha256>[.<ext>]`.
-    let mut segments = parsed.path_segments()?.filter(|seg| !seg.is_empty());
-    let segment = segments.next()?;
-    if segments.next().is_some() {
-        return None;
-    }
-    if let Some((stem, ext)) = segment.rsplit_once('.') {
-        if is_sha256_hex(stem) {
-            return Some((stem.to_ascii_lowercase(), normalize_extension(ext)));
-        }
-        return None;
-    }
-    if is_sha256_hex(segment) {
-        return Some((segment.to_ascii_lowercase(), None));
-    }
-    None
+    let blob = crate::blossom::parse(raw_url, crate::blossom::Purpose::Disk)?;
+    Some((blob.hash, blob.ext))
 }
 
 pub fn is_cacheable_video_url(raw_url: &str) -> bool {
@@ -701,10 +659,6 @@ fn fan_out(hex_hash: &str) -> (&str, &str) {
     (&hex_hash[..1], &hex_hash[1..2])
 }
 
-fn is_sha256_hex(s: &str) -> bool {
-    s.len() == HASH_LEN && s.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
 fn sha256_hex(data: &[u8]) -> String {
     let digest = Sha256::digest(data);
     hex_encode(&digest)
@@ -725,17 +679,6 @@ fn extract_url_extension(raw_url: &str) -> Option<String> {
     let segment = parsed.path_segments()?.rev().find(|s| !s.is_empty())?;
     let (_, ext) = segment.rsplit_once('.')?;
     normalize_extension(ext)
-}
-
-pub(crate) fn normalize_extension(ext: &str) -> Option<String> {
-    let clean = ext.trim().trim_start_matches('.').to_ascii_lowercase();
-    if clean.is_empty() || clean.len() > 10 || !clean.bytes().all(|b| b.is_ascii_alphanumeric()) {
-        return None;
-    }
-    if clean == "jpeg" {
-        return Some("jpg".to_string());
-    }
-    Some(clean)
 }
 
 fn ext_from_content_type(content_type: Option<&str>) -> Option<&'static str> {

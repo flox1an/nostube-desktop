@@ -20,6 +20,33 @@ pub(crate) fn bgra_to_render_image(
     )])))
 }
 
+/// Produces a strongly blurred copy of `src` by downscaling and applying a Gaussian blur.
+/// Channel-independent filtering preserves GPUI's BGRA byte order.
+pub(crate) fn blur_render_image(src: &RenderImage) -> Option<Arc<RenderImage>> {
+    let bytes = src.as_bytes(0)?;
+    let size = src.size(0);
+    let w = u32::try_from(size.width.0).ok()?;
+    let h = u32::try_from(size.height.0).ok()?;
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let img = image::RgbaImage::from_raw(w, h, bytes.to_vec())?;
+    let target_w = 32u32.min(w).max(1);
+    let target_h = ((h as f32 / w as f32) * target_w as f32)
+        .round()
+        .clamp(1.0, 32.0) as u32;
+    let small = image::imageops::resize(
+        &img,
+        target_w,
+        target_h,
+        image::imageops::FilterType::Triangle,
+    );
+    let blurred = image::imageops::blur(&small, 1.8);
+    Some(Arc::new(RenderImage::new(smallvec![image::Frame::new(
+        blurred
+    )])))
+}
+
 pub(crate) fn truncate_chars(text: &str, max_chars: usize) -> String {
     let trimmed = text.trim();
     if trimmed.chars().count() <= max_chars {
@@ -95,20 +122,204 @@ pub(crate) fn video_kind_label(kind: u16, lang: Language) -> &'static str {
     }
 }
 
-pub(crate) fn is_short_video(video: &VideoItem) -> bool {
-    matches!(video.kind, 22 | 34236)
+fn parse_ts_digits(raw: &str) -> Option<u64> {
+    let mut parts = raw.split(':');
+    let first = parts.next()?;
+    let second = parts.next()?;
+    let third = parts.next();
+    if parts.next().is_some() {
+        return None;
+    }
+    let (h, m, s) = match third {
+        Some(sec) => {
+            if !(1..=2).contains(&first.len()) || !(1..=2).contains(&second.len()) || sec.len() != 2
+            {
+                return None;
+            }
+            (
+                first.parse::<u64>().ok()?,
+                second.parse::<u64>().ok()?,
+                sec.parse::<u64>().ok()?,
+            )
+        }
+        None => {
+            if !(1..=2).contains(&first.len()) || second.len() != 2 {
+                return None;
+            }
+            (0, first.parse::<u64>().ok()?, second.parse::<u64>().ok()?)
+        }
+    };
+    if m > 59 || s > 59 {
+        return None;
+    }
+    Some(h * 3600 + m * 60 + s)
 }
 
-pub(crate) fn video_thumbnail_source(video: &VideoItem) -> Option<String> {
-    if let Some(url) = video
-        .thumbnail_url
-        .as_deref()
-        .map(str::trim)
-        .filter(|url| !url.is_empty())
-    {
-        return Some(url.to_string());
+/// Parses a YouTube-style chapter line like `01:23 - Intro` or `1:02:03 Chapter`.
+fn parse_chapter_line(line: &str) -> Option<(u64, String)> {
+    let trimmed = line.trim_start();
+    let ts_end = trimmed
+        .bytes()
+        .take_while(|b| b.is_ascii_digit() || *b == b':')
+        .count();
+    if ts_end == 0 {
+        return None;
     }
-    nostr_feed::video_frame_thumbnail_url(video)
+    let ts_raw = &trimmed[..ts_end];
+    let secs = parse_ts_digits(ts_raw)?;
+    let rest = &trimmed[ts_end..];
+    // Require separator whitespace or `-`/`–`/`—`/`|`/`:`.
+    let mut chars = rest.chars();
+    let first = chars.next()?;
+    let after_sep = if matches!(first, ' ' | '\t') {
+        rest.trim_start()
+    } else if matches!(first, '-' | '–' | '—' | '|' | ':') {
+        chars.as_str().trim_start()
+    } else {
+        return None;
+    };
+    // Strip optional repeated separator after spaces (`00:00 - Title`).
+    let title = after_sep
+        .strip_prefix(['-', '–', '—', '|', ':'])
+        .map(str::trim_start)
+        .unwrap_or(after_sep)
+        .trim();
+    if title.is_empty() {
+        return None;
+    }
+    Some((secs, title.to_string()))
+}
+
+/// Extracts sorted, deduplicated chapters from a video description
+/// (matches `parseVideoChapters` in `nostube` web).
+pub(crate) fn parse_video_chapters(description: &str, duration: Option<f64>) -> Vec<(u64, String)> {
+    let mut chapters = std::collections::BTreeMap::<u64, String>::new();
+    for line in description.lines() {
+        let Some((secs, title)) = parse_chapter_line(line) else {
+            continue;
+        };
+        if let Some(dur) = duration
+            && dur > 0.0
+            && (secs as f64) >= dur
+        {
+            continue;
+        }
+        chapters.entry(secs).or_insert(title);
+    }
+    chapters.into_iter().collect()
+}
+
+/// Byte ranges and seconds of inline `m:ss` / `h:mm:ss` timestamps in `text`
+/// (mirrors `renderTimestamps` in `nostube` web; skips URL ports like `host:8080`).
+pub(crate) fn find_inline_timestamps(text: &str) -> Vec<(std::ops::Range<usize>, u64)> {
+    let mut out = Vec::new();
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if !bytes[i].is_ascii_digit() {
+            i += 1;
+            continue;
+        }
+        let mut end = i;
+        while end < bytes.len() && (bytes[end].is_ascii_digit() || bytes[end] == b':') {
+            end += 1;
+        }
+        let prev_ok = i == 0
+            || !matches!(bytes[i - 1], b'0'..=b'9' | b'a'..=b'z' | b'A'..=b'Z' | b':' | b'/' | b'.');
+        let next_ok = end == bytes.len() || !(bytes[end].is_ascii_alphanumeric());
+        if prev_ok
+            && next_ok
+            && let Some(secs) = parse_ts_digits(&text[i..end])
+        {
+            out.push((i..end, secs));
+        }
+        i = end;
+    }
+    out
+}
+
+/// Appends the videos from `incoming` that are not already in `existing` (same event id,
+/// or same `pubkey:identifier` address).
+pub(crate) fn append_new_videos(existing: &mut Vec<VideoItem>, incoming: Vec<VideoItem>) {
+    fn address(video: &VideoItem) -> Option<String> {
+        video
+            .identifier
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .map(|id| format!("{}:{id}", video.pubkey))
+    }
+    let mut ids: HashSet<String> = existing.iter().map(|v| v.id.clone()).collect();
+    let mut addrs: HashSet<String> = existing.iter().filter_map(address).collect();
+    for video in incoming {
+        let addr = address(&video);
+        if ids.contains(&video.id) || addr.as_ref().is_some_and(|a| addrs.contains(a)) {
+            continue;
+        }
+        ids.insert(video.id.clone());
+        addrs.extend(addr);
+        existing.push(video);
+    }
+}
+
+/// Fetches the next page of a video list local-relay first, so scrolling never waits on
+/// the network when the local relay already has older videos: the local page is sent at
+/// once, then `remote` (a relay fetch that ingests into the local relay) runs in the
+/// background to backfill this range and the pages after it. Only when the local relay
+/// has nothing older does the caller wait for `remote`.
+pub(crate) async fn next_page_local_first(
+    kinds: &[u16],
+    until: Option<u64>,
+    blossom_servers: &[String],
+    hide_nsfw: bool,
+    daily_grouping: bool,
+    remote: impl std::future::Future<Output = anyhow::Result<nostr_feed::VideoPage>>,
+    tx: oneshot::Sender<anyhow::Result<nostr_feed::VideoPage>>,
+) {
+    let mut filter = nostr_sdk::prelude::Filter::new()
+        .kinds(
+            kinds
+                .iter()
+                .copied()
+                .map(nostr_sdk::prelude::Kind::from_u16),
+        )
+        .limit((FETCH_VIDEO_LIMIT * 8).clamp(200, 400));
+    if let Some(ts) = until {
+        filter = filter.until(nostr_sdk::prelude::Timestamp::from(ts));
+    }
+    let events = local_relay::cached(filter).await;
+    let local = nostr_feed::video_page(
+        &events,
+        FETCH_VIDEO_LIMIT,
+        until,
+        blossom_servers,
+        hide_nsfw,
+        daily_grouping,
+    );
+    if !local.videos.is_empty() {
+        // The local relay running low says nothing about the relays: keep paging.
+        let _ = tx.send(Ok(nostr_feed::VideoPage {
+            exhausted: false,
+            ..local
+        }));
+        let _ = remote.await;
+        return;
+    }
+    let _ = tx.send(remote.await);
+}
+
+/// Whether a scrolling list should fetch its next page: it is scrolled to within 220px of
+/// the bottom, or its content does not fill the viewport at all (no scroll event would
+/// ever fire then). False until the list has been laid out once.
+pub(crate) fn wants_next_page(handle: &ScrollHandle) -> bool {
+    if handle.bounds().size.height <= px(0.0) {
+        return false;
+    }
+    let max_y = handle.max_offset().y;
+    max_y <= px(0.0) || -handle.offset().y + px(220.0) >= max_y
+}
+
+pub(crate) fn is_short_video(video: &VideoItem) -> bool {
+    matches!(video.kind, 22 | 34236)
 }
 
 pub(crate) fn parse_dimensions(raw: &str) -> Option<(u32, u32)> {
@@ -147,29 +358,36 @@ pub(crate) fn video_warning_text(video: &VideoItem) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
-pub(crate) fn video_badge(video: &VideoItem) -> Option<(String, bool)> {
-    if video.variants.iter().any(|v| v.is_hls) {
-        return Some(("HLS".to_string(), true));
+/// "5 minutes ago" style age of a publish timestamp (unix seconds), like nostube web.
+/// None for unknown (0) timestamps.
+pub(crate) fn relative_time_label(published_at: u64, lang: Language) -> Option<String> {
+    if published_at == 0 {
+        return None;
     }
-    if let Some(q) = video
-        .variants
-        .iter()
-        .find_map(|v| v.quality.as_deref())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        return Some((q.to_string(), false));
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    Some(relative_age(now.saturating_sub(published_at), lang))
+}
+
+pub(crate) fn relative_age(secs: u64, lang: Language) -> String {
+    const MIN: u64 = 60;
+    const HOUR: u64 = 60 * MIN;
+    const DAY: u64 = 24 * HOUR;
+    let (n, de_one, de_many, en) = match secs {
+        s if s < MIN => return tr(lang, "time.just_now").to_string(),
+        s if s < HOUR => (s / MIN, "Minute", "Minuten", "minute"),
+        s if s < DAY => (s / HOUR, "Stunde", "Stunden", "hour"),
+        s if s < 7 * DAY => (s / DAY, "Tag", "Tagen", "day"),
+        s if s < 30 * DAY => (s / (7 * DAY), "Woche", "Wochen", "week"),
+        s if s < 365 * DAY => (s / (30 * DAY), "Monat", "Monaten", "month"),
+        s => (s / (365 * DAY), "Jahr", "Jahren", "year"),
+    };
+    match lang {
+        Language::De => format!("vor {n} {}", if n == 1 { de_one } else { de_many }),
+        Language::En => format!("{n} {en}{} ago", if n == 1 { "" } else { "s" }),
     }
-    if let Some(dim) = video
-        .variants
-        .iter()
-        .find_map(|v| v.dimensions.as_deref())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        return Some((dim.to_string(), false));
-    }
-    None
 }
 
 pub(crate) fn video_format_label(
@@ -319,6 +537,7 @@ pub(crate) fn adhoc_video_from_url(raw_url: String) -> VideoItem {
         author_profile: None,
         author_name: host_name,
         thumbnail_url: None,
+        thumbnail_fallbacks: Vec::new(),
         duration_secs: 0,
         published_at: 0,
         video_urls: vec![raw_url.clone()],
@@ -356,7 +575,7 @@ pub(crate) fn playback_state_changed(old: &PlaybackState, new: &PlaybackState) -
 
 pub(crate) fn render_avatar(
     key: &str,
-    image: Option<Arc<RenderImage>>,
+    image: ImageSlot,
     name: &str,
     size_px: f32,
     text_lg: bool,
@@ -374,7 +593,8 @@ pub(crate) fn render_avatar(
         .flex()
         .items_center()
         .justify_center()
-        .child(if let Some(img_data) = image {
+        .children(image.observer)
+        .child(if let Some(img_data) = image.loaded {
             img(img_data)
                 .size_full()
                 .object_fit(ObjectFit::Cover)

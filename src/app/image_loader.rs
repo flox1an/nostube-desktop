@@ -1,57 +1,214 @@
 use crate::*;
+use nostr_feed::ImageRequest;
+use std::cell::RefCell;
+use tokio::sync::watch;
+
+const IMAGE_BUDGET_BYTES: usize = 128 * 1024 * 1024;
+
+/// Budget for a proxied attempt that still has a fallback behind it: a cold image-proxy
+/// miss usually answers within a second, so a slower proxy should not hold up the raw URL.
+const PROXY_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(5);
+
+type DecodedImage = (u32, u32, Vec<u8>);
+
+/// Tries `urls` in order and returns the first image that downloads and decodes.
+/// Each attempt takes its own `semaphore` permit, so one slow cascade cannot hold a
+/// download slot for all of its fallbacks.
+async fn fetch_first_image(
+    urls: &[String],
+    max_w: u32,
+    max_h: u32,
+    cache_thumbnails: bool,
+    use_proxy: bool,
+    semaphore: &Semaphore,
+) -> Option<DecodedImage> {
+    for (idx, url) in urls.iter().enumerate() {
+        let Ok(_permit) = semaphore.acquire().await else {
+            return None;
+        };
+        let fetch = nostr_feed::fetch_image_bgra(url, max_w, max_h, cache_thumbnails, use_proxy);
+        let has_fallback = idx + 1 < urls.len();
+        let fetched = if has_fallback && url.starts_with(nostr_feed::IMGPROXY_BASE_URL) {
+            tokio::time::timeout(PROXY_ATTEMPT_TIMEOUT, fetch)
+                .await
+                .ok()
+                .and_then(Result::ok)
+        } else {
+            fetch.await.ok()
+        };
+        if fetched.is_some() {
+            return fetched;
+        }
+    }
+    None
+}
+
+type ImageKey = (ImageKind, String);
+type Cache = image_cache::ImageCache<ImageKey, Arc<RenderImage>, ImageRequest>;
+pub(crate) type ImageResult = (u64, ImageKey, Option<DecodedImage>);
+
+pub(crate) struct Images {
+    cache: Rc<RefCell<Cache>>,
+    blurred: RefCell<HashMap<String, (std::sync::Weak<RenderImage>, Arc<RenderImage>)>>,
+    generation: watch::Sender<u64>,
+}
+
+impl Default for Images {
+    fn default() -> Self {
+        Self {
+            cache: Rc::new(RefCell::new(Cache::new(IMAGE_BUDGET_BYTES))),
+            blurred: RefCell::new(HashMap::new()),
+            generation: watch::channel(0).0,
+        }
+    }
+}
+
+impl Images {
+    pub(crate) fn begin_frame(&self) {
+        self.cache.borrow_mut().begin_frame();
+    }
+
+    pub(crate) fn settings_changed(&self, sources_changed: bool) {
+        let mut cache = self.cache.borrow_mut();
+        cache.clear_failures();
+        if sources_changed {
+            self.generation.send_modify(|g| *g += 1);
+            cache.cancel_requests();
+            self.blurred.borrow_mut().clear();
+        }
+    }
+
+    fn blurred_copy(&self, key: &str, original: &Arc<RenderImage>) -> Arc<RenderImage> {
+        let weak = Arc::downgrade(original);
+        if let Some((cached_src, cached_blur)) = self.blurred.borrow().get(key)
+            && cached_src.ptr_eq(&weak)
+        {
+            return cached_blur.clone();
+        }
+        let blurred = blur_render_image(original).unwrap_or_else(|| original.clone());
+        let mut map = self.blurred.borrow_mut();
+        map.retain(|_, (src, _)| src.strong_count() > 0);
+        map.insert(key.to_owned(), (weak, blurred.clone()));
+        blurred
+    }
+
+    fn slot(&self, key: ImageKey, source: impl FnOnce() -> ImageRequest) -> ImageSlot {
+        let cache = self.cache.borrow();
+        let loaded = cache.peek(&key);
+        let request = cache.can_request(&key, Instant::now()).then(source);
+        if loaded.is_none() && request.is_none() {
+            return ImageSlot::default();
+        }
+        // GPUI lays out the entire grid. The clip is known only after layout.
+        let images = self.cache.clone();
+        let observer = canvas(
+            move |bounds, window, _| {
+                if bounds.intersects(&window.content_mask().bounds) {
+                    let cache = images.borrow();
+                    if let Some(request) = request {
+                        cache.request(key, Instant::now(), || request);
+                    } else {
+                        cache.get(&key);
+                    }
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
+        .into_any_element();
+        ImageSlot {
+            loaded,
+            observer: Some(observer),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct ImageSlot {
+    pub(crate) loaded: Option<Arc<RenderImage>>,
+    pub(crate) observer: Option<AnyElement>,
+}
 
 impl NosTubeApp {
+    pub(crate) fn image(&self, kind: ImageKind, url: Option<&str>, author: &str) -> ImageSlot {
+        let Some(url) = url.map(str::trim).filter(|s| !s.is_empty()) else {
+            return ImageSlot::default();
+        };
+        self.images
+            .slot((kind, url.to_owned()), || ImageRequest::single(url, author))
+    }
+
+    pub(crate) fn video_thumbnail_image(&self, video: &VideoItem) -> ImageSlot {
+        let Some(key) = nostr_feed::video_thumbnail_key(video, self.settings.use_image_proxy)
+        else {
+            return ImageSlot::default();
+        };
+        let mut slot = self.images.slot((ImageKind::Video, key.clone()), || {
+            ImageRequest::video(video, self.settings.use_image_proxy)
+        });
+        if self.settings.nsfw_filter == NsfwFilter::Warning
+            && self.video_nsfw_warning(video).is_some()
+            && let Some(loaded) = slot.loaded.as_ref()
+        {
+            slot.loaded = Some(self.images.blurred_copy(&key, loaded));
+        }
+        slot
+    }
+
+    pub(crate) fn poll_images(&mut self) -> bool {
+        let mut cache = self.images.cache.borrow_mut();
+        for (key, request) in cache.take_requests() {
+            let servers = self.settings.active_blossom_servers();
+            let tx = self.image_result_tx.clone();
+            let semaphore = self.image_semaphore.clone();
+            let disk = self.settings.cache_thumbnails;
+            let proxy = self.settings.use_image_proxy;
+            let mut changes = self.images.generation.subscribe();
+            let generation = *changes.borrow();
+            self.runtime.spawn(async move {
+                let (w, h) = key.0.bounds();
+                let urls = request.candidates(key.0, proxy, &servers);
+                tokio::select! {
+                    biased;
+                    _ = changes.changed() => {}
+                    result = fetch_first_image(&urls, w, h, disk, proxy, &semaphore) => {
+                        let _ = tx.send((generation, key, result));
+                    }
+                }
+            });
+        }
+        // A protected working set can shrink without another download completing.
+        let evicted = cache.evict_over_budget();
+        let changed = !evicted.is_empty();
+        self.stale_frames.extend(evicted);
+        cache.take_due_retry(Instant::now()) || changed
+    }
+
     pub(crate) fn start_image_receiver(
         &mut self,
-        mut rx: mpsc::UnboundedReceiver<(String, Option<(u32, u32, Vec<u8>)>)>,
+        mut rx: mpsc::UnboundedReceiver<ImageResult>,
         cx: &mut Context<Self>,
     ) {
         self._image_task = Some(cx.spawn(async move |this, cx| {
-            while let Some((url, payload)) = rx.recv().await {
+            while let Some((generation, key, payload)) = rx.recv().await {
                 let updated = this.update(cx, |this, cx| {
-                    this.loading_thumbnails.remove(&url);
-                    if let Some((w, h, bgra)) = payload {
-                        if let Some(render_img) = bgra_to_render_image(w, h, bgra) {
-                            this.proxy_thumbnail_retries.remove(&url);
-                            this.thumbnails.insert(url, render_img);
-                            cx.notify();
-                        }
+                    if generation != *this.images.generation.borrow() {
                         return;
                     }
-                    // Image-proxy video frame generation is rate limited (video misses
-                    // per minute). Retry failed proxy thumbnails with backoff instead of
-                    // leaving every card past the burst empty.
-                    if url.starts_with(nostr_feed::IMGPROXY_BASE_URL) {
-                        let attempts = this.proxy_thumbnail_retries.entry(url.clone()).or_insert(0);
-                        if *attempts < 3 {
-                            *attempts += 1;
-                            let delay = Duration::from_secs(match *attempts {
-                                1 => 15,
-                                2 => 30,
-                                _ => 60,
-                            });
-                            this.loading_thumbnails.insert(url.clone());
-                            let tx = this.image_result_tx.clone();
-                            let semaphore = this.image_semaphore.clone();
-                            let cache_thumbnails = this.settings.cache_thumbnails;
-                            let retry_url = url;
-                            this.runtime.spawn(async move {
-                                tokio::time::sleep(delay).await;
-                                let Ok(_permit) = semaphore.acquire_owned().await else {
-                                    let _ = tx.send((retry_url, None));
-                                    return;
-                                };
-                                let fetched = nostr_feed::fetch_image_bgra(
-                                    &retry_url,
-                                    480,
-                                    560,
-                                    cache_thumbnails,
-                                )
-                                .await
-                                .ok();
-                                let _ = tx.send((retry_url, fetched));
-                            });
-                        }
+                    let image = payload.and_then(|(w, h, pixels)| {
+                        let bytes = pixels.len();
+                        bgra_to_render_image(w, h, pixels).map(|image| (image, bytes))
+                    });
+                    let loaded = image.is_some();
+                    let evicted = this
+                        .images
+                        .cache
+                        .borrow_mut()
+                        .finish(key, image, Instant::now());
+                    this.stale_frames.extend(evicted);
+                    if loaded {
+                        cx.notify();
                     }
                 });
                 if updated.is_err() {
@@ -60,62 +217,34 @@ impl NosTubeApp {
             }
         }));
     }
+}
 
-    pub(crate) fn enqueue_image(&mut self, url: &str, max_w: u32, max_h: u32) {
-        let trimmed = url.trim();
-        if trimmed.is_empty()
-            || self.thumbnails.contains_key(trimmed)
-            || !self.loading_thumbnails.insert(trimmed.to_string())
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn size_classes_are_independent_and_source_changes_cancel_old_requests() {
+        let images = Images::default();
+        let now = Instant::now();
+        let avatar = (ImageKind::Avatar, "same".to_string());
+        let banner = (ImageKind::Banner, "same".to_string());
+        let mut generation = images.generation.subscribe();
         {
-            return;
+            let mut cache = images.cache.borrow_mut();
+            for key in [&avatar, &banner, &avatar] {
+                cache.request(key.clone(), now, || ImageRequest::single(&key.1, ""));
+            }
+            assert_eq!(cache.take_requests().len(), 2);
+            cache.finish(avatar.clone(), None, now);
+            assert!(!cache.can_request(&avatar, now));
         }
-        let url_owned = trimmed.to_string();
-        let tx = self.image_result_tx.clone();
-        let semaphore = self.image_semaphore.clone();
-        let cache_thumbnails = self.settings.cache_thumbnails;
-        self.runtime.spawn(async move {
-            let Ok(_permit) = semaphore.acquire_owned().await else {
-                let _ = tx.send((url_owned, None));
-                return;
-            };
-            let fetched = nostr_feed::fetch_image_bgra(&url_owned, max_w, max_h, cache_thumbnails)
-                .await
-                .ok();
-            let _ = tx.send((url_owned, fetched));
-        });
-    }
-
-    pub(crate) fn enqueue_video_thumbnails(&mut self, videos: &[VideoItem]) {
-        for profile in videos.iter().filter_map(|v| v.author_profile.as_ref()) {
-            self.remember_profile(profile.clone());
-        }
-        let urls: Vec<String> = videos.iter().filter_map(video_thumbnail_source).collect();
-        for url in urls {
-            // One bounding box handles both orientations: landscape thumbs stay 480x270,
-            // portrait thumbs keep their full height up to 560px.
-            self.enqueue_image(&url, 480, 560);
-        }
-    }
-
-    pub(crate) fn video_thumbnail_image(&self, video: &VideoItem) -> Option<Arc<RenderImage>> {
-        let url = video_thumbnail_source(video)?;
-        self.thumbnails.get(url.trim()).cloned()
-    }
-
-    pub(crate) fn enqueue_author_media(&mut self, catalog: &AuthorCatalog) {
-        self.remember_profile(Arc::new(catalog.profile.clone()));
-        if let Some(banner) = catalog.profile.banner.clone() {
-            self.enqueue_image(&banner, 1200, 300);
-        }
-        self.enqueue_video_thumbnails(&catalog.videos);
-        self.enqueue_video_thumbnails(&catalog.shorts);
-        let playlist_imgs: Vec<String> = catalog
-            .playlists
-            .iter()
-            .filter_map(|p| p.image.clone())
-            .collect();
-        for url in playlist_imgs {
-            self.enqueue_image(&url, 480, 270);
-        }
+        images.settings_changed(false);
+        assert!(images.cache.borrow().can_request(&avatar, now));
+        assert!(!images.cache.borrow().can_request(&banner, now));
+        assert!(!generation.has_changed().unwrap());
+        images.settings_changed(true);
+        assert_eq!(*generation.borrow_and_update(), 1);
+        assert!(images.cache.borrow().can_request(&banner, now));
     }
 }

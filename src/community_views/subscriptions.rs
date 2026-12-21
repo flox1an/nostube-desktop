@@ -62,8 +62,6 @@ impl NosTubeApp {
                             },
                             &this.community.moderation_policy,
                         );
-                        let visible = this.community.subscriptions.items.clone();
-                        this.enqueue_video_thumbnails(&visible);
                     }
                     Err(err) => {
                         this.community.subscriptions.apply_if_current(
@@ -131,7 +129,14 @@ impl NosTubeApp {
         let queue = ActiveQueue::Related {
             videos: self.community.subscriptions.items.clone(),
         };
-        for (idx, video) in self.community.subscriptions.items.iter().enumerate() {
+        for (idx, video) in self
+            .community
+            .subscriptions
+            .items
+            .iter()
+            .filter(|v| !self.is_muted_video(v))
+            .enumerate()
+        {
             let is_current = self
                 .selected_video
                 .as_ref()

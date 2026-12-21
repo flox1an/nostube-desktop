@@ -10,6 +10,41 @@ pub struct TextEditBuffer {
     undo_stack: Vec<(String, usize, Option<usize>)>,
 }
 
+/// One key press, as seen by a text input.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TextKey<'a> {
+    pub key: &'a str,
+    pub key_char: Option<&'a str>,
+    /// Cmd on macOS, Ctrl elsewhere.
+    pub cmd: bool,
+    pub shift: bool,
+    pub alt: bool,
+    /// Clipboard text, read by the caller for Cmd/Ctrl+V.
+    pub clipboard: Option<&'a str>,
+}
+
+/// What a text input should do after a key press.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextKeyOutcome {
+    /// The key changed text, caret, or selection (or was swallowed): re-render.
+    Edited,
+    /// Enter in a single-line input, or Cmd/Ctrl+Enter in a multi-line one.
+    Submit,
+    /// Escape: the caller unfocuses the input.
+    Cancel,
+    /// Not a text-editing key (e.g. an unknown Cmd shortcut): let the caller handle it.
+    Ignored,
+}
+
+/// Input behavior shared by every text input in the app.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TextInputOptions {
+    /// Plain Enter inserts a newline instead of submitting.
+    pub multiline: bool,
+    /// Maximum length in characters; further typing and paste is cut off.
+    pub max_chars: Option<usize>,
+}
+
 impl TextEditBuffer {
     pub fn new() -> Self {
         Self::default()
@@ -29,6 +64,85 @@ impl TextEditBuffer {
         self.cursor = self.text.len();
         self.anchor = None;
         self.undo_stack.clear();
+    }
+
+    /// Replaces the whole text from code (search prefill, clearing after submit, ...).
+    /// The caret moves to the end and undo history starts over.
+    pub fn set_text(&mut self, next: &str) {
+        self.text = next.to_string();
+        self.cursor = self.text.len();
+        self.anchor = None;
+        self.undo_stack.clear();
+    }
+
+    /// Applies one key press with the standard editing shortcuts: arrows (Alt = word,
+    /// Cmd/Ctrl = line start/end, Shift extends), Home/End, Backspace/Delete, Cmd/Ctrl+A/Z/V.
+    pub fn handle_key(&mut self, key: &TextKey, opts: TextInputOptions) -> TextKeyOutcome {
+        let shift = key.shift;
+        if key.key == "escape" {
+            return TextKeyOutcome::Cancel;
+        }
+        if key.key == "enter" && (key.cmd || !opts.multiline) {
+            return TextKeyOutcome::Submit;
+        }
+        if key.cmd {
+            match key.key {
+                "a" => self.select_all(),
+                "z" => {
+                    self.undo();
+                }
+                "v" => match key.clipboard {
+                    Some(pasted) => self.insert_limited(pasted, opts),
+                    None => return TextKeyOutcome::Ignored,
+                },
+                "left" => self.move_home(shift),
+                "right" => self.move_end(shift),
+                "backspace" => {
+                    self.move_home(true);
+                    self.backspace();
+                }
+                _ => return TextKeyOutcome::Ignored,
+            }
+            return TextKeyOutcome::Edited;
+        }
+        match key.key {
+            "left" if key.alt => self.move_word_left(shift),
+            "right" if key.alt => self.move_word_right(shift),
+            "left" => self.move_left(shift),
+            "right" => self.move_right(shift),
+            "home" => self.move_home(shift),
+            "end" => self.move_end(shift),
+            "backspace" => self.backspace(),
+            "delete" => self.delete(),
+            "space" => self.insert_limited(" ", opts),
+            "enter" => self.insert_limited("\n", opts),
+            _ => match key.key_char.filter(|ch| !ch.chars().any(char::is_control)) {
+                Some(ch) if !ch.is_empty() => self.insert_limited(ch, opts),
+                _ => return TextKeyOutcome::Ignored,
+            },
+        }
+        TextKeyOutcome::Edited
+    }
+
+    /// Inserts `s` over the selection, flattening newlines for single-line inputs and
+    /// cutting it to fit `max_chars`.
+    fn insert_limited(&mut self, s: &str, opts: TextInputOptions) {
+        let flattened;
+        let mut s = s;
+        if !opts.multiline && s.contains(['\n', '\r']) {
+            flattened = s.replace("\r\n", " ").replace(['\n', '\r'], " ");
+            s = &flattened;
+        }
+        if let Some(max) = opts.max_chars {
+            let selected = self
+                .selection_range()
+                .map_or(0, |(a, b)| self.text[a..b].chars().count());
+            let room = max.saturating_sub(self.text.chars().count() - selected);
+            if let Some((cut, _)) = s.char_indices().nth(room) {
+                s = &s[..cut];
+            }
+        }
+        self.insert_str(s);
     }
 
     pub fn selection_range(&self) -> Option<(usize, usize)> {
@@ -271,6 +385,79 @@ impl TextEditBuffer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn key(name: &str) -> TextKey<'_> {
+        TextKey {
+            key: name,
+            key_char: Some(name),
+            ..TextKey::default()
+        }
+    }
+
+    #[test]
+    fn handle_key_single_line_enter_submits_and_paste_is_flattened() {
+        let mut buf = TextEditBuffer::new();
+        let opts = TextInputOptions::default();
+        assert_eq!(buf.handle_key(&key("a"), opts), TextKeyOutcome::Edited);
+        assert_eq!(buf.handle_key(&key("enter"), opts), TextKeyOutcome::Submit);
+        let paste = TextKey {
+            key: "v",
+            cmd: true,
+            clipboard: Some("b\nc"),
+            ..TextKey::default()
+        };
+        assert_eq!(buf.handle_key(&paste, opts), TextKeyOutcome::Edited);
+        assert_eq!(buf.text, "ab c");
+        assert_eq!(buf.handle_key(&key("escape"), opts), TextKeyOutcome::Cancel);
+    }
+
+    #[test]
+    fn handle_key_multiline_enter_inserts_newline_and_cmd_enter_submits() {
+        let mut buf = TextEditBuffer::new();
+        let opts = TextInputOptions {
+            multiline: true,
+            max_chars: None,
+        };
+        buf.handle_key(&key("a"), opts);
+        assert_eq!(buf.handle_key(&key("enter"), opts), TextKeyOutcome::Edited);
+        assert_eq!(buf.text, "a\n");
+        let cmd_enter = TextKey {
+            key: "enter",
+            cmd: true,
+            ..TextKey::default()
+        };
+        assert_eq!(buf.handle_key(&cmd_enter, opts), TextKeyOutcome::Submit);
+    }
+
+    #[test]
+    fn handle_key_respects_max_chars_and_editing_keys() {
+        let mut buf = TextEditBuffer::new();
+        let opts = TextInputOptions {
+            multiline: false,
+            max_chars: Some(4),
+        };
+        let paste = TextKey {
+            key: "v",
+            cmd: true,
+            clipboard: Some("äbcdef"),
+            ..TextKey::default()
+        };
+        buf.handle_key(&paste, opts);
+        assert_eq!(buf.text, "äbcd");
+        buf.handle_key(&key("x"), opts);
+        assert_eq!(buf.text, "äbcd");
+        buf.handle_key(&key("left"), opts);
+        buf.handle_key(&key("backspace"), opts);
+        assert_eq!(buf.text, "äbd");
+        buf.handle_key(&key("x"), opts);
+        assert_eq!(buf.text, "äbxd");
+        let unknown = TextKey {
+            key: "k",
+            cmd: true,
+            ..TextKey::default()
+        };
+        assert_eq!(buf.handle_key(&unknown, opts), TextKeyOutcome::Ignored);
+    }
 
     #[test]
     fn mid_string_edit_selection_replace_and_undo() {

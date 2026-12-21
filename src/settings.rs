@@ -45,8 +45,8 @@ pub struct BlossomEntry {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SearchMode {
-    #[default]
     Online,
+    #[default]
     Offline,
 }
 
@@ -58,6 +58,13 @@ pub struct AppSettings {
     pub language: Language,
     pub nsfw_filter: NsfwFilter,
     pub search_mode: SearchMode,
+    /// Route thumbnails through the Nostube image proxy (smaller WebP previews, author
+    /// Blossom lookup, still frames for videos without a thumbnail). Off = only relays
+    /// and Blossom servers are contacted for images.
+    pub use_image_proxy: bool,
+    /// macOS: size the main window to the playing video's aspect ratio and keep that
+    /// ratio while resizing ("Lock player size to video").
+    pub lock_player_size_to_video: bool,
     pub preset_pubkey: Option<String>,
     pub daily_grouping: bool,
     pub auto_advance_playlists: bool,
@@ -73,9 +80,11 @@ impl Default for AppSettings {
         Self {
             relays: Self::default_relays(),
             blossom_servers: Self::default_blossom_servers(),
-            language: Language::De,
+            language: Language::En,
             nsfw_filter: NsfwFilter::Hide,
-            search_mode: SearchMode::Online,
+            search_mode: SearchMode::Offline,
+            use_image_proxy: false,
+            lock_player_size_to_video: false,
             preset_pubkey: None,
             daily_grouping: true,
             auto_advance_playlists: true,
@@ -224,7 +233,7 @@ mod tests {
         let s = AppSettings::default();
         assert_eq!(s.relays, AppSettings::default_relays());
         assert_eq!(s.blossom_servers, AppSettings::default_blossom_servers());
-        assert_eq!(s.language, Language::De);
+        assert_eq!(s.language, Language::En);
         assert_eq!(s.nsfw_filter, NsfwFilter::Hide);
         assert_eq!(s.preset_pubkey, None);
         assert!(s.daily_grouping);
@@ -380,7 +389,9 @@ mod tests {
     #[test]
     fn json_round_trip_preserves_all_fields() {
         let original = AppSettings {
-            search_mode: SearchMode::Offline,
+            search_mode: SearchMode::Online,
+            use_image_proxy: true,
+            lock_player_size_to_video: true,
             relays: vec![
                 RelayEntry {
                     url: "wss://custom.relay".to_string(),
@@ -395,7 +406,7 @@ mod tests {
                 url: "https://custom.blossom".to_string(),
                 enabled: true,
             }],
-            language: Language::En,
+            language: Language::De,
             nsfw_filter: NsfwFilter::Show,
             preset_pubkey: Some("abcdef".to_string()),
             daily_grouping: false,
@@ -415,6 +426,11 @@ mod tests {
         assert_eq!(decoded.language, original.language);
         assert_eq!(decoded.nsfw_filter, original.nsfw_filter);
         assert_eq!(decoded.search_mode, original.search_mode);
+        assert_eq!(decoded.use_image_proxy, original.use_image_proxy);
+        assert_eq!(
+            decoded.lock_player_size_to_video,
+            original.lock_player_size_to_video
+        );
         assert_eq!(decoded.preset_pubkey, original.preset_pubkey);
         assert_eq!(decoded.daily_grouping, original.daily_grouping);
         assert_eq!(
@@ -436,7 +452,7 @@ mod tests {
             empty.blossom_servers,
             AppSettings::default_blossom_servers()
         );
-        assert_eq!(empty.language, Language::De);
+        assert_eq!(empty.language, Language::En);
         assert_eq!(empty.nsfw_filter, NsfwFilter::Hide);
         assert_eq!(empty.preset_pubkey, None);
         assert!(empty.daily_grouping);
@@ -444,6 +460,8 @@ mod tests {
         assert!(empty.auto_advance_related);
         assert_eq!(empty.default_volume, DEFAULT_VOLUME);
         assert!(empty.cache_thumbnails);
+        assert!(!empty.use_image_proxy);
+        assert!(!empty.lock_player_size_to_video);
         assert!(empty.cache_videos);
         assert_eq!(empty.max_cache_size_mb, 2048);
 
@@ -453,13 +471,14 @@ mod tests {
             "default_volume": 55.0
         }"#;
         let legacy: AppSettings = serde_json::from_str(legacy_json).expect("legacy json");
-        assert_eq!(legacy.language, Language::De);
+        assert_eq!(legacy.language, Language::En);
         assert_eq!(legacy.nsfw_filter, NsfwFilter::Show);
         assert!(!legacy.daily_grouping);
         assert!(legacy.auto_advance_playlists);
         assert!(legacy.auto_advance_related);
         assert_eq!(legacy.default_volume, 55.0);
         assert!(legacy.cache_thumbnails);
+        assert!(!legacy.use_image_proxy);
         assert!(legacy.cache_videos);
         assert_eq!(legacy.max_cache_size_mb, 2048);
     }
@@ -504,8 +523,8 @@ mod tests {
 
     #[test]
     fn search_mode_default_and_serde_round_trip() {
-        assert_eq!(SearchMode::default(), SearchMode::Online);
-        assert_eq!(AppSettings::default().search_mode, SearchMode::Online);
+        assert_eq!(SearchMode::default(), SearchMode::Offline);
+        assert_eq!(AppSettings::default().search_mode, SearchMode::Offline);
 
         let online_json = serde_json::to_string(&SearchMode::Online).expect("serialize online");
         assert_eq!(online_json, "\"online\"");
@@ -586,8 +605,8 @@ mod tests {
     #[test]
     fn deserialization_minimal_and_unknown_fields() {
         let minimal: AppSettings = serde_json::from_str("{}").expect("minimal json");
-        assert_eq!(minimal.search_mode, SearchMode::Online);
-        assert_eq!(minimal.language, Language::De);
+        assert_eq!(minimal.search_mode, SearchMode::Offline);
+        assert_eq!(minimal.language, Language::En);
         assert_eq!(minimal.nsfw_filter, NsfwFilter::Hide);
         assert_eq!(minimal.preset_pubkey, None);
         assert_eq!(minimal.default_volume, DEFAULT_VOLUME);
@@ -602,7 +621,7 @@ mod tests {
         let parsed: AppSettings =
             serde_json::from_str(with_unknown).expect("json with unknown fields");
         assert_eq!(parsed.search_mode, SearchMode::Offline);
-        assert_eq!(parsed.language, Language::De);
+        assert_eq!(parsed.language, Language::En);
         assert_eq!(parsed.nsfw_filter, NsfwFilter::Hide);
         assert_eq!(parsed.relays, AppSettings::default_relays());
         assert_eq!(

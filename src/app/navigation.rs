@@ -55,8 +55,13 @@ impl NosTubeApp {
         let (tx, rx) = oneshot::channel();
         self.read_local_author(cx);
         let target_pubkey = pubkey_hex.clone();
+        let hide_nsfw = self.settings.nsfw_filter.hides();
+        // Also ask the user's own relays, not only the built-in defaults and outbox relays.
+        let mut hint_relays = hint_relays;
+        hint_relays.extend(self.settings.active_relays());
         self.runtime.spawn(async move {
-            let result = nostr_feed::fetch_author_catalog(&target_pubkey, &hint_relays).await;
+            let result =
+                nostr_feed::fetch_author_catalog(&target_pubkey, &hint_relays, hide_nsfw).await;
             let _ = tx.send(result);
         });
 
@@ -72,7 +77,7 @@ impl NosTubeApp {
                 this.author_loading = false;
                 match result {
                     Ok(catalog) => {
-                        this.enqueue_author_media(&catalog);
+                        this.remember_profile(Arc::new(catalog.profile.clone()));
                         this.author_catalog = Some(catalog);
                         this.author_error = None;
                     }
@@ -130,7 +135,7 @@ impl NosTubeApp {
                 this.playlist_loading = false;
                 match result {
                     Ok(videos) => {
-                        this.enqueue_video_thumbnails(&videos);
+                        this.remember_video_profiles(&videos);
                         this.playlist_videos = videos;
                         this.playlist_error = None;
                     }
@@ -269,9 +274,17 @@ impl NosTubeApp {
     }
 
     pub(crate) fn active_queue_videos(&self) -> Vec<VideoItem> {
+        // Next/previous skips muted authors, like the lists they come from.
+        let unmuted = |videos: &[VideoItem]| -> Vec<VideoItem> {
+            videos
+                .iter()
+                .filter(|v| !self.is_muted_video(v))
+                .cloned()
+                .collect()
+        };
         match &self.active_queue {
-            ActiveQueue::GlobalFeed => self.videos.clone(),
-            ActiveQueue::ShortsFeed => self.shorts_videos.clone(),
+            ActiveQueue::GlobalFeed => unmuted(&self.videos),
+            ActiveQueue::ShortsFeed => unmuted(&self.shorts_videos),
             ActiveQueue::AuthorVideos => self
                 .author_catalog
                 .as_ref()
@@ -283,7 +296,7 @@ impl NosTubeApp {
                 .map(|c| c.shorts.clone())
                 .unwrap_or_default(),
             ActiveQueue::Playlist { videos, .. } => videos.clone(),
-            ActiveQueue::Related { videos } => videos.clone(),
+            ActiveQueue::Related { videos } => unmuted(videos),
             ActiveQueue::History { videos } => videos.clone(),
         }
     }
@@ -317,6 +330,12 @@ impl NosTubeApp {
             queue_videos.len() - 1
         };
 
+        // Keep swiping endless: fetch the next Shorts page a few items before the end.
+        if matches!(self.active_queue, ActiveQueue::ShortsFeed)
+            && queue_videos.len() - next_idx <= 3
+        {
+            self.load_more_shorts(cx);
+        }
         let next_video = queue_videos[next_idx].clone();
         let queue = self.active_queue.clone();
         if let Some(win) = window {
@@ -380,6 +399,12 @@ impl NosTubeApp {
             queue_videos.len() - 1
         };
 
+        // Keep swiping endless: fetch the next Shorts page a few items before the end.
+        if matches!(self.active_queue, ActiveQueue::ShortsFeed)
+            && queue_videos.len() - next_idx <= 3
+        {
+            self.load_more_shorts(cx);
+        }
         let next_video = queue_videos[next_idx].clone();
         let queue = self.active_queue.clone();
         if let Some(win) = window {
@@ -427,7 +452,7 @@ impl NosTubeApp {
                         let _ = cx.update_window(window_handle, |_, window, cx| {
                             let _ = this.update(cx, |this, cx| {
                                 if !this.videos.iter().any(|v| v.id == video.id) {
-                                    this.enqueue_video_thumbnails(std::slice::from_ref(&video));
+                                    this.remember_video_profiles(std::slice::from_ref(&video));
                                     this.videos.insert(0, video.clone());
                                 }
                                 this.open_video(video, ActiveQueue::GlobalFeed, window, cx);

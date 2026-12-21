@@ -25,6 +25,10 @@ pub struct VideoItem {
     #[serde(skip)]
     pub author_profile: Option<std::sync::Arc<AuthorProfile>>,
     pub thumbnail_url: Option<String>,
+    /// Further thumbnail candidates (extra imeta `image`s, `thumb`), tried in order after
+    /// `thumbnail_url` fails. http(s) only.
+    #[serde(default)]
+    pub thumbnail_fallbacks: Vec<String>,
     pub duration_secs: u64,
     pub published_at: u64,
     pub video_urls: Vec<String>,

@@ -1,13 +1,57 @@
 use crate::*;
 
 impl NosTubeApp {
+    /// "Lock player size to video": locks the window to the video's aspect ratio while
+    /// the video fills the whole window (player, no sidebars, not fullscreen), and releases
+    /// it otherwise. Native calls run in a later tick, outside this render pass.
+    fn sync_window_lock(
+        &mut self,
+        sidebar_open: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let applies = window_fit::SUPPORTED
+            && self.settings.lock_player_size_to_video
+            && matches!(self.main_view_mode, MainViewMode::Player)
+            && (self.selected_video.is_some() || self.is_live_mode())
+            && !sidebar_open
+            && !window.is_fullscreen();
+        let target = if !applies {
+            None
+        } else if self.playback.video_width > 0 && self.playback.video_height > 0 {
+            Some(window_fit::clamp_aspect(
+                self.playback.video_width as f32 / self.playback.video_height as f32,
+            ))
+        } else {
+            // Size unknown while the next video loads: keep the current lock.
+            self.locked_window_aspect
+        };
+        let unchanged = match (target, self.locked_window_aspect) {
+            (Some(a), Some(b)) => (a - b).abs() < 0.005,
+            (None, None) => true,
+            _ => false,
+        };
+        if unchanged {
+            return;
+        }
+        self.locked_window_aspect = target;
+        cx.spawn_in(window, async move |_, cx| {
+            // Resize after the update has returned (see `window_fit::NativeWindow`).
+            if let Ok(Some(native)) = cx.update(|window, _| window_fit::native(window)) {
+                native.lock_aspect(target);
+            }
+        })
+        .detach();
+    }
+
     pub(crate) fn render_app_shell(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         self.profiles.begin_frame();
-        // Drop replaced video frames from the GPU sprite atlas before building the next tree.
+        self.images.begin_frame();
+        // Drop evicted images and replaced video frames from the GPU sprite atlas before building the next tree.
         for old in self.stale_frames.drain(..) {
             let _ = window.drop_image(old);
         }
@@ -73,16 +117,42 @@ impl NosTubeApp {
                 self.main_view_mode,
                 MainViewMode::Player | MainViewMode::Shorts
             );
+        self.sync_window_lock(show_feed || show_info, window, cx);
         let overlay_cinema = matches!(
             self.main_view_mode,
             MainViewMode::Player | MainViewMode::Shorts
         ) && (self.selected_video.is_some() || self.is_live_mode());
-        let show_chrome = !overlay_cinema || (self.chrome_visible && self.chrome_opacity > 0.001);
-        let chrome_opacity = if overlay_cinema {
+        // Shorts use a minimal player (thin progress line on the video, click to pause):
+        // no transport bar, and the top bar stays put instead of fading out.
+        let shorts_stage = matches!(self.main_view_mode, MainViewMode::Shorts);
+        let show_chrome =
+            !overlay_cinema || shorts_stage || (self.chrome_visible && self.chrome_opacity > 0.001);
+        let chrome_opacity = if overlay_cinema && !shorts_stage {
             self.chrome_opacity
         } else {
             1.0
         };
+        // The title bar buttons fade out together with the player controls (the system
+        // manages them in fullscreen).
+        let buttons_opacity = if window.is_fullscreen() {
+            1.0
+        } else if show_chrome {
+            chrome_opacity
+        } else {
+            0.0
+        };
+        if (buttons_opacity - self.window_buttons_opacity).abs() > 0.02
+            || (buttons_opacity != self.window_buttons_opacity
+                && (buttons_opacity == 0.0 || buttons_opacity == 1.0))
+        {
+            self.window_buttons_opacity = buttons_opacity;
+            cx.spawn_in(window, async move |_, cx| {
+                if let Ok(Some(native)) = cx.update(|window, _| window_fit::native(window)) {
+                    native.set_buttons_opacity(buttons_opacity);
+                }
+            })
+            .detach();
+        }
 
         let main_area: AnyElement = if overlay_cinema {
             let stage = if matches!(self.main_view_mode, MainViewMode::Shorts) {
@@ -125,16 +195,18 @@ impl NosTubeApp {
                                         cx,
                                     )),
                             )
-                            .child(
-                                div()
-                                    .absolute()
-                                    .bottom(px(0.0))
-                                    .left(px(0.0))
-                                    .right(px(0.0))
-                                    .h(px(bottom_h))
-                                    .opacity(chrome_opacity)
-                                    .child(self.render_transport_bar(true, cx)),
-                            )
+                            .when(!shorts_stage, |el| {
+                                el.child(
+                                    div()
+                                        .absolute()
+                                        .bottom(px(0.0))
+                                        .left(px(0.0))
+                                        .right(px(0.0))
+                                        .h(px(bottom_h))
+                                        .opacity(chrome_opacity)
+                                        .child(self.render_transport_bar(true, cx)),
+                                )
+                            })
                         }),
                 )
                 .when(show_info, |el| el.child(self.render_info_sidebar(cx)))
@@ -231,7 +303,6 @@ impl NosTubeApp {
                             .child(self.render_shorts_stage(window, cx))
                             .when(show_info, |el| el.child(self.render_info_sidebar(cx))),
                     )
-                    .child(self.render_transport_bar(false, cx))
                     .into_any_element(),
                 MainViewMode::Player => div()
                     .flex_1()

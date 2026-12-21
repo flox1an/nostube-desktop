@@ -243,6 +243,7 @@ fn merge_video(old: &VideoItem, mut new: VideoItem) -> VideoItem {
     }
     if new.thumbnail_url.is_none() {
         new.thumbnail_url = old.thumbnail_url.clone();
+        new.thumbnail_fallbacks = old.thumbnail_fallbacks.clone();
     }
     if new.content_warning.is_none() {
         new.content_warning = old.content_warning.clone();
@@ -286,6 +287,7 @@ mod tests {
             author_profile: None,
             author_name: Some("Author".to_string()),
             thumbnail_url: Some("https://example.com/thumb.jpg".to_string()),
+            thumbnail_fallbacks: Vec::new(),
             duration_secs: 600,
             published_at: 0,
             video_urls: vec![format!("https://example.com/{id}.mp4")],

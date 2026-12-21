@@ -37,6 +37,16 @@ A native, video-focused desktop client for [NosTube](https://nostu.be) built wit
 
 Single-key shortcuts are automatically disabled while typing in text inputs or when overlays are open.
 
+## Documentation
+
+User documentation (installation for macOS, Linux and Windows, and where the app stores its data) lives in [`docs/`](docs/) as a [VitePress](https://vitepress.dev) site:
+
+```bash
+cd docs
+npm install
+npm run docs:dev
+```
+
 ## Requirements
 
 - Rust toolchain (Edition 2024)

@@ -4,7 +4,7 @@ use crate::i18n::{Language, tf, tr};
 use crate::settings::{AppSettings, SearchMode};
 use crate::ui_controls::{
     ButtonVariant, DANGER_TEXT, SUCCESS, SegmentItem, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
-    action_button, pane_header, segmented_control, setting_row, setting_section, text_input_box,
+    action_button, pane_header, segmented_control, setting_row, setting_section, text_input,
     toggle_switch,
 };
 
@@ -77,6 +77,19 @@ pub(super) fn render_general(
         },
     ]);
 
+    let image_proxy_toggle = toggle_switch(
+        "image-proxy-toggle",
+        settings.use_image_proxy,
+        cx.listener(|this, _, _, cx| {
+            this.main_app.update(cx, |app, cx| {
+                app.apply_settings_change(false, cx, |s, _, _| {
+                    s.use_image_proxy = !s.use_image_proxy;
+                });
+            });
+            cx.notify();
+        }),
+    );
+
     div()
         .flex()
         .flex_col()
@@ -94,6 +107,11 @@ pub(super) fn render_general(
                     tr(lang, "settings.general.search_mode"),
                     Some(tr(lang, "settings.general.search_mode_desc")),
                     search_mode_control,
+                ),
+                setting_row(
+                    tr(lang, "settings.general.image_proxy"),
+                    Some(tr(lang, "settings.general.image_proxy_desc")),
+                    image_proxy_toggle,
                 ),
             ],
         ))
@@ -196,16 +214,21 @@ pub(super) fn render_relays(
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .child(div().flex_1().min_w_0().child(text_input_box(
-                    "relay-input-box",
-                    &this.relay_input,
-                    tr(lang, "settings.relays.placeholder"),
-                    this.input_active,
-                    cx.listener(|this, _, _, cx| {
-                        this.input_active = true;
-                        cx.notify();
-                    }),
-                )))
+                .child(
+                    div().flex_1().min_w_0().child(
+                        text_input(
+                            "relay-input-box",
+                            &this.relay_input,
+                            tr(lang, "settings.relays.placeholder"),
+                            this.input_active,
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.input_active = true;
+                            cx.notify();
+                        })),
+                    ),
+                )
                 .child(action_button(
                     "relay-paste-btn",
                     tr(lang, "common.paste"),
@@ -365,16 +388,21 @@ pub(super) fn render_blossom(
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .child(div().flex_1().min_w_0().child(text_input_box(
-                    "blossom-input-box",
-                    &this.blossom_input,
-                    tr(lang, "settings.blossom.placeholder"),
-                    this.input_active,
-                    cx.listener(|this, _, _, cx| {
-                        this.input_active = true;
-                        cx.notify();
-                    }),
-                )))
+                .child(
+                    div().flex_1().min_w_0().child(
+                        text_input(
+                            "blossom-input-box",
+                            &this.blossom_input,
+                            tr(lang, "settings.blossom.placeholder"),
+                            this.input_active,
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.input_active = true;
+                            cx.notify();
+                        })),
+                    ),
+                )
                 .child(action_button(
                     "blossom-paste-btn",
                     tr(lang, "common.paste"),

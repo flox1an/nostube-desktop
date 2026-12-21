@@ -29,10 +29,40 @@ impl NosTubeApp {
                 .unwrap_or(0.0)
         };
         let display_pos = self.seek_preview_secs.unwrap_or(state.position);
+        // Chapters on the timeline (separators + hover tooltip).
+        let chapters: Vec<(u64, String)> = match &self.selected_video {
+            Some(video) if !is_live && duration_for_label > 0.0 => {
+                parse_video_chapters(&video.description, Some(duration_for_label))
+            }
+            _ => Vec::new(),
+        };
+        let chapter_marks: Vec<f32> = chapters
+            .iter()
+            .filter(|(secs, _)| *secs > 0)
+            .map(|(secs, _)| (*secs as f64 / duration_for_label) as f32)
+            .collect();
         let progress_fraction = if state.duration > 0.0 {
             (display_pos / state.duration).clamp(0.0, 1.0) as f32
         } else {
             0.0
+        };
+        let hover_tooltip = if !is_live && duration_for_label > 0.0 {
+            let hover_frac = if self.dragging_seek {
+                Some(progress_fraction)
+            } else {
+                self.hover_seek_frac
+            };
+            hover_frac.map(|frac| {
+                let hover_secs = (frac as f64 * duration_for_label).clamp(0.0, duration_for_label);
+                let chapter_title = chapters
+                    .iter()
+                    .rfind(|(secs, _)| (*secs as f64) <= hover_secs + 0.001)
+                    .map(|(_, title)| title.clone());
+                let time_label = format_time(hover_secs);
+                (frac, time_label, chapter_title)
+            })
+        } else {
+            None
         };
         let effective_vol = if state.muted {
             0.0
@@ -171,6 +201,15 @@ impl NosTubeApp {
                                     .rounded_full()
                                     .bg(rgb(ACCENT_VIOLET)),
                             )
+                            .children(chapter_marks.into_iter().map(|frac| {
+                                div()
+                                    .absolute()
+                                    .left(relative(frac))
+                                    .ml(px(-1.0))
+                                    .w(px(2.0))
+                                    .h(px(4.0))
+                                    .bg(rgba(0x000000b0))
+                            }))
                             .when(has_video, |el| {
                                 el.child(
                                     div()
@@ -181,6 +220,73 @@ impl NosTubeApp {
                                         .rounded_full()
                                         .bg(rgb(0xffffff)),
                                 )
+                            })
+                            .when_some(hover_tooltip, |el, (frac, time_label, chapter_title)| {
+                                let bar_width = self
+                                    .progress_bounds
+                                    .get()
+                                    .map(|b| b.size.width.as_f32())
+                                    .unwrap_or(0.0);
+                                let text_chars = time_label.chars().count()
+                                    + chapter_title
+                                        .as_deref()
+                                        .map(|t| t.chars().count() + 3)
+                                        .unwrap_or(0);
+                                let max_tip_w = bar_width.max(140.0).min(300.0);
+                                let est_w = (text_chars as f32 * 6.5 + 18.0).min(max_tip_w);
+                                let center_x = frac * bar_width;
+
+                                let mut tip = div()
+                                    .absolute()
+                                    .bottom(px(22.0))
+                                    .max_w(px(max_tip_w))
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_md()
+                                    .bg(rgb(0x1f1f2a))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .shadow_md()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .text_xs()
+                                    .whitespace_nowrap()
+                                    .overflow_hidden()
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .text_color(rgb(TEXT_SECONDARY))
+                                            .child(time_label),
+                                    );
+
+                                if let Some(title) = chapter_title {
+                                    tip = tip.child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .child("·"),
+                                    ).child(
+                                        div()
+                                            .min_w_0()
+                                            .overflow_hidden()
+                                            .text_ellipsis()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .child(title),
+                                    );
+                                }
+
+                                tip = if bar_width <= 0.0 || center_x - est_w * 0.5 <= 0.0 {
+                                    tip.left(px(0.0))
+                                } else if center_x + est_w * 0.5 >= bar_width {
+                                    tip.right(px(0.0))
+                                } else {
+                                    tip.left(px(center_x - est_w * 0.5))
+                                };
+
+                                el.child(tip)
                             }),
                     )
                     .child(

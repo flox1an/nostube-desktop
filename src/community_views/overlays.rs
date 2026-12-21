@@ -605,19 +605,25 @@ impl NosTubeApp {
                             cx.notify();
                         }))
                         .child(self.profile_identity(&c.pubkey, None, 32.))
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .text_color(rgb(ACCENT_VIOLET_TEXT))
-                                .child(if c.already_followed {
-                                    crate::icons::icon(crate::icons::Icon::Check, 11.0)
-                                        .into_any_element()
-                                } else if c.selected {
-                                    "☑".into_any_element()
-                                } else {
-                                    "☐".into_any_element()
+                        .child({
+                            // Already-followed contacts show as checked and locked.
+                            let pk = c.pubkey.clone();
+                            crate::ui_controls::checkbox(
+                                ("ci-check", idx),
+                                c.selected || c.already_followed,
+                                c.already_followed,
+                                None,
+                                None,
+                                cx.listener(move |this, _, _, cx| {
+                                    // The row toggles too; handle it once, here.
+                                    cx.stop_propagation();
+                                    if let Some(p) = &mut this.community.contact_import {
+                                        p.set_selected(&pk, next_sel);
+                                    }
+                                    cx.notify();
                                 }),
-                        )
+                            )
+                        })
                         .into_any_element(),
                 );
             }

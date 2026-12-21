@@ -11,6 +11,7 @@ impl NosTubeApp {
     pub(crate) fn load_shorts_feed(&mut self, cx: &mut Context<Self>) {
         self.shorts_loading = true;
         self.shorts_error = None;
+        self.reset_shorts_paging();
         let relays = self.settings.active_relays();
         let blossom_servers = self.settings.active_blossom_servers();
         let hide_nsfw = self.settings.nsfw_filter.hides();
@@ -32,22 +33,27 @@ impl NosTubeApp {
                 hide_nsfw,
                 daily_grouping,
             );
-            let _ = cache_tx.send(page.videos);
+            let _ = cache_tx.send(page);
         });
         cx.spawn(async move |this, cx| {
-            let Ok(videos) = cache_rx.await else {
+            let Ok(page) = cache_rx.await else {
                 return;
             };
-            if videos.is_empty() {
+            if page.videos.is_empty() {
                 return;
             }
             let _ = this.update(cx, |this, cx| {
-                let filtered: Vec<VideoItem> = videos
+                // The relay page already arrived and replaced the list: keep it.
+                if !this.shorts_loading {
+                    return;
+                }
+                let filtered: Vec<VideoItem> = page
+                    .videos
                     .into_iter()
                     .filter(|v| this.is_video_allowed_by_moderation(v))
                     .collect();
-                this.enqueue_video_thumbnails(&filtered);
                 this.shorts_videos = filtered;
+                this.shorts_cursor_until = page.oldest_created_at.map(|ts| ts.saturating_sub(1));
                 cx.notify();
             });
         })
@@ -80,8 +86,14 @@ impl NosTubeApp {
                             .into_iter()
                             .filter(|v| this.is_video_allowed_by_moderation(v))
                             .collect();
-                        this.enqueue_video_thumbnails(&filtered);
+                        this.remember_video_profiles(&filtered);
+                        // Replacing the list invalidates any next-page fetch begun from
+                        // the cached list.
+                        this.reset_shorts_paging();
                         this.shorts_videos = filtered;
+                        this.shorts_cursor_until =
+                            page.oldest_created_at.map(|ts| ts.saturating_sub(1));
+                        this.shorts_exhausted = page.exhausted;
                         this.shorts_error = None;
                     }
                     Err(err) => {
@@ -92,6 +104,86 @@ impl NosTubeApp {
             });
         })
         .detach();
+    }
+
+    fn reset_shorts_paging(&mut self) {
+        self.shorts_generation = self.shorts_generation.wrapping_add(1);
+        self.shorts_cursor_until = None;
+        self.shorts_loading_more = false;
+        self.shorts_exhausted = false;
+        self._shorts_more_task = None;
+    }
+
+    /// Appends the next page of Shorts (older than what is shown) to `shorts_videos`.
+    pub(crate) fn load_more_shorts(&mut self, cx: &mut Context<Self>) {
+        if self.shorts_loading_more || self.shorts_exhausted {
+            return;
+        }
+        let Some(until) = self.shorts_cursor_until else {
+            return;
+        };
+        self.shorts_loading_more = true;
+        let generation = self.shorts_generation;
+        let relays = self.settings.active_relays();
+        let blossom_servers = self.settings.active_blossom_servers();
+        let hide_nsfw = self.settings.nsfw_filter.hides();
+        let daily_grouping = self.settings.daily_grouping;
+        let (tx, rx) = oneshot::channel();
+        self.runtime.spawn(async move {
+            let remote = nostr_feed::fetch_shorts_page(
+                FETCH_VIDEO_LIMIT,
+                Some(until),
+                &relays,
+                &blossom_servers,
+                hide_nsfw,
+                daily_grouping,
+            );
+            next_page_local_first(
+                &[22, 34236],
+                Some(until),
+                &blossom_servers,
+                hide_nsfw,
+                daily_grouping,
+                remote,
+                tx,
+            )
+            .await;
+        });
+        self._shorts_more_task = Some(cx.spawn(async move |this, cx| {
+            let Ok(result) = rx.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                if this.shorts_generation != generation {
+                    return;
+                }
+                this.shorts_loading_more = false;
+                match result {
+                    Ok(page) => {
+                        let allowed: Vec<VideoItem> = page
+                            .videos
+                            .into_iter()
+                            .filter(|v| this.is_video_allowed_by_moderation(v))
+                            .collect();
+                        this.remember_video_profiles(&allowed);
+                        append_new_videos(&mut this.shorts_videos, allowed);
+                        this.shorts_cursor_until =
+                            page.oldest_created_at.map(|ts| ts.saturating_sub(1));
+                        this.shorts_exhausted =
+                            page.exhausted || this.shorts_cursor_until.is_none();
+                    }
+                    Err(err) => {
+                        // Stop paging; `load_shorts_feed` resets it.
+                        this.shorts_exhausted = true;
+                        let lang = this.settings.language;
+                        let detail = truncate_chars(&err.to_string(), 36);
+                        this.set_notice(tf(lang, "notice.load_more_error", &[&detail]), cx);
+                    }
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
     }
 
     pub(crate) fn render_shorts_grid(
@@ -109,6 +201,7 @@ impl NosTubeApp {
 
         let cards: Vec<AnyElement> = shorts
             .iter()
+            .filter(|v| !self.is_muted_video(v))
             .enumerate()
             .map(|(idx, video)| {
                 let is_current = current_id == Some(video.id.as_str());
@@ -125,12 +218,27 @@ impl NosTubeApp {
             })
             .collect();
 
+        // Also fills a viewport the first page does not overflow (no scroll event then).
+        let app = cx.entity().downgrade();
+        cx.defer(move |cx| {
+            let _ = app.update(cx, |this, cx| {
+                if wants_next_page(&this.shorts_grid_scroll_handle) {
+                    this.load_more_shorts(cx);
+                }
+            });
+        });
         div()
             .id("shorts-grid-scroll")
             .flex_1()
             .w_full()
             .h_full()
             .overflow_y_scroll()
+            .track_scroll(&self.shorts_grid_scroll_handle)
+            .on_scroll(cx.listener(|this, _, _, cx| {
+                if wants_next_page(&this.shorts_grid_scroll_handle) {
+                    this.load_more_shorts(cx);
+                }
+            }))
             .bg(rgb(BG_SIDEBAR))
             .p_5()
             .flex()
@@ -273,15 +381,29 @@ impl NosTubeApp {
         let lang = self.settings.language;
         let viewport = window.viewport_size();
         let sidebar_width = if self.show_info_sidebar { 310.0 } else { 0.0 };
-        let chrome_inset = (38.0 + 72.0 + 32.0) * self.chrome_opacity;
-        let available_h = (viewport.height.as_f32() - chrome_inset).max(220.0);
-        let available_w =
-            (viewport.width.as_f32() - sidebar_width - 120.0 * self.chrome_opacity).max(180.0);
+        // Shorts keep the top bar visible and have no transport bar: the frame starts just
+        // below the top bar and runs down to a small bottom margin. Leave room for the
+        // prev/next column on the right.
+        const TOP_INSET: f32 = 38.0 + 6.0;
+        const BOTTOM_INSET: f32 = 8.0;
+        let available_h = (viewport.height.as_f32() - TOP_INSET - BOTTOM_INSET).max(220.0);
+        let available_w = (viewport.width.as_f32() - sidebar_width - 120.0).max(180.0);
+        // Size the frame to the real video shape (decoded size once known, else event
+        // metadata) so non-9:16 Shorts get no black bars inside the frame.
+        let aspect = if self.playback.video_width > 0 && self.playback.video_height > 0 {
+            self.playback.video_width as f32 / self.playback.video_height as f32
+        } else {
+            self.selected_video
+                .as_ref()
+                .map(video_aspect_ratio)
+                .unwrap_or(9.0 / 16.0)
+        }
+        .clamp(0.4, 16.0 / 9.0);
         let mut frame_h = available_h;
-        let mut frame_w = frame_h * 9.0 / 16.0;
+        let mut frame_w = frame_h * aspect;
         if frame_w > available_w {
             frame_w = available_w;
-            frame_h = frame_w * 16.0 / 9.0;
+            frame_h = frame_w / aspect;
         }
         let (position_text, can_prev, can_next) = match self.short_queue_position() {
             Some((pos, total)) => {
@@ -302,8 +424,9 @@ impl NosTubeApp {
             .min_w(px(0.0))
             .h_full()
             .flex()
-            .items_center()
+            .items_start()
             .justify_center()
+            .pt(px(TOP_INSET))
             .overflow_hidden()
             .bg(rgb(BG_CANVAS))
             .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
@@ -328,7 +451,8 @@ impl NosTubeApp {
                     .bg(rgb(0x07070b))
                     .border_1()
                     .border_color(rgb(BORDER_SUBTLE))
-                    .child(self.render_video_canvas_with_poster(Some((frame_w, frame_h)), cx)),
+                    .child(self.render_video_canvas_with_poster(Some((frame_w, frame_h)), cx))
+                    .child(self.render_shorts_progress(cx)),
             )
             .child(
                 div()
@@ -341,10 +465,8 @@ impl NosTubeApp {
                     .items_center()
                     .justify_center()
                     .gap_3()
-                    .when(!self.is_fullscreen || self.chrome_visible, |el| {
-                        el.when_some(self.render_player_quick_actions(true, cx), |el, a| {
-                            el.child(a)
-                        })
+                    .when_some(self.render_player_quick_actions(true, cx), |el, a| {
+                        el.child(a)
                     })
                     .child(
                         div()
@@ -412,6 +534,73 @@ impl NosTubeApp {
                                 this.short_adjacent_video(1, Some(window), cx);
                             }))
                             .child(icons::icon(icons::Icon::ArrowDown, 16.0)),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// Thin timeline along the bottom edge of the Short; click anywhere on it to seek.
+    fn render_shorts_progress(&self, cx: &mut Context<Self>) -> AnyElement {
+        let duration = self.playback.duration;
+        let fraction = if duration > 0.0 {
+            (self.playback.position / duration).clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        };
+        let progress_bounds = self.progress_bounds.clone();
+        div()
+            .id("shorts-progress-bar")
+            .absolute()
+            .left(px(0.0))
+            .right(px(0.0))
+            .bottom(px(0.0))
+            // Taller hit area than the visible 3px line, so it is easy to click.
+            .h(px(12.0))
+            .flex()
+            .items_end()
+            .cursor_pointer()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    // Keep the click from also toggling pause on the video underneath.
+                    cx.stop_propagation();
+                    let Some(bounds) = this.progress_bounds.get() else {
+                        return;
+                    };
+                    let width = bounds.size.width.as_f32();
+                    let duration = this.playback.duration;
+                    if width > 0.0 && duration > 0.0 {
+                        let rel_x = (event.position.x - bounds.left()).as_f32();
+                        let target = (rel_x / width).clamp(0.0, 1.0) as f64 * duration;
+                        this.player.seek_absolute(target);
+                        this.playback.position = target;
+                        this.note_user_activity();
+                        cx.notify();
+                    }
+                }),
+            )
+            .child(
+                canvas(
+                    move |bounds, _, _| progress_bounds.set(Some(bounds)),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .h(px(3.0))
+                    .bg(rgba(0xffffff33))
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(0.0))
+                            .top(px(0.0))
+                            .h_full()
+                            .w(relative(fraction))
+                            .bg(rgb(ACCENT_VIOLET)),
                     ),
             )
             .into_any_element()

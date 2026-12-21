@@ -2,8 +2,10 @@
 
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, FontWeight, MouseButton, Rgba, SharedString,
-    Window, div, prelude::*, px, relative, rgb, rgba,
+    Stateful, Window, div, prelude::*, px, relative, rgb, rgba,
 };
+
+use crate::text_edit::TextEditBuffer;
 
 // ============================================================================
 // Palette & Theme Constants (macOS / anomalyco-hex inspired dark palette)
@@ -357,70 +359,172 @@ pub fn action_button(
     styled.into_any_element()
 }
 
-/// Inset dark text input box with accent focus border and caret.
-pub fn text_input_box(
+const INPUT_BG: u32 = 0x0e0e15;
+const INPUT_BORDER: u32 = 0x23232f;
+const INPUT_SELECTION_BG: u32 = 0x8b5cf655;
+
+/// Half-period of the text caret blink, in milliseconds.
+pub const CARET_BLINK_MS: u128 = 265;
+
+/// Whether the blinking caret is in its visible phase right now. Windows with a focused
+/// text input re-render whenever this flips (see the poll loops), so the caret animates.
+pub fn caret_visible() -> bool {
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    (millis / CARET_BLINK_MS).is_multiple_of(2)
+}
+
+fn caret() -> Div {
+    div()
+        .flex_shrink_0()
+        .w(px(2.0))
+        .h(px(14.0))
+        .mx(px(0.5))
+        .rounded_xs()
+        .bg(if caret_visible() {
+            rgb(ACCENT_TEXT)
+        } else {
+            rgba(TRANSPARENT)
+        })
+}
+
+/// The app's one text input: dark box with an accent border while focused, blinking caret
+/// at the cursor, selection highlight and placeholder. Editing goes through
+/// [`TextEditBuffer::handle_key`]. Callers add `.on_click` to focus it and may append
+/// trailing children (clear button, badge, ...).
+pub fn text_input(
     id: impl Into<ElementId>,
-    value: &str,
+    buffer: &TextEditBuffer,
     placeholder: &str,
     focused: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> AnyElement {
-    let border = if focused {
-        rgb(ACCENT)
-    } else {
-        rgba(CARD_BORDER)
-    };
-
+    multiline: bool,
+) -> Stateful<Div> {
     let mut content = div()
         .flex()
         .flex_row()
         .items_center()
+        .flex_1()
         .min_w_0()
-        .overflow_hidden()
-        .text_xs();
+        .text_xs()
+        .text_color(rgb(TEXT_PRIMARY));
+    content = if multiline {
+        content.flex_wrap()
+    } else {
+        content.overflow_hidden().whitespace_nowrap()
+    };
 
-    if focused {
-        if !value.is_empty() {
-            content = content.child(
-                div()
-                    .text_color(rgb(TEXT_PRIMARY))
-                    .child(SharedString::from(value.to_owned())),
-            );
-        }
-        content = content.child(div().text_color(rgb(ACCENT_TEXT)).child("|"));
-    } else if value.is_empty() {
-        content = content.child(
+    if buffer.text.is_empty() {
+        content = content.when(focused, |el| el.child(caret())).child(
             div()
                 .text_color(rgb(TEXT_MUTED))
+                .truncate()
                 .child(SharedString::from(placeholder.to_owned())),
         );
+    } else if focused {
+        let (before, selected, after) = buffer.render_parts();
+        content = content
+            .when(!before.is_empty(), |el| el.child(before.to_owned()))
+            .child(if selected.is_empty() {
+                caret().into_any_element()
+            } else {
+                div()
+                    .bg(rgba(INPUT_SELECTION_BG))
+                    .rounded_xs()
+                    .child(selected.to_owned())
+                    .into_any_element()
+            })
+            .when(!after.is_empty(), |el| el.child(after.to_owned()));
     } else {
+        // Single-line inputs cut long text off; multi-line drafts keep wrapping.
         content = content.child(
             div()
-                .text_color(rgb(TEXT_PRIMARY))
-                .child(SharedString::from(value.to_owned())),
+                .min_w_0()
+                .when(!multiline, |el| el.truncate())
+                .child(buffer.text.clone()),
         );
     }
 
-    let mut field = div()
+    div()
         .id(id)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_1()
         .w_full()
         .min_w_0()
-        .bg(rgb(CONTROL_TRACK_BG))
-        .rounded(px(7.0))
-        .px_3()
-        .py(px(7.0))
+        .px_2()
+        .py_1p5()
+        .rounded_md()
+        .bg(rgb(INPUT_BG))
         .border_1()
-        .border_color(border)
+        .border_color(if focused {
+            rgb(ACCENT)
+        } else {
+            rgb(INPUT_BORDER)
+        })
+        .when(!focused, |el| {
+            el.hover(|s| s.border_color(rgba(INPUT_BORDER_HOVER)))
+        })
         .cursor_text()
         .child(content)
-        .on_click(on_click);
+}
 
-    if !focused {
-        field = field.hover(|s| s.border_color(rgba(INPUT_BORDER_HOVER)));
-    }
+/// The app's one checkbox: a small rounded square with a check mark when `checked`, an
+/// optional label to its right, and an optional badge (e.g. "HD") after the label.
+/// Disabled checkboxes are dimmed and ignore clicks.
+pub fn checkbox(
+    id: impl Into<ElementId>,
+    checked: bool,
+    disabled: bool,
+    label: Option<SharedString>,
+    badge: Option<SharedString>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let box_el = div()
+        .flex_shrink_0()
+        .size(px(14.0))
+        .rounded(px(4.0))
+        .border_1()
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(checked, |el| {
+            el.bg(rgb(ACCENT))
+                .border_color(rgb(ACCENT))
+                .text_color(rgb(TEXT_PRIMARY))
+                .child(crate::icons::icon(crate::icons::Icon::Check, 10.0))
+        })
+        .when(!checked, |el| {
+            el.bg(rgb(INPUT_BG)).border_color(rgba(INPUT_BORDER_HOVER))
+        });
 
-    field.into_any_element()
+    div()
+        .id(id)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .flex_shrink_0()
+        .text_xs()
+        .text_color(rgb(TEXT_PRIMARY))
+        .child(box_el)
+        .when_some(label, |el, label| el.child(label))
+        .when_some(badge, |el, badge| {
+            el.child(
+                div()
+                    .px_1()
+                    .rounded_sm()
+                    .bg(rgba(BADGE_BG))
+                    .text_color(rgb(TEXT_SECONDARY))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(badge),
+            )
+        })
+        .when(disabled, |el| el.opacity(0.55))
+        .when(!disabled, |el| el.cursor_pointer().on_click(on_click))
+        .into_any_element()
 }
 
 /// Sidebar navigation row with icon, label, active highlight, and optional count badge.

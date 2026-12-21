@@ -249,24 +249,26 @@ impl NosTubeApp {
                 let poster = self
                     .selected_video
                     .as_ref()
-                    .and_then(|v| self.video_thumbnail_image(v));
-                el.when_some(poster, |el, thumb| {
-                    let image = if let Some((pw, ph)) = poster_size {
-                        img(thumb).w(px(pw)).h(px(ph)).object_fit(ObjectFit::Cover)
-                    } else {
-                        img(thumb).size_full().object_fit(ObjectFit::Contain)
-                    };
-                    el.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .overflow_hidden()
-                            .child(image),
-                    )
-                })
+                    .map(|v| self.video_thumbnail_image(v))
+                    .unwrap_or_default();
+                el.children(poster.observer)
+                    .when_some(poster.loaded, |el, thumb| {
+                        let image = if let Some((pw, ph)) = poster_size {
+                            img(thumb).w(px(pw)).h(px(ph)).object_fit(ObjectFit::Cover)
+                        } else {
+                            img(thumb).size_full().object_fit(ObjectFit::Contain)
+                        };
+                        el.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .overflow_hidden()
+                                .child(image),
+                        )
+                    })
             })
             .when_some(self.current_frame.clone(), |el, frame| {
                 el.child(img(frame).size_full().object_fit(ObjectFit::Contain))

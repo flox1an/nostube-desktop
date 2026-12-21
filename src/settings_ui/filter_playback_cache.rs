@@ -181,7 +181,8 @@ pub(super) fn render_content_filter(
                     } else {
                         Some(pubkey_click.clone())
                     };
-                    this.preset_input = chosen.clone().unwrap_or_default();
+                    this.preset_input
+                        .set_text(chosen.as_deref().unwrap_or_default());
                     this.input_error = None;
                     this.main_app.update(cx, |app, cx| {
                         app.select_moderation_preset(chosen.clone(), cx);
@@ -313,16 +314,21 @@ pub(super) fn render_content_filter(
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .child(div().flex_1().min_w_0().child(text_input_box(
-                    "preset-input-box",
-                    &preset_value,
-                    tr(lang, "settings.filter.preset_placeholder"),
-                    preset_focused,
-                    cx.listener(|this, _, _, cx| {
-                        this.input_active = true;
-                        cx.notify();
-                    }),
-                )))
+                .child(
+                    div().flex_1().min_w_0().child(
+                        text_input(
+                            "preset-input-box",
+                            &preset_value,
+                            tr(lang, "settings.filter.preset_placeholder"),
+                            preset_focused,
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.input_active = true;
+                            cx.notify();
+                        })),
+                    ),
+                )
                 .child(action_button(
                     "preset-save-btn",
                     tr(lang, "settings.filter.apply"),
@@ -337,7 +343,7 @@ pub(super) fn render_content_filter(
                         tr(lang, "settings.filter.remove_preset"),
                         ButtonVariant::Secondary,
                         cx.listener(|this, _, _, cx| {
-                            this.preset_input.clear();
+                            this.preset_input.set_text("");
                             this.input_error = None;
                             this.main_app.update(cx, |app, cx| {
                                 app.select_moderation_preset(None, cx);
@@ -416,6 +422,23 @@ pub(super) fn render_playback(
         ),
     );
 
+    let lock_window_row = setting_row(
+        tr(lang, "settings.playback.lock_window_title"),
+        Some(tr(lang, "settings.playback.lock_window_desc")),
+        toggle_switch(
+            "lock-player-size-toggle",
+            settings.lock_player_size_to_video,
+            cx.listener(|this, _, _, cx| {
+                this.main_app.update(cx, |app, cx| {
+                    app.apply_settings_change(false, cx, |s, _, _| {
+                        s.lock_player_size_to_video = !s.lock_player_size_to_video;
+                    });
+                });
+                cx.notify();
+            }),
+        ),
+    );
+
     let volume_presets: &[f64] = &[25.0, 50.0, 75.0, 100.0];
     let volume_items: Vec<SegmentItem> = volume_presets
         .iter()
@@ -483,6 +506,10 @@ pub(super) fn render_playback(
             vec![playlist_row, related_row],
         ))
         .child(setting_section(None::<&str>, vec![volume_row]))
+        // macOS only for now (see `window_fit`).
+        .when(crate::window_fit::SUPPORTED, |el| {
+            el.child(setting_section(None::<&str>, vec![lock_window_row]))
+        })
         .child(setting_section(
             Some(tr(lang, "settings.playback.system_status")),
             vec![hw_row, config_row],
@@ -491,7 +518,7 @@ pub(super) fn render_playback(
 }
 
 pub(super) fn render_cache(
-    _this: &mut SettingsWindow,
+    settings_win: &mut SettingsWindow,
     settings: &AppSettings,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
@@ -818,6 +845,163 @@ pub(super) fn render_cache(
         ))
         .into_any_element();
 
+    let relay_stat_row = |label: &'static str, count: u64, dot_color: u32| {
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .w(px(8.0))
+                            .h(px(8.0))
+                            .flex_shrink_0()
+                            .rounded_full()
+                            .bg(rgb(dot_color)),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .child(tr(lang, label)),
+                    ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(TEXT_PRIMARY))
+                    .child(count.to_string()),
+            )
+            .into_any_element()
+    };
+
+    let relay_body = if let Some(rs) = &settings_win.relay_stats {
+        let total_events_s = rs.total_events.to_string();
+        let db_bytes_s = media_cache::format_bytes(rs.db_bytes);
+        let summary = tf(
+            lang,
+            "settings.cache.relay_summary",
+            &[&total_events_s, &db_bytes_s],
+        );
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .px_4()
+            .py_3()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .child(summary),
+                    )
+                    .child(
+                        div()
+                            .id("relay-stats-refresh-btn")
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .bg(rgb(BG_CARD))
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .cursor_pointer()
+                            .text_xs()
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.refresh_relay_stats(cx);
+                                cx.notify();
+                            }))
+                            .child(crate::icons::icon(crate::icons::Icon::RefreshCw, 11.0))
+                            .child(tr(lang, "common.refresh")),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .child(relay_stat_row(
+                        "settings.cache.relay_videos",
+                        rs.video_events,
+                        ACCENT,
+                    ))
+                    .child(relay_stat_row(
+                        "settings.cache.relay_shorts",
+                        rs.short_events,
+                        ACCENT_VIOLET_TEXT,
+                    ))
+                    .child(relay_stat_row(
+                        "settings.cache.relay_live",
+                        rs.live_events,
+                        0xef4444,
+                    ))
+                    .child(relay_stat_row(
+                        "settings.cache.relay_profiles",
+                        rs.profile_events,
+                        SECONDARY_BAR,
+                    ))
+                    .child(relay_stat_row(
+                        "settings.cache.relay_comments",
+                        rs.comment_events,
+                        0x22c55e,
+                    ))
+                    .child(relay_stat_row(
+                        "settings.cache.relay_reactions",
+                        rs.reaction_events,
+                        0xf59e0b,
+                    ))
+                    .child(relay_stat_row(
+                        "settings.cache.relay_other",
+                        rs.other_events,
+                        TEXT_MUTED,
+                    )),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(TEXT_MUTED))
+                    .child(rs.path.clone()),
+            )
+            .into_any_element()
+    } else if settings_win.relay_stats_loading {
+        div()
+            .px_4()
+            .py_3()
+            .text_xs()
+            .text_color(rgb(TEXT_MUTED))
+            .child(tr(lang, "settings.cache.relay_loading"))
+            .into_any_element()
+    } else {
+        div()
+            .px_4()
+            .py_3()
+            .text_xs()
+            .text_color(rgb(TEXT_MUTED))
+            .child(tr(lang, "settings.cache.relay_unavailable"))
+            .into_any_element()
+    };
+
     div()
         .flex()
         .flex_col()
@@ -832,5 +1016,10 @@ pub(super) fn render_cache(
         ))
         .child(setting_section(None::<&str>, vec![max_size_row]))
         .child(setting_section(None::<&str>, vec![usage_row, clear_row]))
+        .child(pane_header(
+            tr(lang, "settings.cache.relay_heading"),
+            Some(tr(lang, "settings.cache.relay_subtitle")),
+        ))
+        .child(setting_section(None::<&str>, vec![relay_body]))
         .into_any_element()
 }

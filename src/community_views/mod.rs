@@ -35,8 +35,9 @@ use crate::nostr_feed::VideoItem;
 use crate::{
     ACCENT_VIOLET, ACCENT_VIOLET_HOVER, ACCENT_VIOLET_TEXT, ActiveQueue, BG_BUTTON,
     BG_BUTTON_HOVER, BG_CARD, BG_CARD_HOVER, BG_CHROME, BG_ELEVATED, BG_SIDEBAR, BORDER_SUBTLE,
-    BORDER_VIOLET, LoginReason, MainViewMode, NosTubeApp, PlaybackState, RightSidebarTab,
-    TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, is_real_author_pubkey, truncate_chars,
+    BORDER_VIOLET, LiveStatusFilter, LoginReason, MainViewMode, NosTubeApp, PlaybackState,
+    RightSidebarTab, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, is_real_author_pubkey,
+    truncate_chars,
 };
 
 mod actions;
@@ -50,6 +51,7 @@ impl NosTubeApp {
     pub(crate) fn on_community_account_activated(&mut self, pubkey: &str, cx: &mut Context<Self>) {
         let ticket = self.session_state.current_ticket();
         self.community.activate_account(pubkey, ticket.generation);
+        self.private_mutes_decrypted_for = None;
         self.update_sync();
         self.read_local_account(cx);
         self.read_local_comments(cx);
@@ -87,6 +89,7 @@ impl NosTubeApp {
                             this.community.follows = parse_follow_set_events(&owner, &follows_ev);
                         }
                         this.community.mutes.apply_account_events(&owner, &mutes_ev);
+                        this.decrypt_private_mutes(cx);
                         this.community.reports.ingest_events(&reports_ev);
                         this.community
                             .moderation_policy
@@ -117,6 +120,7 @@ impl NosTubeApp {
     pub(crate) fn on_community_logout(&mut self) {
         let generation = self.session_state.generation;
         self.community.logout(generation);
+        self.private_mutes_decrypted_for = None;
     }
 
     pub(crate) fn load_moderation_presets(&mut self, cx: &mut Context<Self>) {
@@ -227,7 +231,60 @@ impl NosTubeApp {
         cx.notify();
     }
 
+    /// Decrypts the private part of the user's mute list through the remote signer, once
+    /// per list version, so privately muted authors are hidden too.
+    pub(crate) fn decrypt_private_mutes(&mut self, cx: &mut Context<Self>) {
+        let Some(ciphertext) = self.community.mutes.encrypted_private_part() else {
+            return;
+        };
+        // One signer request per ciphertext and session (a refusal is not retried).
+        if self.private_mutes_decrypted_for.as_deref() == Some(ciphertext.as_str()) {
+            return;
+        }
+        let Some(session) = self.account_session.clone() else {
+            return;
+        };
+        self.private_mutes_decrypted_for = Some(ciphertext.clone());
+        let source = ciphertext.clone();
+        let (tx, rx) = oneshot::channel();
+        self.runtime.spawn(async move {
+            let result =
+                crate::nip46::decrypt_own_content(&session, &ciphertext, Duration::from_secs(30))
+                    .await;
+            let _ = tx.send(result);
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(result) = rx.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(plaintext) => {
+                    if this.community.mutes.apply_private_part(&source, &plaintext) > 0 {
+                        cx.notify();
+                    }
+                }
+                Err(err) => {
+                    eprintln!("[mutes] could not decrypt private mute list: {err:#}");
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Whether a video list should hide `video` because its author is on the user's
+    /// mute list (public and decrypted private entries). Applied when lists render, so
+    /// muting someone hides their videos at once. Author pages are exempt: opening a
+    /// profile is deliberate (see `MuteListState::is_hidden_in_surface`).
+    pub(crate) fn is_muted_video(&self, video: &VideoItem) -> bool {
+        self.community
+            .mutes
+            .is_hidden_in_surface(&video.pubkey, ModerationSurface::Feed)
+    }
+
     pub(crate) fn is_video_allowed_by_moderation(&self, video: &VideoItem) -> bool {
+        if self.is_muted_video(video) {
+            return false;
+        }
         let mut policy = self.community.moderation_policy.clone();
         policy.nsfw_filter = self.settings.nsfw_filter;
         let input = VideoModerationInput {
@@ -240,6 +297,36 @@ impl NosTubeApp {
         !matches!(
             policy.evaluate_video(&input, ModerationSurface::Feed),
             ModerationDecision::Block { .. } | ModerationDecision::Hide { .. }
+        )
+    }
+
+    /// Returns the NSFW warning reason for `video` from `content_warning`, the active
+    /// moderation preset (`nsfw_pubkeys`, `nsfw_event_ids`, `nsfw_tags`), or default NSFW tags.
+    pub(crate) fn video_nsfw_warning(&self, video: &VideoItem) -> Option<String> {
+        let mut policy = self.community.moderation_policy.clone();
+        policy.nsfw_filter = self.settings.nsfw_filter;
+        let input = VideoModerationInput {
+            event_id: &video.id,
+            pubkey: &video.pubkey,
+            tags: &video.tags,
+            content_warning: video.content_warning.as_deref(),
+            alias_ids: &video.alias_ids,
+        };
+        match policy.evaluate_video(&input, ModerationSurface::Feed) {
+            ModerationDecision::Warn { reason } | ModerationDecision::Hide { reason } => {
+                Some(reason)
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether `pubkey` is marked as NSFW by the active moderation preset.
+    pub(crate) fn is_author_nsfw(&self, pubkey: &str) -> bool {
+        let mut policy = self.community.moderation_policy.clone();
+        policy.nsfw_filter = self.settings.nsfw_filter;
+        matches!(
+            policy.evaluate_author(pubkey),
+            ModerationDecision::Warn { .. } | ModerationDecision::Hide { .. }
         )
     }
 
@@ -274,6 +361,8 @@ impl NosTubeApp {
     pub(crate) fn render_community_nav_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let lang = self.settings.language;
         let unread = self.community.notifications.unread_count();
+        let has_playback = self.selected_video.is_some() || self.is_live_mode();
+        let shrink_hint = tr(lang, "nav.shrink_hint").to_string();
         let notif_label = if unread > 0 {
             let count = unread.to_string();
             tf(lang, "nav.notifications_count", &[&count])
@@ -451,38 +540,49 @@ impl NosTubeApp {
                                 .when(unread > 0, |el| el.child(format!("{unread}"))),
                         )
                     })
-                    .child(
-                        div()
-                            .id("nav-shrink-btn")
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .cursor_pointer()
-                            .hover(|s| s.bg(rgba(0xffffff12)))
-                            .text_xs()
-                            .text_color(rgb(TEXT_SECONDARY))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.shrink_to_sidebar(cx);
-                            }))
-                            .child(tr(lang, "nav.shrink")),
-                    )
-                    .child(
-                        div()
-                            .id("nav-back-to-player-btn")
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .cursor_pointer()
-                            .bg(rgba(0x8b5cf624))
-                            .hover(|s| s.bg(rgba(0x8b5cf636)))
-                            .text_xs()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(ACCENT_VIOLET_TEXT))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.exit_gallery_to_player(cx);
-                            }))
-                            .child(tr(lang, "nav.back_to_playback")),
-                    ),
+                    // Both buttons return to a playing video; without one they lead nowhere.
+                    .when(has_playback, |el| {
+                        el.child(
+                            div()
+                                .id("nav-shrink-btn")
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_1()
+                                .px_2()
+                                .py_1()
+                                .rounded_md()
+                                .cursor_pointer()
+                                .hover(|s| s.bg(rgba(0xffffff12)))
+                                .text_xs()
+                                .text_color(rgb(TEXT_SECONDARY))
+                                .tooltip(move |_, cx| {
+                                    NosTubeApp::tooltip_view(shrink_hint.clone(), cx)
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.shrink_to_sidebar(cx);
+                                }))
+                                .child(crate::icons::icon(crate::icons::Icon::PanelLeft, 14.0))
+                                .child(tr(lang, "nav.shrink")),
+                        )
+                        .child(
+                            div()
+                                .id("nav-back-to-player-btn")
+                                .px_2()
+                                .py_1()
+                                .rounded_md()
+                                .cursor_pointer()
+                                .bg(rgba(0x8b5cf624))
+                                .hover(|s| s.bg(rgba(0x8b5cf636)))
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(ACCENT_VIOLET_TEXT))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.exit_gallery_to_player(cx);
+                                }))
+                                .child(tr(lang, "nav.back_to_playback")),
+                        )
+                    }),
             )
             .into_any_element()
     }
@@ -534,45 +634,4 @@ fn find_comment_node<'a>(nodes: &'a [CommentNode], id: &str) -> Option<&'a Comme
 
 fn count_comments(nodes: &[CommentNode]) -> usize {
     nodes.iter().map(|n| 1 + count_comments(&n.replies)).sum()
-}
-
-fn render_blinking_caret() -> impl IntoElement {
-    let millis = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    let visible = (millis / 530).is_multiple_of(2);
-    div()
-        .flex_shrink_0()
-        .w(px(2.0))
-        .h(px(14.0))
-        .mx(px(0.5))
-        .rounded_xs()
-        .bg(if visible {
-            rgb(ACCENT_VIOLET_TEXT)
-        } else {
-            rgba(0x00000000)
-        })
-}
-
-fn render_editor_content(buf: &crate::text_edit::TextEditBuffer) -> impl IntoElement {
-    let (before, selected, after) = buf.render_parts();
-    div()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .text_xs()
-        .text_color(rgb(TEXT_PRIMARY))
-        .when(!before.is_empty(), |el| el.child(before.to_string()))
-        .child(if !selected.is_empty() {
-            div()
-                .bg(rgba(0x8b5cf655))
-                .rounded_xs()
-                .child(selected.to_string())
-                .into_any_element()
-        } else {
-            render_blinking_caret().into_any_element()
-        })
-        .when(!after.is_empty(), |el| el.child(after.to_string()))
 }

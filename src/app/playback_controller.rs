@@ -7,7 +7,7 @@ impl NosTubeApp {
                 cx.background_executor().timer(FRAME_POLL_INTERVAL).await;
                 let keep_running = this.update(cx, |this, cx| {
                     this.resolve_profiles(cx);
-                    let mut changed = false;
+                    let mut changed = this.poll_images();
 
                     if this.selected_video.is_some() || this.is_live_mode() {
                         if let Some(frame) = this.player.latest_frame_if_newer(this.last_frame_seq)
@@ -148,12 +148,9 @@ impl NosTubeApp {
                     }
 
                     // Auto-hide player chrome after idle delay with a smooth ease-out fade
-                    // (even when the chat/info sidebar stays open).
+                    // (even when the chat/info sidebar stays open). Shorts have no chrome to hide.
                     if this.chrome_visible
-                        && matches!(
-                            this.main_view_mode,
-                            MainViewMode::Player | MainViewMode::Shorts
-                        )
+                        && matches!(this.main_view_mode, MainViewMode::Player)
                         && (this.selected_video.is_some() || this.is_live_mode())
                         && !this.dragging_seek
                         && !this.dragging_volume
@@ -174,6 +171,17 @@ impl NosTubeApp {
                                 this.chrome_opacity = next_opacity;
                                 changed = true;
                             }
+                        }
+                    }
+
+                    // Blink the caret of a focused text input.
+                    if this.search_focused
+                        || this.community.active_input != community_ui::ActiveCommunityInput::None
+                    {
+                        let phase = ui_controls::caret_visible();
+                        if phase != this.caret_phase {
+                            this.caret_phase = phase;
+                            changed = true;
                         }
                     }
 
@@ -268,6 +276,31 @@ impl NosTubeApp {
             }
         }
 
+        if !self.dragging_seek {
+            let new_hover = if !matches!(self.main_view_mode, MainViewMode::Shorts) {
+                self.progress_bounds.get().and_then(|bounds| {
+                    let width = bounds.size.width.as_f32();
+                    if width > 0.0 && bounds.contains(&event.position) {
+                        let rel_x = (event.position.x - bounds.left()).as_f32();
+                        Some((rel_x / width).clamp(0.0, 1.0))
+                    } else {
+                        None
+                    }
+                })
+            } else {
+                None
+            };
+            let hover_changed = match (self.hover_seek_frac, new_hover) {
+                (Some(a), Some(b)) => (a - b).abs() > 0.001,
+                (None, None) => false,
+                _ => true,
+            };
+            if hover_changed {
+                self.hover_seek_frac = new_hover;
+                changed = true;
+            }
+        }
+
         if self.dragging_volume {
             if event.pressed_button != Some(MouseButton::Left) {
                 self.dragging_volume = false;
@@ -326,7 +359,13 @@ impl NosTubeApp {
         cx: &mut Context<Self>,
         f: impl FnOnce(&mut AppSettings, &MpvPlayer, &mut PlaybackState),
     ) {
+        let old_proxy = self.settings.use_image_proxy;
+        let old_servers = self.settings.active_blossom_servers();
         f(&mut self.settings, &self.player, &mut self.playback);
+        self.images.settings_changed(
+            old_proxy != self.settings.use_image_proxy
+                || old_servers != self.settings.active_blossom_servers(),
+        );
         if let Err(err) = self.settings.save() {
             let lang = self.settings.language;
             let detail = truncate_chars(&err.to_string(), 36);
@@ -429,38 +468,33 @@ impl NosTubeApp {
         }
 
         if self.search_focused {
-            if cmd_or_ctrl && key == "v" {
-                self.paste_into_search(cx);
-                return;
-            }
-            if !cmd_or_ctrl && !mods.alt {
-                match key {
-                    "escape" => {
-                        self.search_focused = false;
-                        cx.notify();
-                        return;
-                    }
-                    "enter" => {
-                        self.submit_search(cx);
-                        return;
-                    }
-                    "backspace" => {
-                        self.search_input.pop();
-                        cx.notify();
-                        return;
-                    }
-                    _ => {
-                        if let Some(ch) = event.keystroke.key_char.as_deref()
-                            && !ch.is_empty()
-                            && !ch.chars().any(char::is_control)
-                            && self.search_input.chars().count() < SEARCH_INPUT_MAX_CHARS
-                        {
-                            self.search_input.push_str(ch);
-                            cx.notify();
-                        }
-                        return;
-                    }
+            let clipboard = (cmd_or_ctrl && key == "v")
+                .then(|| cx.read_from_clipboard().and_then(|item| item.text()))
+                .flatten();
+            let text_key = text_edit::TextKey {
+                key,
+                key_char: event.keystroke.key_char.as_deref(),
+                cmd: cmd_or_ctrl,
+                shift: mods.shift,
+                alt: mods.alt,
+                clipboard: clipboard.as_deref(),
+            };
+            match self
+                .search_input
+                .handle_key(&text_key, SEARCH_INPUT_OPTIONS)
+            {
+                text_edit::TextKeyOutcome::Submit => self.submit_search(cx),
+                text_edit::TextKeyOutcome::Cancel => {
+                    self.search_focused = false;
+                    cx.notify();
                 }
+                text_edit::TextKeyOutcome::Edited => cx.notify(),
+                // Other Cmd/Ctrl shortcuts keep working while the search box is focused.
+                text_edit::TextKeyOutcome::Ignored if cmd_or_ctrl && key != "v" => {}
+                text_edit::TextKeyOutcome::Ignored => return,
+            }
+            if !(cmd_or_ctrl && key != "v") {
+                return;
             }
         }
 

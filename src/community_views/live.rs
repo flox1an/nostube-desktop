@@ -1,4 +1,5 @@
 use super::*;
+use gpui::{anchored, deferred};
 
 impl NosTubeApp {
     pub(crate) fn open_live_view(&mut self, cx: &mut Context<Self>) {
@@ -6,25 +7,6 @@ impl NosTubeApp {
         self.community.active_input = ActiveCommunityInput::None;
         self.load_live_streams_view(cx);
         cx.notify();
-    }
-
-    fn enqueue_live_thumbnails(&mut self) {
-        let now = now_unix_secs();
-        let groups = self.community.live_discovery.groups(
-            now,
-            &self.community.moderation_policy,
-            &self.community.mutes,
-        );
-        let urls: Vec<String> = groups
-            .live_now
-            .into_iter()
-            .chain(groups.planned)
-            .chain(groups.ended)
-            .filter_map(|s| s.image_url)
-            .collect();
-        for url in urls {
-            self.enqueue_image(&url, 480, 270);
-        }
     }
 
     pub(crate) fn load_live_streams_view(&mut self, cx: &mut Context<Self>) {
@@ -64,7 +46,6 @@ impl NosTubeApp {
                     &this.community.moderation_policy,
                     &this.community.mutes,
                 );
-                this.enqueue_live_thumbnails();
                 cx.notify();
             });
         })
@@ -97,7 +78,6 @@ impl NosTubeApp {
                             &this.community.moderation_policy,
                             &this.community.mutes,
                         );
-                        this.enqueue_live_thumbnails();
                     }
                     Err(err) => {
                         // Keep cached streams visible if the remote refresh fails.
@@ -228,8 +208,35 @@ impl NosTubeApp {
             &self.community.moderation_policy,
             &self.community.mutes,
         );
+        let filter = self.live_status_filter;
+        let filter_options = [
+            (LiveStatusFilter::Live, "live.now", groups.live_now.len()),
+            (
+                LiveStatusFilter::Planned,
+                "live.planned",
+                groups.planned.len(),
+            ),
+            (LiveStatusFilter::Ended, "live.ended", groups.ended.len()),
+        ];
+        let filter_label = |f: LiveStatusFilter| {
+            let (_, key, count) = filter_options.iter().find(|(o, _, _)| *o == f).unwrap();
+            tf(lang, key, &[&count.to_string()])
+        };
+        let current_label = filter_label(filter);
+        let streams: Vec<LiveStream> = match filter {
+            LiveStatusFilter::Live => groups.live_now,
+            LiveStatusFilter::Planned => groups.planned,
+            LiveStatusFilter::Ended => groups.ended,
+        }
+        .into_iter()
+        // Hide streams hosted or published by muted authors.
+        .filter(|s| {
+            !self.community.mutes.is_muted(&s.host_pubkey)
+                && !self.community.mutes.is_muted(&s.publisher_pubkey)
+        })
+        .collect();
 
-        let render_group = |id_prefix: &'static str, title: String, streams: Vec<LiveStream>| {
+        let render_group = |id_prefix: &'static str, streams: Vec<LiveStream>| {
             let mut cards = Vec::new();
             for (idx, stream) in streams.into_iter().enumerate() {
                 let is_live_now = matches!(stream.status, LiveStreamStatus::Live);
@@ -244,10 +251,11 @@ impl NosTubeApp {
                 } else {
                     truncate_chars(&stream.title, 72)
                 };
-                let thumb = stream
-                    .image_url
-                    .as_deref()
-                    .and_then(|url| self.thumbnails.get(url.trim()).cloned());
+                let thumb = self.image(
+                    crate::ImageKind::Poster,
+                    stream.image_url.as_deref(),
+                    &stream.host_pubkey,
+                );
                 let viewers_label = stream.viewers.filter(|&v| v > 0).map(|v| v.to_string());
                 let host = self.profile_identity(&stream.host_pubkey, None, 22.);
                 let stream_click = stream.clone();
@@ -275,7 +283,8 @@ impl NosTubeApp {
                                 .h(px(164.0))
                                 .bg(rgb(0x0b0b10))
                                 .overflow_hidden()
-                                .child(if let Some(image) = thumb {
+                                .children(thumb.observer)
+                                .child(if let Some(image) = thumb.loaded {
                                     img(image)
                                         .size_full()
                                         .object_fit(ObjectFit::Cover)
@@ -353,23 +362,91 @@ impl NosTubeApp {
                         .into_any_element(),
                 );
             }
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(TEXT_SECONDARY))
-                        .child(title),
-                )
-                .child(div().flex().flex_wrap().gap_4().children(cards))
+            div().flex().flex_wrap().gap_4().children(cards)
         };
 
-        let live_count = groups.live_now.len().to_string();
-        let planned_count = groups.planned.len().to_string();
-        let ended_count = groups.ended.len().to_string();
+        let menu_items: Vec<AnyElement> = filter_options
+            .iter()
+            .enumerate()
+            .map(|(idx, (option, _, _))| {
+                let option = *option;
+                let active = option == filter;
+                div()
+                    .id(("live-filter-option", idx))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py_1p5()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .text_xs()
+                    .text_color(rgb(if active { TEXT_PRIMARY } else { TEXT_SECONDARY }))
+                    .hover(|s| s.bg(rgb(BG_BUTTON_HOVER)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.live_status_filter = option;
+                        this.live_filter_open = false;
+                        cx.notify();
+                    }))
+                    .child(div().w(px(12.0)).when(active, |el| {
+                        el.child(crate::icons::icon(crate::icons::Icon::Check, 12.0))
+                    }))
+                    .child(filter_label(option))
+                    .into_any_element()
+            })
+            .collect();
+
+        let filter_dropdown = div()
+            .relative()
+            .child(
+                div()
+                    .id("live-filter-toggle")
+                    .px_3()
+                    .py_1()
+                    .rounded_md()
+                    .bg(rgb(BG_BUTTON))
+                    .hover(|s| s.bg(rgb(BG_BUTTON_HOVER)))
+                    .border_1()
+                    .border_color(rgb(BORDER_SUBTLE))
+                    .cursor_pointer()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1p5()
+                    .text_xs()
+                    .text_color(rgb(TEXT_PRIMARY))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.live_filter_open = !this.live_filter_open;
+                        cx.notify();
+                    }))
+                    .child(current_label)
+                    .child(crate::icons::icon(crate::icons::Icon::ChevronDown, 12.0)),
+            )
+            .when(self.live_filter_open, |el| {
+                el.child(deferred(
+                    anchored().snap_to_window().child(
+                        div()
+                            .id("live-filter-menu")
+                            .occlude()
+                            .mt_1()
+                            .min_w(px(180.0))
+                            .p_1()
+                            .flex()
+                            .flex_col()
+                            .rounded_lg()
+                            .bg(rgb(BG_ELEVATED))
+                            .border_1()
+                            .border_color(rgb(BORDER_SUBTLE))
+                            .shadow_lg()
+                            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                                this.live_filter_open = false;
+                                cx.notify();
+                            }))
+                            .children(menu_items),
+                    ),
+                ))
+            });
 
         div()
             .id("live-streams-scroll")
@@ -390,10 +467,18 @@ impl NosTubeApp {
                     .justify_between()
                     .child(
                         div()
-                            .text_base()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(TEXT_PRIMARY))
-                            .child(tr(lang, "live.title")),
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .text_base()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .child(tr(lang, "live.title")),
+                            )
+                            .child(filter_dropdown),
                     )
                     .child(
                         div()
@@ -419,37 +504,16 @@ impl NosTubeApp {
                             .child(tr(lang, "common.refresh")),
                     ),
             )
-            .when(
-                groups.live_now.is_empty() && groups.planned.is_empty() && groups.ended.is_empty(),
-                |el| {
-                    el.child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(TEXT_MUTED))
-                            .child(tr(lang, "live.empty")),
-                    )
-                },
-            )
-            .when(!groups.live_now.is_empty(), |el| {
-                el.child(render_group(
-                    "live-now",
-                    tf(lang, "live.now", &[&live_count]),
-                    groups.live_now,
-                ))
+            .when(streams.is_empty(), |el| {
+                el.child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(TEXT_MUTED))
+                        .child(tr(lang, "live.empty")),
+                )
             })
-            .when(!groups.planned.is_empty(), |el| {
-                el.child(render_group(
-                    "live-planned",
-                    tf(lang, "live.planned", &[&planned_count]),
-                    groups.planned,
-                ))
-            })
-            .when(!groups.ended.is_empty(), |el| {
-                el.child(render_group(
-                    "live-ended",
-                    tf(lang, "live.ended", &[&ended_count]),
-                    groups.ended,
-                ))
+            .when(!streams.is_empty(), |el| {
+                el.child(render_group("live-card", streams))
             })
             .into_any_element()
     }
@@ -584,54 +648,23 @@ impl NosTubeApp {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(
-                        div()
-                            .id("live-chat-input")
-                            .px_2()
-                            .py_1p5()
-                            .rounded_md()
-                            .bg(rgb(0x0e0e15))
-                            .border_1()
-                            .border_color(if focused {
-                                rgb(ACCENT_VIOLET)
-                            } else {
-                                rgb(BORDER_SUBTLE)
-                            })
-                            .cursor_pointer()
-                            .text_xs()
-                            .text_color(if chat_draft.is_empty() {
-                                rgb(TEXT_MUTED)
-                            } else {
-                                rgb(TEXT_PRIMARY)
-                            })
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.search_focused = false;
-                                this.community.active_input = ActiveCommunityInput::LiveChat;
-                                this.focus_handle.focus(window, cx);
-                                cx.notify();
-                            }))
-                            .child(if chat_draft.is_empty() {
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .text_xs()
-                                    .text_color(rgb(TEXT_MUTED))
-                                    .when(focused, |el| el.child(render_blinking_caret()))
-                                    .child(tr(lang, "live.chat_placeholder"))
-                                    .into_any_element()
-                            } else if focused {
-                                let mut buf = self.community.live_chat_editor.clone();
-                                buf.sync_text(&chat_draft);
-                                render_editor_content(&buf).into_any_element()
-                            } else {
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .child(chat_draft)
-                                    .into_any_element()
-                            }),
-                    )
+                    .child({
+                        let mut buf = self.community.live_chat_editor.clone();
+                        buf.sync_text(&chat_draft);
+                        crate::ui_controls::text_input(
+                            "live-chat-input",
+                            &buf,
+                            tr(lang, "live.chat_placeholder"),
+                            focused,
+                            true,
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.search_focused = false;
+                            this.community.active_input = ActiveCommunityInput::LiveChat;
+                            this.focus_handle.focus(window, cx);
+                            cx.notify();
+                        }))
+                    })
                     .child(
                         div()
                             .id("live-chat-send")

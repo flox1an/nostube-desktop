@@ -10,7 +10,7 @@ use super::url_media::{
     normalize_archive_org_url, normalize_blossom_servers, parse_dim_height, parse_duration_secs,
     parse_published_at, resolve_blossom_hash_and_ext, strip_urls, variant_format_rank,
 };
-use super::{KIND_PLAYLIST, NSFW_TAGS};
+use super::{KIND_PLAYLIST, NSFW_PLATFORMS, NSFW_TAGS};
 use crate::video_ref::{
     KIND_ADDRESSABLE_SHORT, KIND_ADDRESSABLE_VIDEO, KIND_REGULAR_SHORT, KIND_REGULAR_VIDEO,
     VideoKey, is_addressable_video_kind, merge_alias_lists,
@@ -399,8 +399,9 @@ pub(super) fn parse_video_event(
             if ext.eq_ignore_ascii_case("m3u8") {
                 continue;
             }
-            for server in &normalized_blossom_servers {
-                let candidate = format!("{server}/{sha256}.{ext}");
+            for candidate in
+                crate::blossom::mirrors(&normalized_blossom_servers, &sha256, Some(&ext))
+            {
                 if seen_urls.insert(candidate.clone()) {
                     video_urls.push(candidate);
                 }
@@ -408,7 +409,23 @@ pub(super) fn parse_video_event(
         }
     }
 
-    let thumbnail_url = imeta_images.into_iter().next().or(thumb_tag);
+    let mut thumbnail_candidates: Vec<String> = Vec::new();
+    for url in imeta_images.into_iter().chain(thumb_tag) {
+        let url = url.trim().to_string();
+        if is_http_url(&url) && !thumbnail_candidates.contains(&url) {
+            thumbnail_candidates.push(url);
+        }
+    }
+    let mut thumbnail_candidates = thumbnail_candidates.into_iter();
+    let thumbnail_url = thumbnail_candidates.next();
+    let thumbnail_fallbacks: Vec<String> = thumbnail_candidates.collect();
+    has_nsfw_tag |= event.tags.iter().any(|tag| {
+        let slice = tag.as_slice();
+        matches!(
+            (slice.first(), slice.get(1)),
+            (Some(name), Some(value)) if is_nsfw_marker(name, value)
+        )
+    });
     if content_warning.is_none() && (has_content_warning_tag || has_nsfw_tag) {
         content_warning = Some("NSFW".to_string());
     }
@@ -431,6 +448,7 @@ pub(super) fn parse_video_event(
         author_profile: None,
         author_name: None,
         thumbnail_url,
+        thumbnail_fallbacks,
         duration_secs,
         published_at: published_at.unwrap_or_else(|| event.created_at.as_secs()),
         video_urls,
@@ -597,14 +615,24 @@ fn is_nsfw_event(event: &Event) -> bool {
         if name.eq_ignore_ascii_case("content-warning") {
             return true;
         }
-        if name == "t"
-            && let Some(val) = slice.get(1)
+        if let Some(val) = slice.get(1)
+            && is_nsfw_marker(name, val)
         {
-            let lower = val.trim().to_ascii_lowercase();
-            if NSFW_TAGS.contains(&lower.as_str()) {
-                return true;
-            }
+            return true;
         }
     }
     false
+}
+
+/// Whether one tag marks the video as adult content without a NIP-36 content-warning:
+/// an NSFW hashtag, or an import from an adult platform (`d` prefix, `client`, `source`),
+/// as in nostube web's `hasNsfwPlatformAttributes`.
+fn is_nsfw_marker(name: &str, value: &str) -> bool {
+    let value = value.trim().to_ascii_lowercase();
+    match name {
+        "t" => NSFW_TAGS.contains(&value.as_str()),
+        "d" => NSFW_PLATFORMS.iter().any(|p| value.starts_with(p)),
+        "client" | "source" => NSFW_PLATFORMS.contains(&value.as_str()),
+        _ => false,
+    }
 }

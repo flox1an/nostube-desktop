@@ -1,4 +1,5 @@
 use crate::*;
+use gpui::{HighlightStyle, InteractiveText, StyledText};
 
 impl NosTubeApp {
     pub(crate) fn render_info_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -72,6 +73,7 @@ impl NosTubeApp {
             };
             let description = truncate_chars(&video.description, 2000);
             let meta_suffix = video_warning_text(video)
+                .or_else(|| self.video_nsfw_warning(video))
                 .map(|warning| tf(lang, "info.warning_suffix", &[&warning]))
                 .unwrap_or_default();
 
@@ -80,7 +82,12 @@ impl NosTubeApp {
                 let queue = ActiveQueue::Related {
                     videos: self.related_videos.clone(),
                 };
-                for (idx, related) in self.related_videos.iter().enumerate() {
+                for (idx, related) in self
+                    .related_videos
+                    .iter()
+                    .filter(|v| !self.is_muted_video(v))
+                    .enumerate()
+                {
                     let is_current = self
                         .selected_video
                         .as_ref()
@@ -433,12 +440,53 @@ impl NosTubeApp {
                         let has_mirrors = !mirror_rows.is_empty();
                         let mirror_count = mirror_rows.len().to_string();
                         let mut mirror_rows = Some(mirror_rows);
+                        let duration_opt = if state.duration > 0.0 {
+                            Some(state.duration)
+                        } else if video.duration_secs > 0 {
+                            Some(video.duration_secs as f64)
+                        } else {
+                            None
+                        };
+                        let chapters = parse_video_chapters(&video.description, duration_opt);
+                        let current_pos = state.position.max(0.0);
+                        let active_chapter_secs = chapters
+                            .iter()
+                            .rfind(|(secs, _)| (*secs as f64) <= current_pos + 0.5)
+                            .map(|(secs, _)| *secs);
+
                         let desc_long = description.chars().count() > 220;
                         let desc_display = if desc_long && !self.description_expanded {
                             format!("{}…", truncate_chars(&description, 220))
                         } else {
                             description.clone()
                         };
+                        let desc_timestamps = find_inline_timestamps(&desc_display);
+                        let ts_style = HighlightStyle {
+                            color: Some(rgb(ACCENT_VIOLET_TEXT).into()),
+                            font_weight: Some(FontWeight::MEDIUM),
+                            background_color: Some(rgba(0x8b5cf622).into()),
+                            ..Default::default()
+                        };
+                        let ts_ranges: Vec<_> =
+                            desc_timestamps.iter().map(|(r, _)| r.clone()).collect();
+                        let ts_secs: Vec<u64> = desc_timestamps.iter().map(|(_, s)| *s).collect();
+                        let app = cx.entity().downgrade();
+                        let desc_text = InteractiveText::new(
+                            "info-desc-text",
+                            StyledText::new(desc_display)
+                                .with_highlights(ts_ranges.iter().map(|r| (r.clone(), ts_style))),
+                        )
+                        .on_click(ts_ranges, move |idx, _, cx| {
+                            let target = ts_secs[idx] as f64;
+                            app.update(cx, |this, cx| {
+                                this.player.seek_absolute(target);
+                                this.playback.position = target;
+                                this.note_user_activity();
+                                cx.notify();
+                            })
+                            .ok();
+                        });
+
                         div()
                             .flex()
                             .flex_col()
@@ -459,7 +507,7 @@ impl NosTubeApp {
                                                 .border_color(rgb(BORDER_SUBTLE))
                                                 .text_xs()
                                                 .text_color(rgb(TEXT_SECONDARY))
-                                                .child(desc_display),
+                                                .child(desc_text),
                                         )
                                         .when(desc_long, |el| {
                                             el.child(
@@ -480,6 +528,90 @@ impl NosTubeApp {
                                                     }),
                                             )
                                         }),
+                                )
+                            })
+                            // Chapters parsed from description timestamps
+                            .when(!chapters.is_empty(), |el| {
+                                let rows: Vec<AnyElement> = chapters
+                                    .into_iter()
+                                    .enumerate()
+                                    .map(|(idx, (secs, title))| {
+                                        let is_active = active_chapter_secs == Some(secs);
+                                        div()
+                                            .id(("info-chapter-row", idx))
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap_2()
+                                            .px_2()
+                                            .py_1p5()
+                                            .rounded_md()
+                                            .bg(if is_active {
+                                                rgba(0x8b5cf624)
+                                            } else {
+                                                rgba(0x00000000)
+                                            })
+                                            .hover(|s| s.bg(rgb(BG_BUTTON_HOVER)))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                let target = secs as f64;
+                                                this.player.seek_absolute(target);
+                                                this.playback.position = target;
+                                                this.note_user_activity();
+                                                cx.notify();
+                                            }))
+                                            .child(
+                                                div()
+                                                    .flex_shrink_0()
+                                                    .px_1p5()
+                                                    .py_0p5()
+                                                    .rounded_sm()
+                                                    .bg(rgba(0x8b5cf622))
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(rgb(ACCENT_VIOLET_TEXT))
+                                                    .child(format_time(secs as f64)),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .text_xs()
+                                                    .text_color(if is_active {
+                                                        rgb(TEXT_PRIMARY)
+                                                    } else {
+                                                        rgb(TEXT_SECONDARY)
+                                                    })
+                                                    .child(title),
+                                            )
+                                            .into_any_element()
+                                    })
+                                    .collect();
+                                el.child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1p5()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(rgb(TEXT_MUTED))
+                                                .child(tr(lang, "info.chapters")),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_col()
+                                                .gap_0p5()
+                                                .p_1p5()
+                                                .rounded_lg()
+                                                .bg(rgb(BG_CARD))
+                                                .border_1()
+                                                .border_color(rgb(BORDER_SUBTLE))
+                                                .children(rows),
+                                        ),
                                 )
                             })
                             // Tags

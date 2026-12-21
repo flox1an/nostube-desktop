@@ -107,19 +107,59 @@ impl NosTubeApp {
                     .child(status_text),
             );
 
+        let available = (window.viewport_size().width.as_f32() - 40.0).max(240.0);
+        let (video_width, video_cols) = grid_card_width(available, 250.0, 16.0, 6);
+        let (short_width, short_cols) = grid_card_width(available, 170.0, 16.0, 8);
+
         let home_sections: Option<AnyElement> = if is_feed_mode {
             let signed_in = self.session_state.scope.pubkey().is_some();
-            let sub_items: Vec<VideoItem> = if signed_in {
+            // Portrait and landscape need different grid dimensions: one row each, max.
+            let (sub_shorts, sub_videos): (Vec<&VideoItem>, Vec<&VideoItem>) = if signed_in {
                 self.community
                     .subscriptions
                     .items
                     .iter()
-                    .take(4)
-                    .cloned()
-                    .collect()
+                    .partition(|v| is_portrait_video(v))
             } else {
-                Vec::new()
+                Default::default()
             };
+            let sub_video_cards: Vec<AnyElement> = sub_videos
+                .into_iter()
+                .filter(|v| !self.is_muted_video(v))
+                .take(video_cols)
+                .enumerate()
+                .map(|(idx, v)| {
+                    self.render_grid_card(
+                        "home-sub-card",
+                        idx,
+                        v,
+                        false,
+                        ActiveQueue::GlobalFeed,
+                        false,
+                        video_width,
+                        cx,
+                    )
+                })
+                .collect();
+            let sub_short_cards: Vec<AnyElement> = sub_shorts
+                .into_iter()
+                .take(short_cols)
+                .enumerate()
+                .map(|(idx, v)| {
+                    self.render_grid_card(
+                        "home-sub-short",
+                        idx,
+                        v,
+                        false,
+                        ActiveQueue::GlobalFeed,
+                        false,
+                        short_width,
+                        cx,
+                    )
+                })
+                .collect();
+            let has_subs = !sub_video_cards.is_empty() || !sub_short_cards.is_empty();
+            let both_sub_kinds = !sub_video_cards.is_empty() && !sub_short_cards.is_empty();
             let live_items = self
                 .community
                 .live_discovery
@@ -130,8 +170,7 @@ impl NosTubeApp {
                 )
                 .live_now;
             let live_preview: Vec<_> = live_items.into_iter().take(4).collect();
-            let has_history = !self.history.continue_watching(1).is_empty();
-            if !has_history && sub_items.is_empty() && live_preview.is_empty() {
+            if !has_subs && live_preview.is_empty() {
                 None
             } else {
                 Some(
@@ -140,39 +179,7 @@ impl NosTubeApp {
                         .flex_col()
                         .gap_4()
                         .pb_3()
-                        .when(has_history, |el| {
-                            el.child(
-                                div().flex().flex_row().justify_end().child(
-                                    div()
-                                        .id("home-history-see-all")
-                                        .cursor_pointer()
-                                        .text_xs()
-                                        .text_color(rgb(ACCENT_VIOLET_TEXT))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.push_nav_snapshot();
-                                            this.open_history_view(cx);
-                                        }))
-                                        .child(tr(lang, "home.see_all")),
-                                ),
-                            )
-                        })
-                        .when(!sub_items.is_empty(), |el| {
-                            let cards: Vec<AnyElement> = sub_items
-                                .iter()
-                                .enumerate()
-                                .map(|(idx, v)| {
-                                    self.render_grid_card(
-                                        "home-sub-card",
-                                        idx,
-                                        v,
-                                        false,
-                                        ActiveQueue::GlobalFeed,
-                                        false,
-                                        260.0,
-                                        cx,
-                                    )
-                                })
-                                .collect();
+                        .when(has_subs, |el| {
                             el.child(
                                 div()
                                     .flex()
@@ -204,7 +211,36 @@ impl NosTubeApp {
                                                     .child(tr(lang, "home.see_all")),
                                             ),
                                     )
-                                    .child(div().flex().flex_wrap().gap_3().children(cards)),
+                                    .when(!sub_video_cards.is_empty(), |el| {
+                                        el.child(
+                                            div()
+                                                .flex()
+                                                .flex_wrap()
+                                                .items_start()
+                                                .gap_4()
+                                                .children(sub_video_cards),
+                                        )
+                                    })
+                                    .when(!sub_short_cards.is_empty(), |el| {
+                                        el.when(both_sub_kinds, |el| {
+                                            el.child(
+                                                div()
+                                                    .pt_2()
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(rgb(TEXT_MUTED))
+                                                    .child(tr(lang, "grid.section.shorts")),
+                                            )
+                                        })
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_wrap()
+                                                .items_start()
+                                                .gap_4()
+                                                .children(sub_short_cards),
+                                        )
+                                    }),
                             )
                         })
                         .when(!live_preview.is_empty(), |el| {
@@ -323,20 +359,19 @@ impl NosTubeApp {
             None
         };
 
-        let body: AnyElement = if self.feed_loading && self.videos.is_empty() {
+        let content: AnyElement = if self.feed_loading && self.videos.is_empty() {
             let message = match &self.browse_mode {
                 BrowseMode::Feed => tr(lang, "feed.fetching"),
                 BrowseMode::Search(_) => tr(lang, "search.searching"),
                 BrowseMode::Tag(_) => tr(lang, "search.loading_tagged"),
             };
             div()
-                .flex_1()
                 .flex()
                 .flex_col()
                 .items_center()
                 .justify_center()
                 .gap_2()
-                .bg(rgb(BG_CANVAS))
+                .py_16()
                 .child(
                     div()
                         .text_base()
@@ -354,14 +389,12 @@ impl NosTubeApp {
                 BrowseMode::Tag(_) => tr(lang, "error.tag_load"),
             };
             div()
-                .flex_1()
                 .flex()
                 .flex_col()
                 .items_center()
                 .justify_center()
                 .gap_3()
                 .p_6()
-                .bg(rgb(BG_CANVAS))
                 .child(
                     div()
                         .text_sm()
@@ -403,12 +436,11 @@ impl NosTubeApp {
                 BrowseMode::Tag(tag) => tf(lang, "search.no_tag_results", &[tag.as_str()]),
             };
             div()
-                .flex_1()
                 .flex()
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .bg(rgb(BG_CANVAS))
+                .py_16()
                 .child(
                     div()
                         .text_xs()
@@ -417,15 +449,17 @@ impl NosTubeApp {
                 )
                 .into_any_element()
         } else {
-            let available = (window.viewport_size().width.as_f32() - 40.0).max(240.0);
-            let (video_width, _) = grid_card_width(available, 250.0, 16.0, 6);
-            let (short_width, _) = grid_card_width(available, 170.0, 16.0, 8);
             let current_id = self.selected_video.as_ref().map(|v| v.id.as_str());
             let mut video_cards = Vec::new();
             let mut short_cards = Vec::new();
-            for (idx, video) in self.videos.iter().enumerate() {
+            for (idx, video) in self
+                .videos
+                .iter()
+                .filter(|v| !self.is_muted_video(v))
+                .enumerate()
+            {
                 let is_current = current_id == Some(video.id.as_str());
-                if is_short_video(video) {
+                if is_portrait_video(video) {
                     short_cards.push(self.render_grid_card(
                         "grid-short",
                         idx,
@@ -450,11 +484,6 @@ impl NosTubeApp {
                 }
             }
             let both_sections = !video_cards.is_empty() && !short_cards.is_empty();
-            let shelf = if is_feed_mode {
-                self.render_continue_watching(available, cx)
-            } else {
-                None
-            };
             let footer = self.render_feed_pagination_footer("grid-load-more", cx);
             let section_header = |label: &str, count: usize| {
                 let count = count.to_string();
@@ -466,78 +495,101 @@ impl NosTubeApp {
             };
 
             div()
-                .id("browse-grid-scroll")
-                .flex_1()
-                .min_h(px(0.0))
+                .flex()
+                .flex_col()
                 .w_full()
-                .overflow_y_scroll()
-                .track_scroll(&self.grid_scroll_handle)
-                .on_scroll(cx.listener(|this, _, _, cx| {
-                    let max_y = this.grid_scroll_handle.max_offset().y;
-                    let offset_y = this.grid_scroll_handle.offset().y;
-                    if max_y > px(0.0) && (-offset_y) + px(220.0) >= max_y {
-                        this.load_more_videos(cx);
-                    }
-                }))
-                .bg(rgb(BG_CANVAS))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .w_full()
-                        .p_5()
-                        .gap_6()
-                        .when_some(shelf, |el, shelf| el.child(shelf))
-                        .when(!video_cards.is_empty(), |el| {
-                            el.child(
+                .gap_6()
+                .when(!video_cards.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_3()
+                            .w_full()
+                            .when(both_sections, |el| {
+                                el.child(section_header(
+                                    tr(lang, "grid.section.videos"),
+                                    video_cards.len(),
+                                ))
+                            })
+                            .child(
                                 div()
                                     .flex()
-                                    .flex_col()
-                                    .gap_3()
+                                    .flex_wrap()
+                                    .items_start()
+                                    .gap_4()
                                     .w_full()
-                                    .when(both_sections, |el| {
-                                        el.child(section_header(
-                                            tr(lang, "grid.section.videos"),
-                                            video_cards.len(),
-                                        ))
-                                    })
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_wrap()
-                                            .gap_4()
-                                            .w_full()
-                                            .children(video_cards),
-                                    ),
-                            )
-                        })
-                        .when(!short_cards.is_empty(), |el| {
-                            el.child(
+                                    .children(video_cards),
+                            ),
+                    )
+                })
+                .when(!short_cards.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_3()
+                            .w_full()
+                            .when(both_sections, |el| {
+                                el.child(section_header(
+                                    tr(lang, "grid.section.shorts"),
+                                    short_cards.len(),
+                                ))
+                            })
+                            .child(
                                 div()
                                     .flex()
-                                    .flex_col()
-                                    .gap_3()
+                                    .flex_wrap()
+                                    .items_start()
+                                    .gap_4()
                                     .w_full()
-                                    .when(both_sections, |el| {
-                                        el.child(section_header(
-                                            tr(lang, "grid.section.shorts"),
-                                            short_cards.len(),
-                                        ))
-                                    })
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_wrap()
-                                            .gap_4()
-                                            .w_full()
-                                            .children(short_cards),
-                                    ),
-                            )
-                        })
-                        .when_some(footer, |el, f| el.child(f)),
-                )
+                                    .children(short_cards),
+                            ),
+                    )
+                })
+                .when_some(footer, |el, f| el.child(f))
                 .into_any_element()
         };
+
+        let shelf = if is_feed_mode {
+            self.render_continue_watching(available, cx)
+        } else {
+            None
+        };
+        // Also fills a viewport the first page does not overflow (no scroll event then).
+        let app = cx.entity().downgrade();
+        cx.defer(move |cx| {
+            let _ = app.update(cx, |this, cx| {
+                if wants_next_page(&this.grid_scroll_handle) {
+                    this.load_more_videos(cx);
+                }
+            });
+        });
+        // One scroll container for home sections + feed state, so nothing is stuck below the fold.
+        let body = div()
+            .id("browse-grid-scroll")
+            .flex_1()
+            .min_h(px(0.0))
+            .w_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.grid_scroll_handle)
+            .on_scroll(cx.listener(|this, _, _, cx| {
+                if wants_next_page(&this.grid_scroll_handle) {
+                    this.load_more_videos(cx);
+                }
+            }))
+            .bg(rgb(BG_CANVAS))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .p_5()
+                    .gap_6()
+                    .when_some(shelf, |el, shelf| el.child(shelf))
+                    .when_some(home_sections, |el, sections| el.child(sections))
+                    .child(content),
+            );
 
         div()
             .flex()
@@ -547,9 +599,6 @@ impl NosTubeApp {
             .w_full()
             .child(header)
             .when_some(filter_panel, |el, panel| el.child(panel))
-            .when_some(home_sections, |el, sections| {
-                el.child(div().px_5().pt_3().child(sections))
-            })
             .child(body)
             .into_any_element()
     }

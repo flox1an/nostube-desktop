@@ -464,43 +464,9 @@ impl NosTubeApp {
         let lang = self.settings.language;
         let placeholder = tr(lang, "search.placeholder");
         let focused = self.search_focused;
-        let has_text = !self.search_input.is_empty();
-        let display_text = if focused {
-            if has_text {
-                format!("{}|", self.search_input)
-            } else {
-                format!("| {placeholder}")
-            }
-        } else if has_text {
-            self.search_input.clone()
-        } else {
-            placeholder.to_string()
-        };
-        let text_color = if has_text {
-            rgb(TEXT_PRIMARY)
-        } else if focused {
-            rgb(TEXT_SECONDARY)
-        } else {
-            rgb(TEXT_MUTED)
-        };
+        let has_text = !self.search_input.text.is_empty();
 
-        div()
-            .id(id_prefix)
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_1()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .bg(rgb(0x0e0e15))
-            .border_1()
-            .border_color(if focused {
-                rgb(ACCENT_VIOLET)
-            } else {
-                rgb(BORDER_SUBTLE)
-            })
-            .cursor_pointer()
+        ui_controls::text_input(id_prefix, &self.search_input, placeholder, focused, false)
             .on_mouse_down(MouseButton::Left, |_, _, cx| {
                 cx.stop_propagation();
             })
@@ -509,15 +475,6 @@ impl NosTubeApp {
                 this.focus_handle.focus(window, cx);
                 cx.notify();
             }))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_xs()
-                    .text_color(text_color)
-                    .truncate()
-                    .child(display_text),
-            )
             .child({
                 let is_offline = self.settings.search_mode == settings::SearchMode::Offline;
                 let mode_label = if is_offline {

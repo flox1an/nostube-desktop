@@ -10,6 +10,47 @@ use tokio::sync::{Mutex, broadcast};
 type Job<'a, T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send + 'a>>;
 type Pool = Arc<Mutex<Connection>>;
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RelayStats {
+    pub path: String,
+    pub db_bytes: u64,
+    pub total_events: u64,
+    pub video_events: u64,
+    pub short_events: u64,
+    pub live_events: u64,
+    pub profile_events: u64,
+    pub comment_events: u64,
+    pub reaction_events: u64,
+    pub other_events: u64,
+}
+
+pub fn classify_kind_stats(counts: &[(u16, u64)]) -> RelayStats {
+    let mut stats = RelayStats::default();
+    for &(kind, count) in counts {
+        stats.total_events = stats.total_events.saturating_add(count);
+        match kind {
+            21 | 34235 => stats.video_events = stats.video_events.saturating_add(count),
+            22 | 34236 => stats.short_events = stats.short_events.saturating_add(count),
+            30311 => stats.live_events = stats.live_events.saturating_add(count),
+            0 => stats.profile_events = stats.profile_events.saturating_add(count),
+            1 | 1111 | 1311 => stats.comment_events = stats.comment_events.saturating_add(count),
+            7 => stats.reaction_events = stats.reaction_events.saturating_add(count),
+            _ => stats.other_events = stats.other_events.saturating_add(count),
+        }
+    }
+    stats
+}
+
+fn sqlite_total_bytes(path: &Path) -> u64 {
+    let base = path.as_os_str().to_string_lossy();
+    let mut total = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    for suffix in ["-wal", "-shm"] {
+        let sidecar = format!("{base}{suffix}");
+        total = total.saturating_add(std::fs::metadata(sidecar).map(|m| m.len()).unwrap_or(0));
+    }
+    total
+}
+
 #[derive(Debug)]
 pub struct Store {
     writer: Pool,
@@ -37,7 +78,56 @@ async fn run<T: Send + 'static>(
         .map_err(Error::storage)
 }
 
+#[cfg(test)]
+mod stats_tests {
+    use super::*;
+
+    #[test]
+    fn classify_kind_stats_groups_event_kinds() {
+        let counts = [
+            (21, 3),
+            (34235, 10),
+            (22, 4),
+            (34236, 6),
+            (30311, 2),
+            (0, 15),
+            (1, 5),
+            (1111, 8),
+            (1311, 12),
+            (7, 20),
+            (3, 1),
+            (10002, 4),
+            (10020, 2),
+        ];
+        let s = classify_kind_stats(&counts);
+        assert_eq!(s.video_events, 13);
+        assert_eq!(s.short_events, 10);
+        assert_eq!(s.live_events, 2);
+        assert_eq!(s.profile_events, 15);
+        assert_eq!(s.comment_events, 25);
+        assert_eq!(s.reaction_events, 20);
+        assert_eq!(s.other_events, 7);
+        assert_eq!(s.total_events, 92);
+    }
+}
+
 impl Store {
+    pub async fn stats(&self, path: &Path) -> Result<RelayStats, Error> {
+        let counts: Vec<(u16, u64)> = run(self.reader.clone(), |conn| {
+            let mut stmt = conn.prepare("SELECT kind, COUNT(*) FROM events GROUP BY kind")?;
+            let rows = stmt.query_map([], |row| {
+                let kind: i64 = row.get(0)?;
+                let count: i64 = row.get(1)?;
+                Ok((kind.max(0) as u16, count.max(0) as u64))
+            })?;
+            rows.collect()
+        })
+        .await?;
+        let mut stats = classify_kind_stats(&counts);
+        stats.path = path.to_string_lossy().into_owned();
+        stats.db_bytes = sqlite_total_bytes(path);
+        Ok(stats)
+    }
     pub fn open(path: &Path) -> anyhow::Result<Self> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;

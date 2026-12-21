@@ -4,7 +4,7 @@ use super::{
     videos,
 };
 use crate::{
-    BrowseMode, FETCH_VIDEO_LIMIT, MainViewMode, NosTubeApp, SEARCH_RESULT_LIMIT,
+    BrowseMode, FETCH_VIDEO_LIMIT, NosTubeApp, SEARCH_RESULT_LIMIT,
     community::{
         comments::build_comment_tree, follows::parse_follow_set_events,
         subscriptions::SubscriptionsPageResult,
@@ -186,7 +186,6 @@ impl NosTubeApp {
                         ModerationDecision::Allow | ModerationDecision::Warn { .. }
                     )
                 });
-                app.enqueue_video_thumbnails(&page.videos);
                 app.videos = page.videos;
                 app.local.showing_cache = app.feed_loading || app.feed_error.is_some();
                 if feed {
@@ -260,9 +259,6 @@ impl NosTubeApp {
                     );
                     let visible = app.community.subscriptions.items.clone();
                     app.community.index_videos(&visible);
-                    if matches!(app.main_view_mode, MainViewMode::Subscriptions) {
-                        app.enqueue_video_thumbnails(&visible);
-                    }
                 }
                 app.community.own_playlists = playlists;
                 app.community.own_reactions = reactions;
@@ -281,9 +277,10 @@ impl NosTubeApp {
             return;
         }
         let fetch = key.clone();
+        let hide_nsfw = self.settings.nsfw_filter.hides();
         let task = self
             .runtime
-            .spawn(async move { nostr_feed::cached_catalog(&fetch).await });
+            .spawn(async move { nostr_feed::cached_catalog(&fetch, hide_nsfw).await });
         self.local.author = Some(cx.spawn(async move |this, cx| {
             let Ok(Some(mut catalog)) = task.await else {
                 return;
@@ -295,7 +292,7 @@ impl NosTubeApp {
                 if let Some(old) = &app.author_catalog {
                     catalog.relays_used = old.relays_used.clone();
                 }
-                app.enqueue_author_media(&catalog);
+                app.remember_profile(std::sync::Arc::new(catalog.profile.clone()));
                 app.author_catalog = Some(catalog);
                 app.author_loading = false;
                 app.author_error = None;

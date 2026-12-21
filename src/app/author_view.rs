@@ -93,11 +93,36 @@ impl NosTubeApp {
                 .into_any_element()
         } else if let Some(catalog) = &self.author_catalog {
             let profile = &catalog.profile;
-            let banner = profile
+            // Only tabs with content are shown. If the requested tab is empty, open the
+            // first one that has something (Shorts-only channels land on Shorts).
+            let tab_count = |tab: AuthorTab| match tab {
+                AuthorTab::Videos => catalog.videos.len(),
+                AuthorTab::Playlists => catalog.playlists.len(),
+                AuthorTab::Shorts => catalog.shorts.len(),
+            };
+            let active_tab = if tab_count(active_tab) > 0 {
+                active_tab
+            } else {
+                [AuthorTab::Videos, AuthorTab::Shorts, AuthorTab::Playlists]
+                    .into_iter()
+                    .find(|tab| tab_count(*tab) > 0)
+                    .unwrap_or(active_tab)
+            };
+            let has_any_tab = tab_count(AuthorTab::Videos)
+                + tab_count(AuthorTab::Playlists)
+                + tab_count(AuthorTab::Shorts)
+                > 0;
+            let copy_hint = tr(lang, "profile.copy_npub").to_string();
+            // Profiles without a banner (e.g. Shorts-only channels) skip the strip entirely.
+            let has_banner = profile
                 .banner
                 .as_deref()
-                .and_then(|u| self.thumbnails.get(u.trim()))
-                .cloned();
+                .is_some_and(|u| !u.trim().is_empty());
+            let banner = self.image(
+                ImageKind::Banner,
+                profile.banner.as_deref(),
+                &profile.pubkey,
+            );
             let nip05 = profile
                 .nip05
                 .as_deref()
@@ -188,11 +213,7 @@ impl NosTubeApp {
                 AuthorTab::Playlists => {
                     let mut cards = Vec::with_capacity(catalog.playlists.len());
                     for (idx, pl) in catalog.playlists.iter().enumerate() {
-                        let thumb = pl
-                            .image
-                            .as_deref()
-                            .and_then(|u| self.thumbnails.get(u.trim()))
-                            .cloned();
+                        let thumb = self.image(ImageKind::Poster, pl.image.as_deref(), &pl.pubkey);
                         let pl_click = pl.clone();
                         let pl_btn = pl.clone();
                         let desc = truncate_chars(&single_line(&pl.description), 110);
@@ -220,7 +241,8 @@ impl NosTubeApp {
                                         .h(px(150.0))
                                         .bg(rgb(0x0b0b10))
                                         .overflow_hidden()
-                                        .child(if let Some(image) = thumb {
+                                        .children(thumb.observer)
+                                        .child(if let Some(image) = thumb.loaded {
                                             img(image)
                                                 .size_full()
                                                 .object_fit(ObjectFit::Cover)
@@ -366,7 +388,8 @@ impl NosTubeApp {
                                         .h(px(short_width * 1.5))
                                         .bg(rgb(0x0b0b10))
                                         .overflow_hidden()
-                                        .child(if let Some(image) = thumb {
+                                        .children(thumb.observer)
+                                        .child(if let Some(image) = thumb.loaded {
                                             img(image)
                                                 .size_full()
                                                 .object_fit(ObjectFit::Cover)
@@ -441,18 +464,23 @@ impl NosTubeApp {
                         .flex()
                         .flex_col()
                         // Banner strip
-                        .child(
-                            div()
-                                .relative()
-                                .w_full()
-                                .h(px(130.0))
-                                .bg(rgb(0x171622))
-                                .overflow_hidden()
-                                .when_some(banner, |el, image| {
-                                    el.child(img(image).size_full().object_fit(ObjectFit::Cover))
+                        .when(has_banner, |el| {
+                            el.child(
+                                div()
+                                    .relative()
+                                    .w_full()
+                                    .h(px(130.0))
+                                    .bg(rgb(0x171622))
+                                    .overflow_hidden()
+                                    .children(banner.observer)
+                                    .when_some(banner.loaded, |el, image| {
+                                        el.child(
+                                            img(image).size_full().object_fit(ObjectFit::Cover),
+                                        )
                                         .child(div().absolute().inset_0().bg(rgba(0x00000055)))
-                                }),
-                        )
+                                    }),
+                            )
+                        })
                         // Profile header
                         .child(
                             div()
@@ -480,11 +508,45 @@ impl NosTubeApp {
                                                 .flex_col()
                                                 .min_w_0()
                                                 .gap_1()
-                                                .child(self.profile_identity(
-                                                    &catalog.profile.pubkey,
-                                                    None,
-                                                    64.,
-                                                ))
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .flex_row()
+                                                        .items_center()
+                                                        .gap_2()
+                                                        .min_w_0()
+                                                        .child(self.profile_identity(
+                                                            &catalog.profile.pubkey,
+                                                            None,
+                                                            64.,
+                                                        ))
+                                                        .when(
+                                                            self.settings.nsfw_filter
+                                                                != NsfwFilter::Show
+                                                                && self.is_author_nsfw(
+                                                                    &catalog.profile.pubkey,
+                                                                ),
+                                                            |el| {
+                                                                el.child(
+                                                                    div()
+                                                                        .flex_shrink_0()
+                                                                        .px_2()
+                                                                        .py_0p5()
+                                                                        .rounded_md()
+                                                                        .bg(rgba(0xb91c1cdd))
+                                                                        .text_xs()
+                                                                        .font_weight(
+                                                                            FontWeight::SEMIBOLD,
+                                                                        )
+                                                                        .text_color(rgb(0xffffff))
+                                                                        .child(tr(
+                                                                            lang,
+                                                                            "common.nsfw",
+                                                                        )),
+                                                                )
+                                                            },
+                                                        ),
+                                                )
                                                 .when_some(nip05, |el, addr| {
                                                     el.child(
                                                         div()
@@ -514,9 +576,11 @@ impl NosTubeApp {
                                         .child(
                                             div()
                                                 .id("copy-npub-btn")
-                                                .px_3()
-                                                .py_2()
+                                                .p_2()
                                                 .rounded_md()
+                                                .tooltip(move |_, cx| {
+                                                    NosTubeApp::tooltip_view(copy_hint.clone(), cx)
+                                                })
                                                 .bg(rgb(BG_BUTTON))
                                                 .hover(|s| s.bg(rgb(BG_BUTTON_HOVER)))
                                                 .border_1()
@@ -537,75 +601,66 @@ impl NosTubeApp {
                                                         cx,
                                                     );
                                                 }))
-                                                .child(tr(lang, "profile.copy_npub")),
-                                        )
-                                        .child(
-                                            div()
-                                                .id("author-full-back-btn")
-                                                .px_3()
-                                                .py_2()
-                                                .rounded_md()
-                                                .bg(rgb(BG_BUTTON))
-                                                .hover(|s| s.bg(rgb(BG_BUTTON_HOVER)))
-                                                .border_1()
-                                                .border_color(rgb(BORDER_SUBTLE))
-                                                .cursor_pointer()
-                                                .text_xs()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(rgb(TEXT_PRIMARY))
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.main_view_mode = MainViewMode::Player;
-                                                    cx.notify();
-                                                }))
-                                                .child(tr(lang, "author.back")),
+                                                .child(crate::icons::icon(
+                                                    crate::icons::Icon::Copy,
+                                                    14.0,
+                                                )),
                                         ),
                                 ),
                         )
-                        // Tab bar
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap_2()
-                                .px_6()
-                                .bg(rgb(BG_CHROME))
-                                .border_b_1()
-                                .border_color(rgb(BORDER_SUBTLE))
-                                .child(tab_btn(
-                                    "tab-videos",
-                                    tf(
-                                        lang,
-                                        "author.tab.videos",
-                                        &[&catalog.videos.len().to_string()],
-                                    ),
-                                    AuthorTab::Videos,
-                                    active_tab == AuthorTab::Videos,
-                                    cx,
-                                ))
-                                .child(tab_btn(
-                                    "tab-playlists",
-                                    tf(
-                                        lang,
-                                        "author.tab.playlists",
-                                        &[&catalog.playlists.len().to_string()],
-                                    ),
-                                    AuthorTab::Playlists,
-                                    active_tab == AuthorTab::Playlists,
-                                    cx,
-                                ))
-                                .child(tab_btn(
-                                    "tab-shorts",
-                                    tf(
-                                        lang,
-                                        "author.tab.shorts",
-                                        &[&catalog.shorts.len().to_string()],
-                                    ),
-                                    AuthorTab::Shorts,
-                                    active_tab == AuthorTab::Shorts,
-                                    cx,
-                                )),
-                        )
+                        // Tab bar (hidden when the channel has nothing at all)
+                        .when(has_any_tab, |el| {
+                            el.child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
+                                    .px_6()
+                                    .bg(rgb(BG_CHROME))
+                                    .border_b_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .when(tab_count(AuthorTab::Videos) > 0, |el| {
+                                        el.child(tab_btn(
+                                            "tab-videos",
+                                            tf(
+                                                lang,
+                                                "author.tab.videos",
+                                                &[&catalog.videos.len().to_string()],
+                                            ),
+                                            AuthorTab::Videos,
+                                            active_tab == AuthorTab::Videos,
+                                            cx,
+                                        ))
+                                    })
+                                    .when(tab_count(AuthorTab::Playlists) > 0, |el| {
+                                        el.child(tab_btn(
+                                            "tab-playlists",
+                                            tf(
+                                                lang,
+                                                "author.tab.playlists",
+                                                &[&catalog.playlists.len().to_string()],
+                                            ),
+                                            AuthorTab::Playlists,
+                                            active_tab == AuthorTab::Playlists,
+                                            cx,
+                                        ))
+                                    })
+                                    .when(tab_count(AuthorTab::Shorts) > 0, |el| {
+                                        el.child(tab_btn(
+                                            "tab-shorts",
+                                            tf(
+                                                lang,
+                                                "author.tab.shorts",
+                                                &[&catalog.shorts.len().to_string()],
+                                            ),
+                                            AuthorTab::Shorts,
+                                            active_tab == AuthorTab::Shorts,
+                                            cx,
+                                        ))
+                                    }),
+                            )
+                        })
                         // Content
                         .child(tab_content),
                 )

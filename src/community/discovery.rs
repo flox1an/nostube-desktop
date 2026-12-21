@@ -242,6 +242,7 @@ mod tests {
             author_profile: None,
             author_name: None,
             thumbnail_url: None,
+            thumbnail_fallbacks: Vec::new(),
             duration_secs: 30,
             published_at,
             video_urls: vec!["https://example.com/v.mp4".to_string()],

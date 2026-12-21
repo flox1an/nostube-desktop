@@ -165,6 +165,7 @@ fn synthetic_video(id: &str, pubkey: &str, identifier: &str, cw: Option<&str>) -
         author_profile: None,
         author_name: Some("Fixture Creator".to_string()),
         thumbnail_url: Some("https://cdn.example.invalid/thumb.jpg".to_string()),
+        thumbnail_fallbacks: Vec::new(),
         duration_secs: 600,
         published_at: 1_750_000_000,
         video_urls: vec!["https://cdn.example.invalid/video.mp4".to_string()],

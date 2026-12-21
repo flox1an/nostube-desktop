@@ -163,9 +163,12 @@ pub(super) fn profile_from_metadata_event(pubkey: &PublicKey, event: &Event) -> 
 }
 
 /// Fetches an author's profile, NIP-65 outbox relays, videos, shorts, and playlists.
+/// Loads an author's profile, videos, Shorts and playlists. `hide_nsfw` follows the
+/// user's NSFW setting ("hide"); otherwise NSFW videos are kept with their warning.
 pub async fn fetch_author_catalog(
     pubkey_hex: &str,
     hint_relays: &[String],
+    hide_nsfw: bool,
 ) -> Result<AuthorCatalog> {
     let pk = PublicKey::from_hex(pubkey_hex.trim())
         .with_context(|| format!("invalid author pubkey hex: {pubkey_hex}"))?;
@@ -302,7 +305,7 @@ pub async fn fetch_author_catalog(
     client.disconnect().await;
 
     crate::local_relay::ingest(&events).await;
-    if let Some(local) = cached_catalog(&pubkey).await {
+    if let Some(local) = cached_catalog(&pubkey, hide_nsfw).await {
         return Ok(AuthorCatalog {
             relays_used,
             ..local
@@ -312,10 +315,11 @@ pub async fn fetch_author_catalog(
         profile,
         events.into_iter().collect(),
         relays_used,
+        hide_nsfw,
     ))
 }
 
-pub async fn cached_catalog(key: &str) -> Option<AuthorCatalog> {
+pub async fn cached_catalog(key: &str, hide_nsfw: bool) -> Option<AuthorCatalog> {
     let pk = PublicKey::from_hex(key).ok()?;
     let events = crate::local_relay::cached(
         crate::local_relay::videos()
@@ -336,13 +340,14 @@ pub async fn cached_catalog(key: &str) -> Option<AuthorCatalog> {
             npub: pk.to_bech32().unwrap_or_default(),
             ..Default::default()
         });
-    Some(build_catalog(profile, events, vec![]))
+    Some(build_catalog(profile, events, vec![], hide_nsfw))
 }
 
 fn build_catalog(
     profile: AuthorProfile,
     events: Vec<Event>,
     relays_used: Vec<String>,
+    hide_nsfw: bool,
 ) -> AuthorCatalog {
     let best_name = profile.best_name();
     let mut video_dedup: HashMap<VideoKey, (VideoItem, u64)> = HashMap::new();
@@ -355,13 +360,13 @@ fn build_catalog(
 
         match kind {
             KIND_ADDRESSABLE_VIDEO | KIND_REGULAR_VIDEO => {
-                if let Some(mut item) = parse_video_event(event, true, &[]) {
+                if let Some(mut item) = parse_video_event(event, hide_nsfw, &[]) {
                     item.author_name = Some(best_name.clone());
                     insert_deduped_video(&mut video_dedup, item, created_at);
                 }
             }
             KIND_ADDRESSABLE_SHORT | KIND_REGULAR_SHORT => {
-                if let Some(mut item) = parse_video_event(event, true, &[]) {
+                if let Some(mut item) = parse_video_event(event, hide_nsfw, &[]) {
                     item.author_name = Some(best_name.clone());
                     insert_deduped_video(&mut short_dedup, item, created_at);
                 }

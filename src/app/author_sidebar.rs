@@ -156,7 +156,8 @@ impl NosTubeApp {
                                 cx,
                             );
                         }))
-                        .child(if let Some(image) = thumb {
+                        .children(thumb.observer)
+                        .child(if let Some(image) = thumb.loaded {
                             img(image)
                                 .size_full()
                                 .object_fit(ObjectFit::Cover)

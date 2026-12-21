@@ -24,7 +24,7 @@ mod tests {
         for legacy in [&key[..8], &key, &short_pubkey(&key)] {
             assert_eq!(
                 labels(None, &key, Some(legacy), Language::De).0,
-                "Unbekannt"
+                unknown_label(&key, Language::De)
             );
         }
         assert_eq!(labels(None, &key, Some("Alice"), Language::En).0, "Alice");
@@ -55,8 +55,8 @@ mod tests {
     #[test]
     fn labels_fall_back_across_display_handle_hint_and_unknown() {
         let key = "abcdef01".repeat(8);
-        let unknown_en = tr(Language::En, "profile.unknown").to_string();
-        let unknown_de = tr(Language::De, "profile.unknown").to_string();
+        let unknown_en = unknown_label(&key, Language::En);
+        let unknown_de = unknown_label(&key, Language::De);
 
         // Missing profile and hint -> localized unknown.
         assert_eq!(
@@ -123,7 +123,7 @@ mod tests {
         let key = "abcdef01".repeat(8);
         let other_hex = "12345678".repeat(8);
         let fake_npub = format!("npub1{}", "a".repeat(58));
-        let unknown_en = tr(Language::En, "profile.unknown").to_string();
+        let unknown_en = unknown_label(&key, Language::En);
 
         for rejected in [other_hex.as_str(), fake_npub.as_str()] {
             let profile = AuthorProfile {
@@ -208,18 +208,37 @@ fn labels(
     (
         handle
             .or_else(|| hint.and_then(clean))
-            .unwrap_or_else(|| tr(lang, "profile.unknown").into()),
+            .unwrap_or_else(|| unknown_label(key, lang)),
         None,
     )
 }
 
+/// Name for an author without a usable profile name: the shortened npub
+/// (`npub1abcd…wxyz`), or a localized "Unknown" when `key` is not a valid pubkey.
+fn unknown_label(key: &str, lang: Language) -> String {
+    use nostr_sdk::prelude::{PublicKey, ToBech32};
+    let npub = is_hex_event_id(key)
+        .then(|| PublicKey::from_hex(key).ok()?.to_bech32().ok())
+        .flatten();
+    match npub {
+        Some(npub) => {
+            let tail: String = npub.chars().skip(npub.chars().count() - 4).collect();
+            format!("{}…{tail}", &npub[..10])
+        }
+        None => tr(lang, "profile.unknown").into(),
+    }
+}
+
 impl NosTubeApp {
+    pub(crate) fn remember_video_profiles(&mut self, videos: &[VideoItem]) {
+        for profile in videos.iter().filter_map(|v| v.author_profile.as_ref()) {
+            self.remember_profile(profile.clone());
+        }
+    }
+
     pub(super) fn remember_profile(&mut self, profile: Arc<AuthorProfile>) {
         if profile.picture.is_none() && profile.name.is_none() && profile.display_name.is_none() {
             return;
-        }
-        if let Some(url) = &profile.picture {
-            self.enqueue_image(url, 128, 128);
         }
         self.profiles.known.insert(profile.pubkey.clone(), profile);
     }
@@ -329,13 +348,12 @@ impl NosTubeApp {
 
     pub(super) fn profile_identity(&self, key: &str, hint: Option<&str>, size: f32) -> AnyElement {
         let (name, handle) = self.profile_labels(key, hint);
-        let image = self
+        let picture = self
             .profiles
             .known
             .get(key)
-            .and_then(|p| p.picture.as_deref())
-            .and_then(|url| self.thumbnails.get(url.trim()))
-            .cloned();
+            .and_then(|p| p.picture.as_deref());
+        let image = self.image(ImageKind::Avatar, picture, key);
         let stacked = size >= 32.;
         div()
             .flex()
@@ -346,7 +364,9 @@ impl NosTubeApp {
                 el.child(render_avatar(
                     key,
                     image,
-                    if name == tr(self.settings.language, "profile.unknown") {
+                    if name == tr(self.settings.language, "profile.unknown")
+                        || name.starts_with("npub1")
+                    {
                         "?"
                     } else {
                         &name
@@ -371,7 +391,9 @@ impl NosTubeApp {
                             .when(size >= 48., |el| el.text_lg())
                             .child(name),
                     )
-                    .when_some(handle, |el, h| {
+                    // One name inline (display name, else @name, else npub); the
+                    // larger stacked layout (profile headers) also shows the handle.
+                    .when_some(handle.filter(|_| stacked), |el, h| {
                         el.child(
                             div()
                                 .min_w_0()

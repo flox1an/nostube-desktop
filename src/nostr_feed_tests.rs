@@ -556,6 +556,7 @@ fn prefer_candidate_and_dedup_sorting() {
         author_profile: None,
         author_name: None,
         thumbnail_url: None,
+        thumbnail_fallbacks: Vec::new(),
         duration_secs: 0,
         published_at,
         video_urls: Vec::new(),
@@ -1140,13 +1141,13 @@ fn parse_video_event_sets_content_warning() {
 async fn live_search_service_smoke() {
     let options = SearchOptions::default();
     let safety = SearchSafety::default();
-    let results = search_videos("bitcoin", 5, &options, &safety, &[])
+    let results = search_videos("bitcoin", 5, 0, &options, &safety, &[])
         .await
         .expect("search request");
     assert!(!results.is_empty());
     assert!(results.iter().all(|v| !v.video_urls.is_empty()));
 
-    let tagged = fetch_tag_videos("#Nostr", 5, &options, &safety, &[])
+    let tagged = fetch_tag_videos("#Nostr", 5, 0, &options, &safety, &[])
         .await
         .expect("tag request");
     assert!(!tagged.is_empty());
@@ -1168,7 +1169,7 @@ async fn live_search_service_smoke() {
         sort: SearchSort::Newest,
         ..SearchOptions::default()
     };
-    let shorts = search_videos("nostr", 5, &shorts_options, &safety, &[])
+    let shorts = search_videos("nostr", 5, 0, &shorts_options, &safety, &[])
         .await
         .expect("filtered search");
     assert!(!shorts.is_empty());
@@ -1186,6 +1187,7 @@ fn video_with_primary_url(url: &str, kind: u16, pubkey: &str) -> VideoItem {
         author_profile: None,
         author_name: None,
         thumbnail_url: None,
+        thumbnail_fallbacks: Vec::new(),
         duration_secs: 0,
         published_at: 0,
         video_urls: vec![url.to_string()],
@@ -1274,4 +1276,206 @@ fn page_cursor_follows_selected_items_not_sparse_relay_outliers() {
     assert!(!exhausted);
     assert_eq!(page_cursor(None, None, None, true), (None, true));
     assert!(page_cursor(None, Some(100), Some(100), false).1);
+}
+
+#[test]
+fn parse_video_event_keeps_http_thumbnail_candidates_in_order() {
+    let keys = Keys::generate();
+    let ev = build_event(
+        &keys,
+        KIND_REGULAR_VIDEO,
+        "desc",
+        vec![
+            tag(&[
+                "imeta",
+                "url https://cdn.example/v.mp4",
+                "m video/mp4",
+                "image htree://nhash1abc/thumbnail.jpg",
+                "image https://a.example/one.jpg",
+                "image https://b.example/two.jpg",
+            ]),
+            tag(&["thumb", "https://a.example/one.jpg"]),
+        ],
+        100,
+    );
+    let item = parse_video_event(&ev, true, &[]).expect("video");
+    assert_eq!(
+        item.thumbnail_url.as_deref(),
+        Some("https://a.example/one.jpg")
+    );
+    assert_eq!(item.thumbnail_fallbacks, vec!["https://b.example/two.jpg"]);
+}
+
+fn thumbnail_candidates(video: &VideoItem, use_proxy: bool, servers: &[String]) -> Vec<String> {
+    ImageRequest::video(video, use_proxy).candidates(ImageKind::Video, use_proxy, servers)
+}
+
+#[test]
+fn thumbnail_candidates_cascade_with_and_without_proxy() {
+    let hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let author = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+    let mut video = video_with_primary_url(
+        &format!("https://blossom.example/{hash}.mp4"),
+        KIND_REGULAR_VIDEO,
+        author,
+    );
+    let image = format!("https://dead.example/{hash}.jpg");
+    video.thumbnail_url = Some(image.clone());
+    video.thumbnail_fallbacks = vec!["https://plain.example/thumb.png".to_string()];
+    let servers = vec![
+        "https://mirror.one/".to_string(),
+        "https://dead.example".to_string(),
+    ];
+
+    let offline = thumbnail_candidates(&video, false, &servers);
+    assert_eq!(
+        offline,
+        vec![
+            image.clone(),
+            format!("https://mirror.one/{hash}.jpg"),
+            "https://plain.example/thumb.png".to_string(),
+        ]
+    );
+    assert!(offline.iter().all(|u| !u.starts_with(IMGPROXY_BASE_URL)));
+
+    let online = thumbnail_candidates(&video, true, &servers);
+    assert!(online[0].starts_with(&format!(
+        "{IMGPROXY_BASE_URL}/v1/preset/feed-preview-v1/{hash}.jpg?"
+    )));
+    assert!(online[0].contains(&format!("as={author}")));
+    assert_eq!(online[1], image);
+    assert_eq!(online[2], format!("https://mirror.one/{hash}.jpg"));
+    assert!(online[3].starts_with(&format!("{IMGPROXY_BASE_URL}/insecure/")));
+    assert_eq!(online[4], "https://plain.example/thumb.png");
+    assert_eq!(online.last(), video_frame_thumbnail_url(&video).as_ref());
+    assert_eq!(online.len(), 6);
+
+    // The cache key stays the first event image regardless of the proxy setting.
+    assert_eq!(video_thumbnail_key(&video, false), Some(image.clone()));
+    assert_eq!(video_thumbnail_key(&video, true), Some(image));
+}
+
+#[test]
+fn thumbnail_candidates_without_image_need_the_proxy() {
+    let mut video = video_with_primary_url("https://cdn.example/v.mp4", KIND_REGULAR_VIDEO, "abc");
+    video.thumbnail_url = Some("htree://nhash1abc/thumbnail.jpg".to_string());
+    assert!(thumbnail_candidates(&video, false, &[]).is_empty());
+    assert_eq!(video_thumbnail_key(&video, false), None);
+    let online = thumbnail_candidates(&video, true, &[]);
+    assert_eq!(online, vec![video_frame_thumbnail_url(&video).unwrap()]);
+    assert_eq!(
+        video_thumbnail_key(&video, true),
+        video_frame_thumbnail_url(&video)
+    );
+}
+
+#[test]
+fn video_frame_thumbnail_url_adds_extension_for_extensionless_blossom_hash() {
+    let hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let video = video_with_primary_url(
+        &format!("https://media.divine.video/{hash}"),
+        KIND_ADDRESSABLE_SHORT,
+        "abc",
+    );
+    let url = video_frame_thumbnail_url(&video).expect("preset URL");
+    assert!(url.starts_with(&format!(
+        "{IMGPROXY_BASE_URL}/v1/preset/feed-preview-v1/{hash}.mp4?"
+    )));
+    assert!(url.contains("xs=media.divine.video"));
+}
+
+#[test]
+fn parse_video_event_marks_adult_platform_imports_as_nsfw() {
+    let keys = Keys::generate();
+    let imeta = tag(&["imeta", "url https://cdn.example/v.mp4", "m video/mp4"]);
+    for marker in [
+        tag(&["d", "pmvhaven-69d656db51cd5544dab7343e"]),
+        tag(&["client", "PornTubeAI"]),
+        tag(&["source", "xhamster"]),
+        tag(&["t", "hentai"]),
+    ] {
+        let ev = build_event(
+            &keys,
+            KIND_ADDRESSABLE_VIDEO,
+            "desc",
+            vec![imeta.clone(), marker],
+            100,
+        );
+        assert!(
+            parse_video_event(&ev, true, &[]).is_none(),
+            "hidden when NSFW is hidden"
+        );
+        let shown = parse_video_event(&ev, false, &[]).expect("shown with warning");
+        assert_eq!(shown.content_warning.as_deref(), Some("NSFW"));
+    }
+    let plain = build_event(
+        &keys,
+        KIND_ADDRESSABLE_VIDEO,
+        "desc",
+        vec![imeta, tag(&["d", "my-pmvhaven-review"])],
+        100,
+    );
+    assert!(parse_video_event(&plain, true, &[]).is_some());
+}
+
+#[test]
+fn image_kinds_select_preset_bounds_and_ordered_mirrors() {
+    let author = "ab".repeat(32);
+    let source = format!("https://origin.test/{SAMPLE_SHA256}.jpg");
+    let mirror = format!("https://mirror.test/{SAMPLE_SHA256}.jpg");
+    let servers = vec![
+        "https://origin.test/".into(),
+        "https://mirror.test".into(),
+        "https://mirror.test/".into(),
+        IMGPROXY_BASE_URL.into(),
+    ];
+    for (kind, preset, bounds) in [
+        (ImageKind::Avatar, "profile-avatar-v1", (128, 128)),
+        (ImageKind::Banner, "embed-card-v1", (1200, 300)),
+        (ImageKind::Poster, "feed-preview-v1", (480, 270)),
+        (ImageKind::Video, "feed-preview-v1", (480, 560)),
+    ] {
+        assert_eq!(kind.bounds(), bounds);
+        let direct = image_candidates(kind, [source.as_str()], &author, false, &servers);
+        assert_eq!(direct, [source.clone(), mirror.clone()]);
+        let proxied = image_candidates(
+            kind,
+            [source.as_str(), source.as_str()],
+            &author,
+            true,
+            &servers,
+        );
+        assert_eq!(
+            proxied[0],
+            format!(
+                "{IMGPROXY_BASE_URL}/v1/preset/{preset}/{SAMPLE_SHA256}.jpg?xs=origin.test&as={author}"
+            )
+        );
+        assert_eq!(proxied[1..], direct);
+        let external = image_candidates(kind, ["https://cdn.test/photo.jpg"], "", true, &servers);
+        assert!(external[0].starts_with(&format!("{IMGPROXY_BASE_URL}/insecure/")));
+        assert_eq!(&external[1..], ["https://cdn.test/photo.jpg"]);
+    }
+}
+
+#[test]
+fn disabled_proxy_excludes_event_supplied_proxy_and_keeps_raw_fallback() {
+    let mut video =
+        video_with_primary_url("https://cdn.test/video.mp4", KIND_REGULAR_VIDEO, "author");
+    video.thumbnail_url = Some("https://IMGPROXY.nostu.be.:443/test".into());
+    video.thumbnail_fallbacks = vec!["https://cdn.test/raw.jpg".into()];
+    assert_eq!(
+        thumbnail_candidates(&video, false, &[]),
+        ["https://cdn.test/raw.jpg"]
+    );
+    assert!(
+        image_candidates(
+            ImageKind::Avatar,
+            [IMGPROXY_BASE_URL, "file:///image"],
+            "",
+            false,
+            &[]
+        )
+        .is_empty()
+    );
 }

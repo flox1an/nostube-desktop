@@ -68,7 +68,7 @@ impl NosTubeApp {
             .history
             .continue_watching(cols.min(4))
             .into_iter()
-            .filter(|entry| !is_short_video(&entry.video))
+            .filter(|entry| !is_short_video(&entry.video) && !self.is_muted_video(&entry.video))
             .collect();
         if entries.is_empty() {
             return None;
@@ -84,15 +84,6 @@ impl NosTubeApp {
             let video_for_click = video.clone();
             let title = truncate_chars(&single_line(&video.title), 52);
             let author = self.video_identity(&video);
-            let resume_label = if entry.duration > 0.0 {
-                format!(
-                    "{} / {}",
-                    format_time(entry.position),
-                    format_time(entry.duration)
-                )
-            } else {
-                format_time(entry.position)
-            };
             let progress = entry.progress().clamp(0.0, 1.0);
             let thumb = self.video_thumbnail_image(&video);
 
@@ -121,7 +112,8 @@ impl NosTubeApp {
                             .h(px(card_w * 9.0 / 16.0))
                             .bg(rgb(0x0b0b10))
                             .overflow_hidden()
-                            .child(if let Some(image) = thumb {
+                            .children(thumb.observer)
+                            .child(if let Some(image) = thumb.loaded {
                                 img(image)
                                     .size_full()
                                     .object_fit(ObjectFit::Cover)
@@ -166,8 +158,9 @@ impl NosTubeApp {
                                     .bottom(px(0.0))
                                     .left(px(0.0))
                                     .right(px(0.0))
-                                    .h(px(4.0))
-                                    .bg(rgba(0xffffff24))
+                                    // Watched share of the video; the time is not repeated as text.
+                                    .h(px(5.0))
+                                    .bg(rgba(0xffffff30))
                                     .child(
                                         div().h_full().w(relative(progress)).bg(rgb(ACCENT_VIOLET)),
                                     ),
@@ -205,12 +198,17 @@ impl NosTubeApp {
                                             .truncate()
                                             .child(author),
                                     )
-                                    .child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .text_xs()
-                                            .text_color(rgb(ACCENT_VIOLET_TEXT))
-                                            .child(resume_label),
+                                    .when_some(
+                                        relative_time_label(video.published_at, lang),
+                                        |el, label| {
+                                            el.child(
+                                                div()
+                                                    .flex_shrink_0()
+                                                    .text_xs()
+                                                    .text_color(rgb(TEXT_MUTED))
+                                                    .child(label),
+                                            )
+                                        },
                                     ),
                             ),
                     )
@@ -253,10 +251,29 @@ impl NosTubeApp {
                 .w_full()
                 .child(
                     div()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(TEXT_MUTED))
-                        .child(tr(lang, "history.continue_watching")),
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(TEXT_MUTED))
+                                .child(tr(lang, "history.continue_watching")),
+                        )
+                        .child(
+                            div()
+                                .id("home-history-see-all")
+                                .cursor_pointer()
+                                .text_xs()
+                                .text_color(rgb(ACCENT_VIOLET_TEXT))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.push_nav_snapshot();
+                                    this.open_history_view(cx);
+                                }))
+                                .child(tr(lang, "home.see_all")),
+                        ),
                 )
                 .child(div().flex().flex_row().flex_wrap().gap_4().children(cards))
                 .into_any_element(),
@@ -281,7 +298,7 @@ impl NosTubeApp {
         } else {
             None
         };
-        let badge = video_badge(video);
+        let published = relative_time_label(video.published_at, lang);
         let title = truncate_chars(&single_line(&video.title), 44);
         let author = self.video_identity(video);
         let pubkey_for_click = video.pubkey.clone();
@@ -290,7 +307,7 @@ impl NosTubeApp {
 
         let portrait = is_portrait_video(video);
         let warning = if self.settings.nsfw_filter != NsfwFilter::Show {
-            video_warning_text(video)
+            self.video_nsfw_warning(video)
         } else {
             None
         };
@@ -366,7 +383,8 @@ impl NosTubeApp {
                     .rounded_md()
                     .overflow_hidden()
                     .bg(rgb(0x0b0b10))
-                    .child(if let Some(image) = thumb {
+                    .children(thumb.observer)
+                    .child(if let Some(image) = thumb.loaded {
                         img(image)
                             .w_full()
                             .h_full()
@@ -471,23 +489,12 @@ impl NosTubeApp {
                                     .child(author)
                                     .into_any_element()
                             })
-                            .when_some(badge, |el, (label, is_hls)| {
+                            .when_some(published, |el, label| {
                                 el.child(
                                     div()
                                         .flex_shrink_0()
-                                        .px_1()
-                                        .rounded_sm()
-                                        .bg(if is_hls {
-                                            rgba(0x8b5cf628)
-                                        } else {
-                                            rgba(0xffffff12)
-                                        })
                                         .text_xs()
-                                        .text_color(if is_hls {
-                                            rgb(ACCENT_VIOLET_TEXT)
-                                        } else {
-                                            rgb(TEXT_SECONDARY)
-                                        })
+                                        .text_color(rgb(TEXT_MUTED))
                                         .child(label),
                                 )
                             })
@@ -521,7 +528,6 @@ impl NosTubeApp {
     ) -> AnyElement {
         let lang = self.settings.language;
         let thumb = self.video_thumbnail_image(video);
-        let badge = video_badge(video);
         let duration_label = if video.duration_secs > 0 {
             Some(nostr_feed::format_duration(video.duration_secs))
         } else {
@@ -529,7 +535,9 @@ impl NosTubeApp {
         };
         let title = single_line(&video.title);
         let author = self.video_identity(video);
-        let kind_label = video_kind_label(video.kind, lang);
+        // Relative publish date like nostube web ("3 days ago"); kind as fallback.
+        let meta_label = relative_time_label(video.published_at, lang)
+            .unwrap_or_else(|| video_kind_label(video.kind, lang).to_string());
         let pubkey_for_click = video.pubkey.clone();
         let can_click_author = is_real_author_pubkey(&pubkey_for_click);
         let video_for_click = video.clone();
@@ -544,7 +552,7 @@ impl NosTubeApp {
             .history_progress(&video.id)
             .filter(|value| *value > 0.01 && *value < 0.99);
         let warning = if self.settings.nsfw_filter != NsfwFilter::Show {
-            video_warning_text(video)
+            self.video_nsfw_warning(video)
         } else {
             None
         };
@@ -576,7 +584,8 @@ impl NosTubeApp {
                     .h(px(thumb_height))
                     .bg(rgb(0x0b0b10))
                     .overflow_hidden()
-                    .child(if let Some(image) = thumb {
+                    .children(thumb.observer)
+                    .child(if let Some(image) = thumb.loaded {
                         img(image)
                             .w_full()
                             .h_full()
@@ -592,26 +601,6 @@ impl NosTubeApp {
                             .text_color(rgb(TEXT_MUTED))
                             .child(icons::icon(icons::Icon::Play, 22.0))
                             .into_any_element()
-                    })
-                    .when_some(badge, |el, (label, is_hls)| {
-                        el.child(
-                            div()
-                                .absolute()
-                                .top(px(8.0))
-                                .left(px(8.0))
-                                .px_2()
-                                .py_1()
-                                .rounded_md()
-                                .bg(if is_hls {
-                                    rgba(0x7c3aeddd)
-                                } else {
-                                    rgba(0x0c0c10cc)
-                                })
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(0xffffff))
-                                .child(label),
-                        )
                     })
                     .when_some(warning, |el, _| {
                         el.child(
@@ -721,7 +710,7 @@ impl NosTubeApp {
                                     .flex_shrink_0()
                                     .text_xs()
                                     .text_color(rgb(TEXT_MUTED))
-                                    .child(format!("· {kind_label}")),
+                                    .child(format!("· {meta_label}")),
                             ),
                     ),
             )

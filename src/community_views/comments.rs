@@ -527,54 +527,23 @@ impl NosTubeApp {
                             )
                         },
                     )
-                    .child(
-                        div()
-                            .id("comment-input-box")
-                            .px_2()
-                            .py_1p5()
-                            .rounded_md()
-                            .bg(rgb(0x0e0e15))
-                            .border_1()
-                            .border_color(if focused {
-                                rgb(ACCENT_VIOLET)
-                            } else {
-                                rgb(BORDER_SUBTLE)
-                            })
-                            .cursor_pointer()
-                            .text_xs()
-                            .text_color(if draft_text.is_empty() {
-                                rgb(TEXT_MUTED)
-                            } else {
-                                rgb(TEXT_PRIMARY)
-                            })
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.search_focused = false;
-                                this.community.active_input = ActiveCommunityInput::Comment;
-                                this.focus_handle.focus(window, cx);
-                                cx.notify();
-                            }))
-                            .child(if draft_text.is_empty() {
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(TEXT_MUTED))
-                                    .child(if focused {
-                                        format!("| {}", tr(lang, "comments.placeholder"))
-                                    } else {
-                                        tr(lang, "comments.placeholder").to_string()
-                                    })
-                                    .into_any_element()
-                            } else if focused {
-                                let mut buf = self.community.comment_editor.clone();
-                                buf.sync_text(&draft_text);
-                                render_editor_content(&buf).into_any_element()
-                            } else {
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .child(draft_text)
-                                    .into_any_element()
-                            }),
-                    )
+                    .child({
+                        let mut buf = self.community.comment_editor.clone();
+                        buf.sync_text(&draft_text);
+                        crate::ui_controls::text_input(
+                            "comment-input-box",
+                            &buf,
+                            tr(lang, "comments.placeholder"),
+                            focused,
+                            true,
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.search_focused = false;
+                            this.community.active_input = ActiveCommunityInput::Comment;
+                            this.focus_handle.focus(window, cx);
+                            cx.notify();
+                        }))
+                    })
                     .child(
                         div()
                             .id("comment-send-btn")
@@ -652,87 +621,21 @@ impl NosTubeApp {
             None
         };
 
-        let apply_key = |buf: &mut crate::text_edit::TextEditBuffer| -> bool {
-            if cmd_or_ctrl {
-                match key {
-                    "a" => {
-                        buf.select_all();
-                        true
-                    }
-                    "z" => {
-                        buf.undo();
-                        true
-                    }
-                    "v" => {
-                        if let Some(pasted) = clipboard.as_deref() {
-                            buf.insert_str(pasted);
-                        }
-                        true
-                    }
-                    "left" => {
-                        buf.move_home(shift);
-                        true
-                    }
-                    "right" => {
-                        buf.move_end(shift);
-                        true
-                    }
-                    _ => true,
-                }
-            } else if alt {
-                match key {
-                    "left" => {
-                        buf.move_word_left(shift);
-                        true
-                    }
-                    "right" => {
-                        buf.move_word_right(shift);
-                        true
-                    }
-                    _ => true,
-                }
-            } else {
-                match key {
-                    "left" => {
-                        buf.move_left(shift);
-                        true
-                    }
-                    "right" => {
-                        buf.move_right(shift);
-                        true
-                    }
-                    "home" => {
-                        buf.move_home(shift);
-                        true
-                    }
-                    "end" => {
-                        buf.move_end(shift);
-                        true
-                    }
-                    "backspace" => {
-                        buf.backspace();
-                        true
-                    }
-                    "delete" => {
-                        buf.delete();
-                        true
-                    }
-                    "space" => {
-                        buf.insert_str(" ");
-                        true
-                    }
-                    "enter" => {
-                        buf.insert_str("\n");
-                        true
-                    }
-                    _ => {
-                        if let Some(ch) = key_char {
-                            buf.insert_str(ch);
-                        }
-                        true
-                    }
-                }
-            }
+        let text_key = crate::text_edit::TextKey {
+            key,
+            key_char,
+            cmd: cmd_or_ctrl,
+            shift,
+            alt,
+            clipboard: clipboard.as_deref(),
+        };
+        // Chat and comments are multi-line: Enter adds a line, Cmd/Ctrl+Enter sends.
+        let opts = crate::text_edit::TextInputOptions {
+            multiline: true,
+            max_chars: None,
+        };
+        let apply_key = |buf: &mut crate::text_edit::TextEditBuffer| {
+            buf.handle_key(&text_key, opts);
         };
 
         match active {

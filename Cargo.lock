@@ -3428,6 +3428,7 @@ dependencies = [
  "percent-encoding",
  "pkg-config",
  "qrcode",
+ "raw-window-handle",
  "reqwest",
  "rusqlite",
  "serde",

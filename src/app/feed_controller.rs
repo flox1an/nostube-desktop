@@ -57,7 +57,7 @@ impl NosTubeApp {
                             .into_iter()
                             .filter(|v| this.is_video_allowed_by_moderation(v))
                             .collect();
-                        this.enqueue_video_thumbnails(&filtered);
+                        this.remember_video_profiles(&filtered);
                         this.videos = filtered;
                         this.feed_cursor_until =
                             page.oldest_created_at.map(|ts| ts.saturating_sub(1));
@@ -88,6 +88,8 @@ impl NosTubeApp {
         self.feed_cursor_until = None;
         self.feed_loading_more = false;
         self.feed_exhausted = true;
+        self.search_offset = None;
+        self.offline_search_filter = None;
         self._load_more_task = None;
         self.feed_scroll_handle.set_offset(point(px(0.0), px(0.0)));
         self.grid_scroll_handle.set_offset(point(px(0.0), px(0.0)));
@@ -112,7 +114,7 @@ impl NosTubeApp {
             }
             Ok(videos) => {
                 self.local.showing_cache = false;
-                self.enqueue_video_thumbnails(&videos);
+                self.remember_video_profiles(&videos);
                 self.videos = videos;
                 self.feed_error = None;
             }
@@ -239,35 +241,64 @@ impl NosTubeApp {
         cx: &mut Context<Self>,
     ) {
         let generation = self.begin_service_list(mode, cx);
+        self._feed_task = Some(self.spawn_offline_search_page(generation, filter, None, cx));
+    }
+
+    /// Runs one page of an offline (local relay FTS5 / tag) search, older than `until`, and
+    /// replaces (first page) or extends the list. Keeps the cursor for the next page.
+    fn spawn_offline_search_page(
+        &mut self,
+        generation: u64,
+        filter: nostr_sdk::prelude::Filter,
+        until: Option<u64>,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
         let hide = self.settings.nsfw_filter.hides();
         let servers = self.settings.active_blossom_servers();
         let options = self.search_options.clone();
         let now_secs = community_ui::now_unix_secs();
+        // Pages are fetched newest-first by time; other sort orders only sort within a page,
+        // so those lists stay a single page to keep their global order right.
+        let pageable = matches!(options.sort, SearchSort::Relevance | SearchSort::Newest);
+        self.offline_search_filter = Some(filter.clone());
         let (tx, rx) = oneshot::channel();
         self.runtime.spawn(async move {
-            let events =
-                local_relay::cached(filter.limit((SEARCH_RESULT_LIMIT * 8).clamp(200, 4000))).await;
+            let mut filter = filter.limit((SEARCH_RESULT_LIMIT * 8).clamp(200, 4000));
+            if let Some(ts) = until {
+                filter = filter.until(nostr_sdk::prelude::Timestamp::from(ts));
+            }
+            let events = local_relay::cached(filter).await;
             let mut page =
-                nostr_feed::video_page(&events, SEARCH_RESULT_LIMIT, None, &servers, hide, false);
+                nostr_feed::video_page(&events, SEARCH_RESULT_LIMIT, until, &servers, hide, false);
             Self::apply_local_search_options(&mut page.videos, &options, now_secs);
-            let _ = tx.send(page.videos);
+            let _ = tx.send(page);
         });
-        self._feed_task = Some(cx.spawn(async move |this, cx| {
-            let Ok(videos) = rx.await else {
+        cx.spawn(async move |this, cx| {
+            let Ok(page) = rx.await else {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
                 if this.list_generation != generation {
                     return;
                 }
-                let filtered: Vec<VideoItem> = videos
+                let filtered: Vec<VideoItem> = page
+                    .videos
                     .into_iter()
                     .filter(|v| this.is_video_allowed_by_moderation(v))
                     .collect();
-                this.local.showing_cache = true;
-                this.apply_service_list_result(generation, Ok(filtered), cx);
+                if until.is_none() {
+                    this.local.showing_cache = true;
+                    this.apply_service_list_result(generation, Ok(filtered), cx);
+                } else {
+                    this.feed_loading_more = false;
+                    append_new_videos(&mut this.videos, filtered);
+                    cx.notify();
+                }
+                this.feed_cursor_until = page.oldest_created_at.map(|ts| ts.saturating_sub(1));
+                this.feed_exhausted =
+                    !pageable || page.exhausted || this.feed_cursor_until.is_none();
             });
-        }));
+        })
     }
 
     fn load_search(&mut self, query: String, cx: &mut Context<Self>) {
@@ -283,28 +314,20 @@ impl NosTubeApp {
             self.run_offline_search(BrowseMode::Search(query), filter, cx);
             return;
         }
-        let generation = self.begin_service_list(BrowseMode::Search(query.clone()), cx);
-        let safety = self.search_safety();
-        let options = self.search_options.clone();
-        let blossom_servers = self.settings.active_blossom_servers();
-        let (tx, rx) = oneshot::channel();
-        self.runtime.spawn(async move {
-            let result = nostr_feed::search_videos(
-                &query,
-                SEARCH_RESULT_LIMIT,
-                &options,
-                &safety,
-                &blossom_servers,
-            )
-            .await;
-            let _ = tx.send(result);
-        });
+        let mode = BrowseMode::Search(query);
+        let generation = self.begin_service_list(mode.clone(), cx);
+        let rx = self.spawn_service_page(&mode, 0);
         self._feed_task = Some(cx.spawn(async move |this, cx| {
             let Ok(result) = rx.await else {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
+                let fetched = result.as_ref().map_or(0, Vec::len);
                 this.apply_service_list_result(generation, result, cx);
+                if this.list_generation == generation && fetched > 0 {
+                    this.search_offset = Some(SEARCH_RESULT_LIMIT);
+                    this.feed_exhausted = false;
+                }
             });
         }));
     }
@@ -325,28 +348,20 @@ impl NosTubeApp {
             self.run_offline_search(BrowseMode::Tag(tag), filter, cx);
             return;
         }
-        let generation = self.begin_service_list(BrowseMode::Tag(tag.clone()), cx);
-        let safety = self.search_safety();
-        let options = self.search_options.clone();
-        let blossom_servers = self.settings.active_blossom_servers();
-        let (tx, rx) = oneshot::channel();
-        self.runtime.spawn(async move {
-            let result = nostr_feed::fetch_tag_videos(
-                &tag,
-                SEARCH_RESULT_LIMIT,
-                &options,
-                &safety,
-                &blossom_servers,
-            )
-            .await;
-            let _ = tx.send(result);
-        });
+        let mode = BrowseMode::Tag(tag);
+        let generation = self.begin_service_list(mode.clone(), cx);
+        let rx = self.spawn_service_page(&mode, 0);
         self._feed_task = Some(cx.spawn(async move |this, cx| {
             let Ok(result) = rx.await else {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
+                let fetched = result.as_ref().map_or(0, Vec::len);
                 this.apply_service_list_result(generation, result, cx);
+                if this.list_generation == generation && fetched > 0 {
+                    this.search_offset = Some(SEARCH_RESULT_LIMIT);
+                    this.feed_exhausted = false;
+                }
             });
         }));
     }
@@ -395,7 +410,7 @@ impl NosTubeApp {
                 this.related_loading = false;
                 match result {
                     Ok(videos) => {
-                        this.enqueue_video_thumbnails(&videos);
+                        this.remember_video_profiles(&videos);
                         this.related_videos = videos;
                         this.related_error = None;
                     }
@@ -439,7 +454,7 @@ impl NosTubeApp {
     }
 
     pub(crate) fn show_feed(&mut self, cx: &mut Context<Self>) {
-        self.search_input.clear();
+        self.search_input.set_text("");
         self.search_focused = false;
         self.refresh_feed(cx);
     }
@@ -454,7 +469,7 @@ impl NosTubeApp {
 
     pub(crate) fn submit_search(&mut self, cx: &mut Context<Self>) {
         self.search_focused = false;
-        match parse_search_intent(&self.search_input) {
+        match parse_search_intent(&self.search_input.text) {
             SearchIntent::Empty => {
                 if !matches!(self.browse_mode, BrowseMode::Feed) {
                     self.show_feed(cx);
@@ -463,18 +478,18 @@ impl NosTubeApp {
                 }
             }
             SearchIntent::Tag(tag) => {
-                self.search_input = format!("#{tag}");
+                self.search_input.set_text(&format!("#{tag}"));
                 self.load_tag(tag, cx);
             }
             SearchIntent::Query(query) => {
-                self.search_input = query.clone();
+                self.search_input.set_text(&query);
                 self.load_search(query, cx);
             }
         }
     }
 
     pub(crate) fn clear_search(&mut self, cx: &mut Context<Self>) {
-        self.search_input.clear();
+        self.search_input.set_text("");
         if !matches!(self.browse_mode, BrowseMode::Feed) {
             self.show_feed(cx);
         } else {
@@ -488,7 +503,7 @@ impl NosTubeApp {
             return;
         }
         self.search_focused = false;
-        self.search_input = format!("#{tag}");
+        self.search_input.set_text(&format!("#{tag}"));
         self.sidebar_mode = SidebarMode::Feed;
         self.show_feed_sidebar = true;
         if matches!(self.main_view_mode, MainViewMode::AuthorFull(_)) {
@@ -508,17 +523,114 @@ impl NosTubeApp {
         cx.notify();
     }
 
-    pub(crate) fn paste_into_search(&mut self, cx: &mut Context<Self>) {
-        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            let cleaned = single_line(&text);
-            if !cleaned.is_empty() {
-                self.search_input = truncate_chars(&cleaned, SEARCH_INPUT_MAX_CHARS);
-                cx.notify();
-            }
+    /// Fetches one page of a search-service list (`Search` or `Tag`) starting at `offset`.
+    fn spawn_service_page(
+        &self,
+        mode: &BrowseMode,
+        offset: usize,
+    ) -> oneshot::Receiver<anyhow::Result<Vec<VideoItem>>> {
+        let mode = mode.clone();
+        let safety = self.search_safety();
+        let options = self.search_options.clone();
+        let blossom_servers = self.settings.active_blossom_servers();
+        let (tx, rx) = oneshot::channel();
+        self.runtime.spawn(async move {
+            let result = match &mode {
+                BrowseMode::Search(query) => {
+                    nostr_feed::search_videos(
+                        query,
+                        SEARCH_RESULT_LIMIT,
+                        offset,
+                        &options,
+                        &safety,
+                        &blossom_servers,
+                    )
+                    .await
+                }
+                BrowseMode::Tag(tag) => {
+                    nostr_feed::fetch_tag_videos(
+                        tag,
+                        SEARCH_RESULT_LIMIT,
+                        offset,
+                        &options,
+                        &safety,
+                        &blossom_servers,
+                    )
+                    .await
+                }
+                BrowseMode::Feed => Ok(Vec::new()),
+            };
+            let _ = tx.send(result);
+        });
+        rx
+    }
+
+    /// Appends the next page of the current service search/tag list.
+    fn load_more_search(&mut self, cx: &mut Context<Self>) {
+        // The search service caps `offset` at 1000.
+        const MAX_SEARCH_OFFSET: usize = 1_000;
+        if self.feed_loading || self.feed_loading_more || self.feed_exhausted {
+            return;
         }
+        let Some(offset) = self.search_offset else {
+            return;
+        };
+        if offset >= MAX_SEARCH_OFFSET {
+            self.feed_exhausted = true;
+            return;
+        }
+        let generation = self.list_generation;
+        self.feed_loading_more = true;
+        let rx = self.spawn_service_page(&self.browse_mode.clone(), offset);
+        self._load_more_task = Some(cx.spawn(async move |this, cx| {
+            let Ok(result) = rx.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                if this.list_generation != generation {
+                    return;
+                }
+                this.feed_loading_more = false;
+                match result {
+                    Ok(videos) => {
+                        let fetched = videos.len();
+                        this.remember_video_profiles(&videos);
+                        append_new_videos(&mut this.videos, videos);
+                        let next = offset + SEARCH_RESULT_LIMIT;
+                        this.search_offset = Some(next);
+                        this.feed_exhausted = fetched == 0 || next >= MAX_SEARCH_OFFSET;
+                    }
+                    Err(err) => {
+                        // Stop paging this list: automatic next-page checks would otherwise
+                        // retry a failing request on every render. Reloading the list resets it.
+                        this.feed_exhausted = true;
+                        let lang = this.settings.language;
+                        let detail = truncate_chars(&err.to_string(), 36);
+                        this.set_notice(tf(lang, "notice.load_more_error", &[&detail]), cx);
+                    }
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
     }
 
     pub(crate) fn load_more_videos(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.browse_mode, BrowseMode::Search(_) | BrowseMode::Tag(_)) {
+            if let Some(filter) = self.offline_search_filter.clone() {
+                if self.feed_loading || self.feed_loading_more || self.feed_exhausted {
+                    return;
+                }
+                self.feed_loading_more = true;
+                let generation = self.list_generation;
+                let until = self.feed_cursor_until;
+                self._load_more_task =
+                    Some(self.spawn_offline_search_page(generation, filter, until, cx));
+            } else {
+                self.load_more_search(cx);
+            }
+            return;
+        }
         if self.feed_loading
             || self.feed_loading_more
             || self.feed_exhausted
@@ -538,49 +650,26 @@ impl NosTubeApp {
         let hide_nsfw = self.settings.nsfw_filter.hides();
         let daily_grouping = self.settings.daily_grouping;
 
-        let local_first = self.local.showing_cache || self.feed_error.is_some();
         let (tx, rx) = oneshot::channel();
         self.runtime.spawn(async move {
-            let from_cache = async || {
-                let mut filter = nostr::prelude::Filter::new()
-                    .kinds([21, 34235].map(nostr::prelude::Kind::from_u16))
-                    .limit((FETCH_VIDEO_LIMIT * 8).clamp(200, 400));
-                if let Some(ts) = until {
-                    filter = filter.until(nostr::prelude::Timestamp::from(ts));
-                }
-                let events = local_relay::cached(filter).await;
-                nostr_feed::video_page(
-                    &events,
-                    FETCH_VIDEO_LIMIT,
-                    until,
-                    &blossom_servers,
-                    hide_nsfw,
-                    daily_grouping,
-                )
-            };
-            if local_first {
-                let local = from_cache().await;
-                if !local.videos.is_empty() {
-                    let _ = tx.send(Ok(local));
-                    return;
-                }
-            }
-            let mut result = nostr_feed::fetch_videos_page(
+            let remote = nostr_feed::fetch_videos_page(
                 FETCH_VIDEO_LIMIT,
                 until,
                 &relays,
                 &blossom_servers,
                 hide_nsfw,
                 daily_grouping,
+            );
+            next_page_local_first(
+                &[21, 34235],
+                until,
+                &blossom_servers,
+                hide_nsfw,
+                daily_grouping,
+                remote,
+                tx,
             )
             .await;
-            if !local_first && !result.as_ref().is_ok_and(|page| !page.videos.is_empty()) {
-                let local = from_cache().await;
-                if !local.videos.is_empty() {
-                    result = Ok(local);
-                }
-            }
-            let _ = tx.send(result);
         });
 
         self._load_more_task = Some(cx.spawn(async move |this, cx| {
@@ -594,51 +683,17 @@ impl NosTubeApp {
                 this.feed_loading_more = false;
                 match result {
                     Ok(page) => {
-                        let mut existing_ids: HashSet<String> =
-                            this.videos.iter().map(|v| v.id.clone()).collect();
-                        let mut existing_addrs: HashSet<String> = this
-                            .videos
-                            .iter()
-                            .filter_map(|v| {
-                                v.identifier
-                                    .as_deref()
-                                    .filter(|id| !id.is_empty())
-                                    .map(|id| format!("{}:{id}", v.pubkey))
-                            })
-                            .collect();
-
-                        let mut added: Vec<VideoItem> = Vec::new();
-                        for video in page.videos {
-                            let addr = video
-                                .identifier
-                                .as_deref()
-                                .filter(|id| !id.is_empty())
-                                .map(|id| format!("{}:{id}", video.pubkey));
-                            if existing_ids.contains(&video.id) {
-                                continue;
-                            }
-                            if let Some(ref a) = addr
-                                && existing_addrs.contains(a)
-                            {
-                                continue;
-                            }
-                            existing_ids.insert(video.id.clone());
-                            if let Some(a) = addr {
-                                existing_addrs.insert(a);
-                            }
-                            added.push(video);
-                        }
-
-                        if !added.is_empty() {
-                            this.enqueue_video_thumbnails(&added);
-                            this.videos.extend(added);
-                        }
+                        this.remember_video_profiles(&page.videos);
+                        append_new_videos(&mut this.videos, page.videos);
 
                         this.feed_cursor_until =
                             page.oldest_created_at.map(|ts| ts.saturating_sub(1));
                         this.feed_exhausted = page.exhausted;
                     }
                     Err(err) => {
+                        // Stop paging this list: automatic next-page checks would otherwise
+                        // retry a failing request on every render. Reloading the list resets it.
+                        this.feed_exhausted = true;
                         let lang = this.settings.language;
                         let detail = truncate_chars(&err.to_string(), 36);
                         this.set_notice(tf(lang, "notice.load_more_error", &[&detail]), cx);

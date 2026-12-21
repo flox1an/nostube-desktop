@@ -9,6 +9,15 @@ pub(crate) enum RightSidebarTab {
     Chat,
 }
 
+/// Status shown in the Live tab (mirrors nostube web's `live | planned | ended`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(crate) enum LiveStatusFilter {
+    #[default]
+    Live,
+    Planned,
+    Ended,
+}
+
 pub(crate) struct SimpleTooltip {
     pub(crate) text: SharedString,
 }

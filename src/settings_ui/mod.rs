@@ -3,8 +3,10 @@ mod general_and_network;
 
 use gpui::{
     AnyElement, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, ScrollHandle, SharedString,
-    Window, div, prelude::*, px, rgb, rgba,
+    Task, Window, div, prelude::*, px, rgb, rgba,
 };
+
+use crate::text_edit::{TextEditBuffer, TextInputOptions, TextKey, TextKeyOutcome};
 
 use crate::i18n::tr;
 use crate::settings::{AppSettings, BlossomEntry, RelayEntry};
@@ -32,11 +34,16 @@ pub(crate) struct SettingsWindow {
     pub(super) tab: SettingsTab,
     pub(super) advanced_expanded: bool,
     pub(super) input_active: bool,
-    pub(super) relay_input: String,
-    pub(super) blossom_input: String,
-    pub(super) preset_input: String,
+    pub(super) relay_input: TextEditBuffer,
+    pub(super) blossom_input: TextEditBuffer,
+    pub(super) preset_input: TextEditBuffer,
+    /// Caret blink phase last rendered; the blink task re-renders when it flips.
+    caret_phase: bool,
+    _caret_task: Option<Task<()>>,
     pub(super) input_error: Option<String>,
     pub(super) scroll_handle: ScrollHandle,
+    pub(super) relay_stats: Option<crate::local_relay::RelayStats>,
+    pub(super) relay_stats_loading: bool,
 }
 
 impl SettingsWindow {
@@ -47,30 +54,90 @@ impl SettingsWindow {
     ) -> Self {
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
-        let preset_input = main_app
-            .read(cx)
-            .settings
-            .preset_pubkey
-            .clone()
-            .unwrap_or_default();
+        let mut preset_input = TextEditBuffer::new();
+        preset_input.set_text(
+            main_app
+                .read(cx)
+                .settings
+                .preset_pubkey
+                .as_deref()
+                .unwrap_or_default(),
+        );
         if main_app.read(cx).community.available_presets.is_empty() {
             main_app.update(cx, |app, cx| {
                 app.load_moderation_presets(cx);
             });
         }
         cx.observe(&main_app, |_, _, cx| cx.notify()).detach();
-        Self {
+        let mut this = Self {
             main_app,
             focus_handle,
             tab: SettingsTab::General,
             advanced_expanded: false,
             input_active: false,
-            relay_input: String::new(),
-            blossom_input: String::new(),
+            relay_input: TextEditBuffer::new(),
+            blossom_input: TextEditBuffer::new(),
             preset_input,
+            caret_phase: false,
+            _caret_task: None,
             input_error: None,
             scroll_handle: ScrollHandle::new(),
+            relay_stats: None,
+            relay_stats_loading: false,
+        };
+        this.refresh_relay_stats(cx);
+        // Re-render while a text input is focused so its caret blinks.
+        this._caret_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(40))
+                    .await;
+                let alive = this.update(cx, |this, cx| {
+                    let phase = crate::ui_controls::caret_visible();
+                    if this.input_active && phase != this.caret_phase {
+                        this.caret_phase = phase;
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        }));
+        this
+    }
+
+    /// The text input on the current tab, if it has one.
+    fn tab_input(&mut self) -> Option<&mut TextEditBuffer> {
+        match self.tab {
+            SettingsTab::Relays => Some(&mut self.relay_input),
+            SettingsTab::Blossom => Some(&mut self.blossom_input),
+            SettingsTab::ContentFilter => Some(&mut self.preset_input),
+            _ => None,
         }
+    }
+
+    pub(super) fn refresh_relay_stats(&mut self, cx: &mut Context<Self>) {
+        if self.relay_stats_loading {
+            return;
+        }
+        self.relay_stats_loading = true;
+        let runtime = self.main_app.read(cx).runtime.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        runtime.spawn(async move {
+            let _ = tx.send(crate::local_relay::stats().await);
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(stats) = rx.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.relay_stats = stats;
+                this.relay_stats_loading = false;
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn visible_tabs(&self) -> Vec<SettingsTab> {
@@ -98,10 +165,11 @@ impl SettingsWindow {
 
     pub(super) fn save_preset_input(&mut self, cx: &mut Context<Self>) {
         let lang = self.main_app.read(cx).settings.language;
-        match AppSettings::parse_preset_pubkey(&self.preset_input, lang) {
+        match AppSettings::parse_preset_pubkey(&self.preset_input.text, lang) {
             Ok(normalized) => {
                 self.input_error = None;
-                self.preset_input = normalized.clone().unwrap_or_default();
+                self.preset_input
+                    .set_text(normalized.as_deref().unwrap_or_default());
                 self.main_app.update(cx, |app, cx| {
                     app.select_moderation_preset(normalized.clone(), cx);
                 });
@@ -116,7 +184,7 @@ impl SettingsWindow {
 
     pub(super) fn add_relay_from_input(&mut self, cx: &mut Context<Self>) {
         let lang = self.main_app.read(cx).settings.language;
-        let url = self.relay_input.trim().to_string();
+        let url = self.relay_input.text.trim().to_string();
         if !(url.starts_with("wss://") || url.starts_with("ws://")) {
             self.input_error = Some(tr(lang, "settings.relays.invalid_url").to_string());
             cx.notify();
@@ -139,14 +207,14 @@ impl SettingsWindow {
                 settings.relays.push(RelayEntry { url, enabled: true });
             });
         });
-        self.relay_input.clear();
+        self.relay_input.set_text("");
         self.input_error = None;
         cx.notify();
     }
 
     pub(super) fn add_blossom_from_input(&mut self, cx: &mut Context<Self>) {
         let lang = self.main_app.read(cx).settings.language;
-        let url = self.blossom_input.trim().to_string();
+        let url = self.blossom_input.text.trim().to_string();
         if !(url.starts_with("https://") || url.starts_with("http://")) {
             self.input_error = Some(tr(lang, "settings.blossom.invalid_url").to_string());
             cx.notify();
@@ -171,41 +239,31 @@ impl SettingsWindow {
                     .push(BlossomEntry { url, enabled: true });
             });
         });
-        self.blossom_input.clear();
+        self.blossom_input.set_text("");
         self.input_error = None;
         cx.notify();
     }
 
+    /// Paste button: inserts the clipboard into the current tab's input and focuses it.
     pub(super) fn paste_into_input(&mut self, cx: &mut Context<Self>) {
-        let Some(text) = cx
-            .read_from_clipboard()
-            .and_then(|item| item.text())
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-        else {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;
         };
-        match self.tab {
-            SettingsTab::Relays => {
-                self.relay_input = text;
-                self.input_error = None;
-                self.input_active = true;
-                cx.notify();
-            }
-            SettingsTab::Blossom => {
-                self.blossom_input = text;
-                self.input_error = None;
-                self.input_active = true;
-                cx.notify();
-            }
-            SettingsTab::ContentFilter => {
-                self.preset_input = text;
-                self.input_error = None;
-                self.input_active = true;
-                cx.notify();
-            }
-            _ => {}
-        }
+        let text_key = TextKey {
+            key: "v",
+            cmd: true,
+            clipboard: Some(text.trim()),
+            ..TextKey::default()
+        };
+        let Some(input) = self.tab_input() else {
+            return;
+        };
+        // The paste button replaces the field (Cmd/Ctrl+V inside it inserts at the caret).
+        input.select_all();
+        input.handle_key(&text_key, TextInputOptions::default());
+        self.input_error = None;
+        self.input_active = true;
+        cx.notify();
     }
 
     fn handle_key_down(
@@ -218,6 +276,40 @@ impl SettingsWindow {
         let mods = &event.keystroke.modifiers;
         let cmd_or_ctrl = mods.platform || mods.control;
 
+        if self.input_active && self.tab_input().is_some() {
+            let clipboard = (cmd_or_ctrl && key == "v")
+                .then(|| cx.read_from_clipboard().and_then(|item| item.text()))
+                .flatten();
+            let text_key = TextKey {
+                key,
+                key_char: event.keystroke.key_char.as_deref(),
+                cmd: cmd_or_ctrl,
+                shift: mods.shift,
+                alt: mods.alt,
+                clipboard: clipboard.as_deref(),
+            };
+            let Some(input) = self.tab_input() else {
+                return;
+            };
+            match input.handle_key(&text_key, TextInputOptions::default()) {
+                TextKeyOutcome::Submit => match self.tab {
+                    SettingsTab::Relays => self.add_relay_from_input(cx),
+                    SettingsTab::Blossom => self.add_blossom_from_input(cx),
+                    SettingsTab::ContentFilter => self.save_preset_input(cx),
+                    _ => {}
+                },
+                TextKeyOutcome::Cancel => {
+                    self.input_active = false;
+                    cx.notify();
+                }
+                TextKeyOutcome::Edited => {
+                    self.input_error = None;
+                    cx.notify();
+                }
+                TextKeyOutcome::Ignored => {}
+            }
+            return;
+        }
         if key == "escape" {
             window.remove_window();
             return;
@@ -238,7 +330,6 @@ impl SettingsWindow {
                             cx.notify();
                         }
                     }
-                    return;
                 }
                 "up" => {
                     let tabs = self.visible_tabs();
@@ -249,75 +340,14 @@ impl SettingsWindow {
                         self.input_error = None;
                         cx.notify();
                     }
-                    return;
                 }
                 "left" if Self::is_advanced_tab(self.tab) => {
                     self.advanced_expanded = false;
                     self.tab = SettingsTab::Account;
                     self.input_error = None;
                     cx.notify();
-                    return;
                 }
                 _ => {}
-            }
-        }
-        if cmd_or_ctrl && key == "v" {
-            if self.input_active
-                && matches!(
-                    self.tab,
-                    SettingsTab::Relays | SettingsTab::Blossom | SettingsTab::ContentFilter
-                )
-            {
-                self.paste_into_input(cx);
-            }
-            return;
-        }
-        if self.input_active
-            && matches!(
-                self.tab,
-                SettingsTab::Relays | SettingsTab::Blossom | SettingsTab::ContentFilter
-            )
-        {
-            match key {
-                "enter" => match self.tab {
-                    SettingsTab::Relays => self.add_relay_from_input(cx),
-                    SettingsTab::Blossom => self.add_blossom_from_input(cx),
-                    SettingsTab::ContentFilter => self.save_preset_input(cx),
-                    _ => {}
-                },
-                "backspace" => {
-                    match self.tab {
-                        SettingsTab::Relays => {
-                            self.relay_input.pop();
-                        }
-                        SettingsTab::Blossom => {
-                            self.blossom_input.pop();
-                        }
-                        SettingsTab::ContentFilter => {
-                            self.preset_input.pop();
-                        }
-                        _ => {}
-                    }
-                    self.input_error = None;
-                    cx.notify();
-                }
-                _ => {
-                    if !cmd_or_ctrl
-                        && !mods.alt
-                        && let Some(ch) = event.keystroke.key_char.as_deref()
-                        && !ch.is_empty()
-                        && !ch.chars().any(char::is_control)
-                    {
-                        match self.tab {
-                            SettingsTab::Relays => self.relay_input.push_str(ch),
-                            SettingsTab::Blossom => self.blossom_input.push_str(ch),
-                            SettingsTab::ContentFilter => self.preset_input.push_str(ch),
-                            _ => {}
-                        }
-                        self.input_error = None;
-                        cx.notify();
-                    }
-                }
             }
         }
     }

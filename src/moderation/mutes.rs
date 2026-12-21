@@ -41,6 +41,12 @@ pub struct MuteListState {
     owner_pubkey: Option<String>,
     guest_muted_pubkeys: HashSet<String>,
     account_muted_pubkeys: HashSet<String>,
+    /// Decrypted private entries of `raw_event` (NIP-51 encrypted `content`). Kept apart
+    /// from the public `p` tags so updates never publish them.
+    private_muted_pubkeys: HashSet<String>,
+    /// Ciphertext `private_muted_pubkeys` was decrypted from. Updates republish the same
+    /// ciphertext under a new event id, so this (not the id) decides whether to decrypt.
+    private_source: Option<String>,
     raw_event: Option<Event>,
     sync_state: MuteSyncState,
 }
@@ -62,6 +68,8 @@ impl MuteListState {
             owner_pubkey: None,
             guest_muted_pubkeys: HashSet::new(),
             account_muted_pubkeys: HashSet::new(),
+            private_muted_pubkeys: HashSet::new(),
+            private_source: None,
             raw_event: None,
             sync_state: MuteSyncState::LocalOnly,
         }
@@ -77,6 +85,8 @@ impl MuteListState {
         }
         self.owner_pubkey = Some(normalized);
         self.account_muted_pubkeys.clear();
+        self.private_muted_pubkeys.clear();
+        self.private_source = None;
         self.raw_event = None;
         self.sync_state = MuteSyncState::LocalOnly;
     }
@@ -85,6 +95,8 @@ impl MuteListState {
     pub fn logout(&mut self) {
         self.owner_pubkey = None;
         self.account_muted_pubkeys.clear();
+        self.private_muted_pubkeys.clear();
+        self.private_source = None;
         self.raw_event = None;
         self.sync_state = MuteSyncState::LocalOnly;
     }
@@ -153,6 +165,38 @@ impl MuteListState {
             return false;
         }
         self.active_set().contains(&normalized)
+            || (self.owner_pubkey.is_some() && self.private_muted_pubkeys.contains(&normalized))
+    }
+
+    /// The encrypted private part of the account's mute list, when there is one that
+    /// has not been decrypted yet.
+    pub fn encrypted_private_part(&self) -> Option<String> {
+        self.owner_pubkey.as_ref()?;
+        let content = self.raw_event.as_ref()?.content.trim();
+        (!content.is_empty() && self.private_source.as_deref() != Some(content))
+            .then(|| content.to_string())
+    }
+
+    /// Applies the decrypted private part (a JSON tag array like `[["p","<hex>"], ...]`)
+    /// of `ciphertext`. Ignored when the list's ciphertext changed meanwhile. Returns how
+    /// many private pubkeys were applied.
+    pub fn apply_private_part(&mut self, ciphertext: &str, plaintext: &str) -> usize {
+        let current = self.raw_event.as_ref().map(|e| e.content.trim());
+        if self.owner_pubkey.is_none() || current != Some(ciphertext) {
+            return 0;
+        }
+        let Ok(tags) = serde_json::from_str::<Vec<Vec<String>>>(plaintext) else {
+            return 0;
+        };
+        self.private_muted_pubkeys = tags
+            .iter()
+            .filter(|tag| tag.first().map(String::as_str) == Some("p"))
+            .filter_map(|tag| tag.get(1))
+            .map(|pk| normalize_pubkey(pk))
+            .filter(|pk| !pk.is_empty())
+            .collect();
+        self.private_source = Some(ciphertext.to_string());
+        self.private_muted_pubkeys.len()
     }
 
     /// Returns whether content by `pubkey` should be hidden on `surface`.
@@ -221,6 +265,10 @@ impl MuteListState {
             }
         }
 
+        if self.private_source.as_deref() != Some(event.content.trim()) {
+            self.private_muted_pubkeys.clear();
+            self.private_source = None;
+        }
         self.owner_pubkey = Some(normalized_owner);
         self.account_muted_pubkeys = muted;
         self.raw_event = Some(event.clone());
@@ -468,6 +516,52 @@ mod tests {
             .build_mute_list_update(&target_a, false)
             .expect("rebuild mute list");
         assert_eq!(update.tags, vec![vec!["p".to_string(), target_b]]);
+    }
+
+    #[test]
+    fn private_entries_mute_but_are_never_published() {
+        let keys = Keys::generate();
+        let owner = keys.public_key().to_hex();
+        let public = "aa".repeat(32);
+        let private = "bb".repeat(32);
+        let event = signed_mute_event(
+            &keys,
+            100,
+            vec![Tag::parse(["p", public.as_str()]).unwrap()],
+            "nip44-ciphertext",
+        );
+        let mut state = MuteListState::guest();
+        state.apply_account_events(&owner, std::slice::from_ref(&event));
+        let content = state.encrypted_private_part().expect("private part");
+        assert_eq!(content, "nip44-ciphertext");
+        assert!(!state.is_muted(&private));
+        let json = format!(r#"[["p","{}"],["t","spam"]]"#, private.to_uppercase());
+        assert_eq!(state.apply_private_part(&content, &json), 1);
+        assert_eq!(state.encrypted_private_part(), None, "already decrypted");
+        assert!(state.is_muted(&private));
+        assert!(state.is_muted(&public));
+        // A stale decryption of another ciphertext is ignored.
+        assert_eq!(state.apply_private_part("old-ciphertext", &json), 0);
+        // A republished list with the same ciphertext keeps the private entries.
+        let republished = signed_mute_event(&keys, 200, Vec::new(), "nip44-ciphertext");
+        state.apply_account_events(&owner, std::slice::from_ref(&republished));
+        assert!(state.is_muted(&private));
+        assert!(!state.is_muted(&public));
+        state.apply_account_events(&owner, std::slice::from_ref(&event));
+        // Updates carry only public p tags; the ciphertext stays as it was.
+        let update = state
+            .build_mute_list_update(&"cc".repeat(32), true)
+            .expect("update");
+        assert!(!update.tags.iter().flatten().any(|v| v == &private));
+        assert_eq!(update.content, "nip44-ciphertext");
+        state.logout();
+        assert!(!state.is_muted(&private));
+        // Logging back in needs (and allows) a fresh decryption.
+        state.apply_account_events(&owner, std::slice::from_ref(&event));
+        assert_eq!(
+            state.encrypted_private_part().as_deref(),
+            Some("nip44-ciphertext")
+        );
     }
 
     #[test]

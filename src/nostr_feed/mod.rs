@@ -20,12 +20,6 @@ pub const IMGPROXY_BASE_URL: &str = "https://imgproxy.nostu.be";
 
 pub(super) const METADATA_RELAY: &str = "wss://purplepag.es";
 pub(super) const SEARCH_AUTHOR_METADATA_TIMEOUT: Duration = Duration::from_millis(1500);
-pub(super) const NON_BLOSSOM_THUMB_HOSTS: &[&str] = &[
-    "video.nostr.build",
-    "image.nostr.build",
-    "pfp.nostr.build",
-    "cdn.nostrcheck.me",
-];
 pub(super) const KIND_PLAYLIST: u16 = 30005;
 pub(super) const KIND_RELAY_LIST: u16 = 10002;
 
@@ -35,7 +29,10 @@ pub(super) const THUMB_MAX_WIDTH: u32 = 480;
 pub(super) const THUMB_MAX_HEIGHT: u32 = 270;
 
 pub(super) const VIDEO_EXTENSIONS: &[&str] = &[".mp4", ".m4v", ".webm", ".mov", ".m3u8", ".mpd"];
-pub(super) const NSFW_TAGS: &[&str] = &["nsfw", "porn", "adult", "18+"];
+pub(super) const NSFW_TAGS: &[&str] = &["nsfw", "porn", "adult", "18+", "xxx", "hentai"];
+/// Adult platforms whose imports carry no NIP-36 content-warning; mirrors
+/// `nsfw-platform-detection.ts` in nostube web. Matched against `d` prefixes and `client`.
+pub(super) const NSFW_PLATFORMS: &[&str] = &["xhamster", "porntubeai", "pmvhaven"];
 
 pub(crate) use self::author::latest_profiles;
 pub use self::author::{
@@ -43,23 +40,20 @@ pub use self::author::{
     fetch_profiles, fetch_video_by_nip19,
 };
 pub use self::event_parser::parse_video_event_public;
-#[cfg(test)]
-use self::event_parser::resolve_video_ref;
 pub(crate) use self::search::video_page;
 pub use self::search::{
     fetch_related_videos, fetch_shorts_page, fetch_tag_videos, fetch_videos_page, search_videos,
 };
 pub use self::types::{
     AuthorCatalog, AuthorPlaylist, AuthorProfile, SearchDate, SearchDuration, SearchFeature,
-    SearchOptions, SearchSafety, SearchSort, SearchType, VideoItem, VideoVariant,
+    SearchOptions, SearchSafety, SearchSort, SearchType, VideoItem, VideoPage, VideoVariant,
 };
-#[cfg(test)]
-use self::types::{PlaylistRef, VideoPage};
-#[cfg(test)]
-use self::url_media::fetch_thumbnail_bgra;
+pub(crate) use self::url_media::{ImageKind, ImageRequest};
 pub use self::url_media::{
-    extract_author_from_nip19, fetch_image_bgra, format_duration, video_frame_thumbnail_url,
+    extract_author_from_nip19, fetch_image_bgra, format_duration, video_thumbnail_key,
 };
+#[cfg(test)]
+use self::url_media::{image_candidates, video_frame_thumbnail_url};
 
 #[cfg(test)]
 use self::author::{

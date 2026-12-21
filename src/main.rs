@@ -1,4 +1,5 @@
 mod app;
+mod blossom;
 mod community;
 #[cfg(test)]
 mod community_acceptance_tests;
@@ -6,6 +7,7 @@ mod community_ui;
 mod community_views;
 mod i18n;
 mod icons;
+mod image_cache;
 mod keychain;
 mod live;
 mod local_relay;
@@ -22,6 +24,7 @@ mod ui_controls;
 mod video_proxy;
 mod video_ref;
 mod watch_history;
+mod window_fit;
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -42,13 +45,14 @@ use gpui_platform::application;
 use smallvec::smallvec;
 use tokio::sync::{Semaphore, mpsc, oneshot};
 
+use app::image_loader::{ImageSlot, Images};
 use i18n::{Language, tf, tr};
 use mpv_player::{MpvPlayer, PlaybackState};
 use nip46::{Nip46Session, PairingAttempt};
 use nostr::prelude::{PublicKey as Nip46PublicKey, ToBech32};
 use nostr_feed::{
-    AuthorCatalog, AuthorPlaylist, AuthorProfile, SearchDate, SearchDuration, SearchFeature,
-    SearchOptions, SearchSafety, SearchSort, SearchType, VideoItem, VideoVariant,
+    AuthorCatalog, AuthorPlaylist, AuthorProfile, ImageKind, SearchDate, SearchDuration,
+    SearchFeature, SearchOptions, SearchSafety, SearchSort, SearchType, VideoItem, VideoVariant,
 };
 use settings::{AppSettings, NsfwFilter};
 use settings_ui::SettingsWindow;
@@ -80,6 +84,10 @@ const APP_NAME: &str = "nostube";
 const FETCH_VIDEO_LIMIT: usize = 30;
 const SEARCH_RESULT_LIMIT: usize = 50;
 const SEARCH_INPUT_MAX_CHARS: usize = 256;
+const SEARCH_INPUT_OPTIONS: text_edit::TextInputOptions = text_edit::TextInputOptions {
+    multiline: false,
+    max_chars: Some(SEARCH_INPUT_MAX_CHARS),
+};
 const RELATED_VIDEO_LIMIT: usize = 12;
 const MAX_CONCURRENT_IMAGES: usize = 6;
 const FRAME_POLL_INTERVAL: Duration = Duration::from_millis(16);
@@ -126,10 +134,20 @@ pub(crate) struct NosTubeApp {
     shorts_videos: Vec<VideoItem>,
     shorts_loading: bool,
     shorts_error: Option<String>,
-    thumbnails: HashMap<String, Arc<RenderImage>>,
-    loading_thumbnails: HashSet<String>,
-    proxy_thumbnail_retries: HashMap<String, u8>,
-    image_result_tx: mpsc::UnboundedSender<(String, Option<(u32, u32, Vec<u8>)>)>,
+    /// `until` cursor for the next Shorts page (from what is shown), None = not pageable yet.
+    shorts_cursor_until: Option<u64>,
+    shorts_loading_more: bool,
+    shorts_exhausted: bool,
+    /// Bumped whenever the Shorts list is replaced, so stale next-page results are dropped.
+    shorts_generation: u64,
+    shorts_grid_scroll_handle: ScrollHandle,
+    _shorts_more_task: Option<Task<()>>,
+    /// Next result offset for paging service search/tag lists; None = not pageable.
+    search_offset: Option<usize>,
+    /// Local-relay filter of the current offline search/tag list, paged via `feed_cursor_until`.
+    offline_search_filter: Option<nostr_sdk::prelude::Filter>,
+    images: Images,
+    image_result_tx: mpsc::UnboundedSender<app::image_loader::ImageResult>,
     image_semaphore: Arc<Semaphore>,
     feed_loading: bool,
     feed_error: Option<String>,
@@ -137,8 +155,14 @@ pub(crate) struct NosTubeApp {
     feed_loading_more: bool,
     feed_exhausted: bool,
     browse_mode: BrowseMode,
-    search_input: String,
+    search_input: text_edit::TextEditBuffer,
     search_focused: bool,
+    /// Caret blink phase last rendered; the poll loop re-renders when it flips.
+    caret_phase: bool,
+    /// Aspect ratio the window is currently locked to ("Lock player size to video").
+    locked_window_aspect: Option<f32>,
+    /// Opacity last applied to the native title bar buttons.
+    window_buttons_opacity: f32,
     search_options: SearchOptions,
     search_filters_open: bool,
     list_generation: u64,
@@ -154,6 +178,8 @@ pub(crate) struct NosTubeApp {
     last_shorts_wheel: Instant,
     // NIP-46 remote signer account
     account_session: Option<Nip46Session>,
+    /// Private mute-list ciphertext last sent to the signer for decryption.
+    pub(crate) private_mutes_decrypted_for: Option<String>,
     session_state: community::session::SessionState,
     community: community_ui::CommunityUiState,
     profiles: profiles::Profiles,
@@ -196,6 +222,8 @@ pub(crate) struct NosTubeApp {
     playback_details_open: bool,
     description_expanded: bool,
     info_more_menu_open: bool,
+    live_status_filter: LiveStatusFilter,
+    live_filter_open: bool,
     error_details_open: bool,
     saved_fullscreen_sidebars: Option<(bool, bool, RightSidebarTab)>,
     saved_gallery_sidebars: Option<SavedSidebarLayout>,
@@ -211,6 +239,7 @@ pub(crate) struct NosTubeApp {
     volume_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     dragging_seek: bool,
     seek_preview_secs: Option<f64>,
+    hover_seek_frac: Option<f32>,
     last_drag_seek: Instant,
     dragging_volume: bool,
     // Settings state (opened in its own native macOS window)
@@ -256,8 +285,7 @@ impl NosTubeApp {
             }
         };
         let initial_state = player.state();
-        let (image_result_tx, image_result_rx) =
-            mpsc::unbounded_channel::<(String, Option<(u32, u32, Vec<u8>)>)>();
+        let (image_result_tx, image_result_rx) = mpsc::unbounded_channel();
 
         let mut app = Self {
             runtime,
@@ -274,9 +302,15 @@ impl NosTubeApp {
             shorts_videos: Vec::new(),
             shorts_loading: false,
             shorts_error: None,
-            thumbnails: HashMap::new(),
-            loading_thumbnails: HashSet::new(),
-            proxy_thumbnail_retries: HashMap::new(),
+            shorts_cursor_until: None,
+            shorts_loading_more: false,
+            shorts_exhausted: false,
+            shorts_generation: 0,
+            shorts_grid_scroll_handle: ScrollHandle::new(),
+            _shorts_more_task: None,
+            search_offset: None,
+            offline_search_filter: None,
+            images: Images::default(),
             image_result_tx,
             image_semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_IMAGES)),
             feed_loading: false,
@@ -285,8 +319,11 @@ impl NosTubeApp {
             feed_loading_more: false,
             feed_exhausted: false,
             browse_mode: BrowseMode::Feed,
-            search_input: String::new(),
+            search_input: text_edit::TextEditBuffer::new(),
             search_focused: false,
+            caret_phase: false,
+            locked_window_aspect: None,
+            window_buttons_opacity: 1.0,
             search_options: SearchOptions::default(),
             search_filters_open: false,
             list_generation: 0,
@@ -300,6 +337,7 @@ impl NosTubeApp {
             last_history_tick: Instant::now() - Duration::from_secs(2),
             last_shorts_wheel: Instant::now() - Duration::from_secs(1),
             account_session: None,
+            private_mutes_decrypted_for: None,
             session_state: community::session::SessionState::guest(),
             community: community_ui::CommunityUiState::load(),
             profiles: Default::default(),
@@ -339,6 +377,8 @@ impl NosTubeApp {
             playback_details_open: false,
             description_expanded: false,
             info_more_menu_open: false,
+            live_status_filter: LiveStatusFilter::default(),
+            live_filter_open: false,
             error_details_open: false,
             saved_fullscreen_sidebars: None,
             saved_gallery_sidebars: None,
@@ -353,6 +393,7 @@ impl NosTubeApp {
             volume_bounds: Rc::new(Cell::new(None)),
             dragging_seek: false,
             seek_preview_secs: None,
+            hover_seek_frac: None,
             last_drag_seek: Instant::now(),
             dragging_volume: false,
             settings,
