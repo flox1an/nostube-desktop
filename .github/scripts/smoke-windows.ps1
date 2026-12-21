@@ -12,6 +12,10 @@ public static class Win {
   delegate bool EnumProc(IntPtr h, IntPtr p);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr after, string cls, string title);
+  [StructLayout(LayoutKind.Sequential)] struct Point { public int X, Y; }
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
+  public static IntPtr At(int x, int y) { return WindowFromPoint(new Point { X = x, Y = y }); }
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
@@ -146,6 +150,8 @@ Shot "gpu-01-playing"
 Check (Moving) "gpu: picture moves"
 $mpv = Get-Content "$Out\gpu-mpv.log" -Raw
 Check ($mpv -match "VO: \[gpu-next\]") "gpu: mpv uses gpu-next"
+# Mouse input and file drops go to the window found this way.
+Check ([Win]::At(760, 480) -eq $script:hwnd) "gpu: the app window is hit on the video"
 Move-To 0.5 0.6; Shot "gpu-02-controls-over-video"
 Click 0.5 0.5; Start-Sleep 1; Shot "gpu-03-paused-by-click"
 Check (-not (Moving)) "gpu: a click on the video pauses it"
@@ -182,8 +188,16 @@ foreach ($clip in "pattern", "bars", "pattern") { Set-Clipboard "http://127.0.0.
 Start-Sleep 4; Shot "gpu-10-after-quick-switches"
 Check (Moving) "gpu: the last of several quick loads is shown"
 
-# Rounded viewport. Needs relays, so this is only for looking at.
-Key 0x47; Start-Sleep 1; Click 0.1135 0.065; Start-Sleep 8; Shot "gpu-11-shorts"
+# Rounded viewport. Needs relays, so this is only for looking at; saves nothing but the corners.
+Key 0x47; Start-Sleep 1; Click 0.1135 0.065; Start-Sleep 6; Click 0.09 0.3; Start-Sleep 10
+$r = [Win]::Bounds([Win]::FindWindowEx($script:hwnd, [IntPtr]::Zero, "Static", $null))
+Say "shorts viewport: $($r.L),$($r.T) to $($r.R),$($r.B)"
+$bmp = Grab; $corners = [System.Drawing.Bitmap]::new(640, 640); $g = [System.Drawing.Graphics]::FromImage($corners)
+$g.InterpolationMode = "NearestNeighbor"
+foreach ($c in @(($r.L - 15), ($r.T - 15), 0, 0), @(($r.R - 25), ($r.T - 15), 320, 0), @(($r.L - 15), ($r.B - 25), 0, 320), @(($r.R - 25), ($r.B - 25), 320, 320)) {
+  $g.DrawImage($bmp, [System.Drawing.Rectangle]::new($c[2], $c[3], 312, 312), $c[0], $c[1], 40, 40, "Pixel")
+}
+$g.Dispose(); $corners.Save("$Out\gpu-11-shorts-corners.png"); $bmp.Dispose(); $corners.Dispose()
 Stop-App "gpu"
 
 # Closing in the middle of playback, too.

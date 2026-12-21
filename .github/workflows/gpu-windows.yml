@@ -56,3 +56,4 @@ jobs:
         with:
           name: smoke
           path: smoke
+          retention-days: 14
