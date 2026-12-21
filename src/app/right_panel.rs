@@ -7,10 +7,9 @@ const MIN_WIDTH: f32 = 260.0;
 const MAX_WIDTH: f32 = 720.0;
 /// Room that always stays free for the video.
 const MIN_VIDEO_WIDTH: f32 = 320.0;
-const FEED_SIDEBAR_WIDTH: f32 = 310.0;
 const HANDLE_WIDTH: f32 = 6.0;
 
-/// The width to draw for a wanted width when `available` is left beside other sidebars.
+/// The width to draw for a wanted width when `available` is left.
 fn fitted_width(wanted: f32, available: f32) -> f32 {
     let wanted = if wanted.is_finite() {
         wanted
@@ -23,10 +22,7 @@ fn fitted_width(wanted: f32, available: f32) -> f32 {
 
 impl NosTubeApp {
     fn fit_right_panel(&self, wanted: f32, window: &Window) -> f32 {
-        let feed_open =
-            self.show_feed_sidebar && matches!(self.main_view_mode, MainViewMode::Player);
-        let feed_width = if feed_open { FEED_SIDEBAR_WIDTH } else { 0.0 };
-        fitted_width(wanted, window.viewport_size().width.as_f32() - feed_width)
+        fitted_width(wanted, window.viewport_size().width.as_f32())
     }
 
     pub(crate) fn right_panel_width(&self, window: &Window) -> f32 {

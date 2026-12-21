@@ -1,13 +1,13 @@
 mod account_controller;
-mod author_sidebar;
 mod author_view;
 mod browse_grid;
 mod cards;
 mod feed_controller;
-mod feed_sidebar;
 mod file_drop;
 pub(crate) mod image_loader;
 mod info_sidebar;
+mod info_tabs;
+mod mini_player;
 pub(crate) mod models;
 mod navigation;
 mod overlays;

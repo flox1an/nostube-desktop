@@ -25,7 +25,6 @@ Nostube Desktop is a native desktop client for videos on [Nostr](https://nostr.c
 | F / Cmd+Ctrl+F        | Toggle fullscreen                     |
 | I / Cmd+I             | Toggle the info sidebar               |
 | C                     | Toggle the live chat (live streams)   |
-| B / Cmd+B             | Toggle the left sidebar               |
 | G / Cmd+G             | Switch between gallery and player     |
 | Cmd+F                 | Focus search                          |
 | Cmd+R                 | Refresh the current feed              |

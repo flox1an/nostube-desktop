@@ -23,12 +23,13 @@ The `Build` workflow publishes three artifacts on every push to `main`:
 
 ### Linux (`nostube-linux-deb`)
 
-- Built on **Ubuntu 24.04** (`amd64`). Install with `apt` (not bare `dpkg -i`) so all runtime dependencies (`libmpv2 | libmpv1`, `libfontconfig1`, `libvulkan1`, `libxkbcommon0`, `libxkbcommon-x11-0`, `libdbus-1-3`, `libsecret-1-0`) are resolved automatically:
+- Built on **Ubuntu 24.04** (`amd64`). Install with `apt` (not bare `dpkg -i`) so all runtime dependencies (`libmpv2 | libmpv1`, `libfontconfig1`, `libvulkan1`, `libxkbcommon0`, `libxkbcommon-x11-0`, `libdbus-1-3`, `libsecret-1-0`, `libegl1`, `libwayland-*`) are resolved automatically:
 
   ```bash
   sudo apt install ./nostube_0.1.0_amd64.deb
   ```
 
+- The app needs a **Vulkan** driver (`mesa-vulkan-drivers` for AMD and Intel).
 - Includes a desktop entry (`be.nostu.native.desktop`) so `.mp4`, `.mov` and `.mkv` files appear under **Open With**.
 - Older Debian/Ubuntu releases may fail on `glibc` or `libmpv2` versions.
 - For login credentials, a Secret Service daemon (GNOME Keyring or KWallet) must be running.

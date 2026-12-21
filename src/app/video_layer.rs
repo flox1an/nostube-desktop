@@ -97,8 +97,14 @@ impl VideoLayer {
                 .child(
                     canvas(
                         |_, _, _| {},
-                        move |_, _, window, _| {
-                            video.place(viewport.get(), window.viewport_size().height.as_f32());
+                        move |bounds, _, _, _| {
+                            // The native view fills this layer, which is the window or the
+                            // mini player's frame.
+                            let viewport = viewport.get().map(|mut viewport| {
+                                viewport.bounds.origin -= bounds.origin;
+                                viewport
+                            });
+                            video.place(viewport, bounds.size.height.as_f32());
                         },
                     )
                     .absolute()
@@ -142,7 +148,8 @@ impl Render for VideoLayer {
     }
 }
 
-/// Window root: the video layer behind the (cached) app view.
+/// Window root: the video layer behind the (cached) app view, or in front of it as the
+/// mini player while the user browses.
 pub(crate) struct AppWindowRoot {
     app: Entity<NosTubeApp>,
     layer: Entity<VideoLayer>,
@@ -162,16 +169,24 @@ impl Render for AppWindowRoot {
             let handle = self.app.read(cx).focus_handle.clone();
             handle.focus(window, cx);
         }
+        let app = self.app.read(cx);
+        let mini = app.mini_player(window, cx);
+        let viewport = app.video_viewport.clone();
+        let layer = self.layer.clone();
+        let mini = mini.map(|mini| mini.render(&self.app, layer.clone(), viewport, cx));
         div()
             .relative()
             .size_full()
             .bg(rgb(BG_CANVAS))
-            .child(div().absolute().inset_0().child(self.layer.clone()))
+            .when(mini.is_none(), |el| {
+                el.child(div().absolute().inset_0().child(layer))
+            })
             .child(
                 self.app
                     .clone()
                     .cached(StyleRefinement::default().size_full()),
             )
+            .children(mini)
     }
 }
 

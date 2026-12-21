@@ -557,7 +557,7 @@ impl NosTubeApp {
                     }
                     RichLinkAction::Profile { pubkey_hex, relays } => {
                         app.update(cx, |this, cx| {
-                            this.open_author(pubkey_hex, relays, true, cx);
+                            this.open_author(pubkey_hex, relays, cx);
                         })
                         .ok();
                     }

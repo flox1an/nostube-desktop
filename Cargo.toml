@@ -13,7 +13,8 @@ futures = "0.3"
 getrandom = "0.4"
 jiff = "0.2"
 gpui = "0.3"
-gpui_platform = { version = "0.3", features = ["font-kit","runtime_shaders"] }
+log = "0.4"
+gpui_platform = { version = "0.3", features = ["font-kit", "runtime_shaders", "wayland", "x11"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 nostr = { version = "0.45", features = ["nip44", "nip46"] }
 nostr-sdk = "0.45"

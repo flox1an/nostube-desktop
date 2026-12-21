@@ -140,10 +140,7 @@ impl NosTubeApp {
             let can_open_creator = is_real_author_pubkey(&video.pubkey);
             let creator_pubkey = video.pubkey.clone();
 
-            let info_tab_visible = !matches!(
-                self.right_sidebar_tab,
-                RightSidebarTab::Comments | RightSidebarTab::Related
-            );
+            let info_tab_visible = self.info_tab() == RightSidebarTab::Info;
             let mirror_urls: &[String] = if info_tab_visible {
                 &video.video_urls
             } else {
@@ -276,7 +273,7 @@ impl NosTubeApp {
                             .border_color(rgb(BORDER_SUBTLE))
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.open_author(pubkey_click.clone(), vec![], false, cx);
+                                this.open_author(pubkey_click.clone(), vec![], cx);
                             }))
                             .child(
                                 div()
@@ -330,79 +327,10 @@ impl NosTubeApp {
                         })),
                 )
                 .child(self.render_info_pinned_actions(video, cx))
-                // Tab bar: Info · Kommentare (N) · Empfehlungen
-                .child({
-                    let active_tab = match self.right_sidebar_tab {
-                        RightSidebarTab::Comments => RightSidebarTab::Comments,
-                        RightSidebarTab::Related => RightSidebarTab::Related,
-                        _ => RightSidebarTab::Info,
-                    };
-                    let comments_count = self.community_comment_count().to_string();
-                    let make_rtab = |id: &'static str,
-                                     label: String,
-                                     tab: RightSidebarTab,
-                                     cx: &mut Context<Self>| {
-                        let active = active_tab == tab;
-                        div()
-                            .id(id)
-                            .flex_1()
-                            .py_1p5()
-                            .text_center()
-                            .rounded_md()
-                            .cursor_pointer()
-                            .text_xs()
-                            .font_weight(if active {
-                                FontWeight::SEMIBOLD
-                            } else {
-                                FontWeight::MEDIUM
-                            })
-                            .bg(if active {
-                                rgba(0x8b5cf624)
-                            } else {
-                                rgba(0x00000000)
-                            })
-                            .text_color(if active {
-                                rgb(ACCENT_VIOLET_TEXT)
-                            } else {
-                                rgb(TEXT_SECONDARY)
-                            })
-                            .hover(|s| s.bg(rgba(0xffffff12)))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.right_sidebar_tab = tab;
-                                cx.notify();
-                            }))
-                            .child(label)
-                    };
-                    div()
-                        .flex()
-                        .flex_row()
-                        .gap_1()
-                        .p_1()
-                        .rounded_lg()
-                        .bg(rgb(BG_CARD))
-                        .border_1()
-                        .border_color(rgb(BORDER_SUBTLE))
-                        .child(make_rtab(
-                            "right-tab-info",
-                            tr(lang, "info.tab_info").to_string(),
-                            RightSidebarTab::Info,
-                            cx,
-                        ))
-                        .child(make_rtab(
-                            "right-tab-comments",
-                            tf(lang, "info.tab_comments", &[&comments_count]),
-                            RightSidebarTab::Comments,
-                            cx,
-                        ))
-                        .child(make_rtab(
-                            "right-tab-related",
-                            tr(lang, "info.tab_related").to_string(),
-                            RightSidebarTab::Related,
-                            cx,
-                        ))
-                })
+                .child(self.render_info_tab_bar(cx))
                 // Active tab body
-                .child(match self.right_sidebar_tab {
+                .child(match self.info_tab() {
+                    RightSidebarTab::Playlist => self.render_playlist_tab(cx),
                     RightSidebarTab::Comments => self.render_comments_tab(video, cx),
                     RightSidebarTab::Related => div()
                         .flex()

@@ -62,8 +62,8 @@ impl NosTubeApp {
                     .flex()
                     .flex_col()
                     .gap_0p5()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_video_internal(v_click.clone(), queue.clone(), cx);
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_video(v_click.clone(), queue.clone(), window, cx);
                     }))
                     .child(
                         div()
@@ -110,8 +110,8 @@ impl NosTubeApp {
                             .text_xs()
                             .text_color(rgb(TEXT_PRIMARY))
                             .truncate()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.open_video_internal(v_click.clone(), queue.clone(), cx);
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.open_video(v_click.clone(), queue.clone(), window, cx);
                             }))
                             .child(vid.title.clone())
                             .into_any_element()
@@ -167,6 +167,7 @@ impl NosTubeApp {
             .overflow_y_scroll()
             .bg(rgb(BG_SIDEBAR))
             .p_5()
+            .pb(self.mini_player_room(20.0))
             .flex()
             .flex_col()
             .gap_4()
@@ -402,6 +403,7 @@ impl NosTubeApp {
             .overflow_y_scroll()
             .bg(rgb(BG_SIDEBAR))
             .p_5()
+            .pb(self.mini_player_room(20.0))
             .flex()
             .flex_col()
             .gap_4()
@@ -533,6 +535,7 @@ impl NosTubeApp {
             .overflow_y_scroll()
             .bg(rgb(BG_SIDEBAR))
             .p_5()
+            .pb(self.mini_player_room(20.0))
             .flex()
             .flex_col()
             .gap_3()

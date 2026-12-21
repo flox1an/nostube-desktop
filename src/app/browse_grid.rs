@@ -159,7 +159,6 @@ impl NosTubeApp {
                             v,
                             false,
                             ActiveQueue::GlobalFeed,
-                            false,
                             video_width,
                             cx,
                         )
@@ -176,7 +175,6 @@ impl NosTubeApp {
                             v,
                             false,
                             ActiveQueue::GlobalFeed,
-                            false,
                             short_width,
                             cx,
                         )
@@ -379,6 +377,8 @@ impl NosTubeApp {
 
         let filter_panel = if !is_feed_mode && self.search_filters_open {
             Some(self.render_search_filters(cx))
+        } else if !is_feed_mode {
+            self.render_active_filter_chips("grid-chip", cx)
         } else {
             None
         };
@@ -568,6 +568,7 @@ impl NosTubeApp {
             .min_h(px(0.0))
             .w_full()
             .overflow_y_scroll()
+            .pb(self.mini_player_room(0.0))
             .track_scroll(&self.grid_scroll_handle)
             .on_scroll(cx.listener(|this, _, _, cx| {
                 if wants_next_page(&this.grid_scroll_handle) {

@@ -9,50 +9,6 @@ impl NosTubeApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let lang = self.settings.language;
-        let still_playing_banner: Option<AnyElement> = self.selected_video.as_ref().map(|v| {
-            let title = truncate_chars(&single_line(&v.title), 68);
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .flex_shrink_0()
-                .w_full()
-                .h(px(36.0))
-                .px_4()
-                .bg(rgb(BG_STILL_PLAYING))
-                .border_b_1()
-                .border_color(rgb(BORDER_VIOLET))
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(ACCENT_VIOLET_TEXT))
-                        .truncate()
-                        .child(tf(lang, "author.still_playing", &[&title])),
-                )
-                .child(
-                    div()
-                        .id("banner-to-player")
-                        .flex_shrink_0()
-                        .px_3()
-                        .py_1()
-                        .rounded_full()
-                        .bg(rgba(0x8b5cf633))
-                        .hover(|s| s.bg(rgba(0x8b5cf650)))
-                        .cursor_pointer()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(0xffffff))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.main_view_mode = MainViewMode::Player;
-                            cx.notify();
-                        }))
-                        .child(tr(lang, "author.to_player")),
-                )
-                .into_any_element()
-        });
-
         let body: AnyElement = if self.author_loading {
             div()
                 .flex_1()
@@ -193,7 +149,6 @@ impl NosTubeApp {
                             video,
                             is_current,
                             ActiveQueue::AuthorVideos,
-                            false,
                             video_width,
                             cx,
                         ));
@@ -237,7 +192,7 @@ impl NosTubeApp {
                                 .border_color(rgb(BORDER_SUBTLE))
                                 .cursor_pointer()
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.open_playlist(pl_click.clone(), true, cx);
+                                    this.open_playlist(pl_click.clone(), cx);
                                 }))
                                 .child(
                                     div()
@@ -326,7 +281,7 @@ impl NosTubeApp {
                                                 })
                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                     cx.stop_propagation();
-                                                    this.open_playlist(pl_btn.clone(), true, cx);
+                                                    this.open_playlist(pl_btn.clone(), cx);
                                                 }))
                                                 .child(tr(lang, "playlist.open")),
                                         ),
@@ -423,6 +378,7 @@ impl NosTubeApp {
                 .min_h(px(0.0))
                 .w_full()
                 .overflow_y_scroll()
+                .pb(self.mini_player_room(0.0))
                 .track_scroll(&self.author_full_scroll_handle)
                 .child(
                     div()
@@ -663,7 +619,6 @@ impl NosTubeApp {
             .flex()
             .flex_col()
             .bg(rgb(BG_CANVAS))
-            .when_some(still_playing_banner, |el, banner| el.child(banner))
             .child(body)
             .into_any_element()
     }

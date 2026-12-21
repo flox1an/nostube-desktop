@@ -223,6 +223,7 @@ impl NosTubeApp {
             .w_full()
             .h_full()
             .overflow_y_scroll()
+            .pb(self.mini_player_room(0.0))
             .track_scroll(&self.shorts_grid_scroll_handle)
             .on_scroll(cx.listener(|this, _, _, cx| {
                 if wants_next_page(&this.shorts_grid_scroll_handle) {

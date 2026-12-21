@@ -11,9 +11,7 @@ impl NosTubeApp {
         let notice_text = self.notice.as_ref().map(|(msg, _)| msg.clone());
         let is_browse = matches!(self.main_view_mode, MainViewMode::BrowseGrid);
         let is_author_full = matches!(self.main_view_mode, MainViewMode::AuthorFull(_));
-        let is_shorts = matches!(self.main_view_mode, MainViewMode::Shorts);
         let is_live = self.is_live_mode();
-        let feed_active = self.show_feed_sidebar && !is_browse && !is_author_full && !is_shorts;
         let info_active = self.show_info_sidebar
             && !is_browse
             && !is_author_full
@@ -97,7 +95,7 @@ impl NosTubeApp {
                         })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            this.open_author(pubkey.clone(), vec![], false, cx);
+                            this.open_author(pubkey.clone(), vec![], cx);
                         }))
                         .child(author)
                         .into_any_element()
@@ -155,23 +153,13 @@ impl NosTubeApp {
         }
 
         bar.child(
-            // Left: feed sidebar toggle [☰] + browse/gallery toggle [⊞]
+            // Left: browse/gallery toggle [⊞]
             div()
                 .flex()
                 .flex_row()
                 .items_center()
                 .flex_shrink_0()
                 .gap_1()
-                .child(crate::components::icon_toggle_button(
-                    "toggle-feed-btn",
-                    icons::Icon::Menu,
-                    16.0,
-                    feed_active,
-                    Some("Sidebar".into()),
-                    cx.listener(|this, _, window, cx| {
-                        this.toggle_feed_sidebar(window, cx);
-                    }),
-                ))
                 .child({
                     let browse_active = self.is_gallery_mode();
                     let browse_tip: SharedString = if browse_active {

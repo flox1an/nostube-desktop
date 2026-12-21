@@ -10,10 +10,6 @@ fn playback_session_active(
     has_selected_video || is_live_mode || current_url.is_some_and(|url| !url.trim().is_empty())
 }
 
-fn should_show_bottom_transport_bar(view_mode: MainViewMode, has_active_session: bool) -> bool {
-    !matches!(view_mode, MainViewMode::Shorts) && has_active_session
-}
-
 /// Speaker icon for the audible volume in percent (0 while muted), as in the web player.
 fn volume_icon(volume: f64) -> icons::Icon {
     if volume <= 0.0 {
@@ -34,15 +30,7 @@ impl NosTubeApp {
         )
     }
 
-    pub(crate) fn show_bottom_transport_bar(&self) -> bool {
-        should_show_bottom_transport_bar(self.main_view_mode, self.has_active_playback_session())
-    }
-
-    pub(crate) fn render_transport_bar(
-        &self,
-        is_fullscreen: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(crate) fn render_transport_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let lang = self.settings.language;
         let state = &self.playback;
         let is_live = self.is_live_mode();
@@ -130,7 +118,11 @@ impl NosTubeApp {
         let progress_bounds = self.progress_bounds.clone();
         let volume_bounds = self.volume_bounds.clone();
 
-        let mut bar = div()
+        let bar = div()
+            .absolute()
+            .bottom_0()
+            .left_0()
+            .right_0()
             .flex()
             .flex_col()
             .justify_between()
@@ -139,17 +131,9 @@ impl NosTubeApp {
             .h(px(if show_progress_bar { 72.0 } else { 48.0 }))
             .px_4()
             .py(px(if show_progress_bar { 8.0 } else { 6.0 }))
-            .bg(if is_fullscreen {
-                rgba(0x14141be0)
-            } else {
-                rgb(BG_TRANSPORT)
-            })
+            .bg(rgba(0x14141be0))
             .border_t_1()
-            .border_color(if is_fullscreen {
-                rgba(0xffffff1a)
-            } else {
-                rgb(BORDER_SUBTLE)
-            })
+            .border_color(rgba(0xffffff1a))
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| {
                 cx.stop_propagation();
@@ -157,10 +141,6 @@ impl NosTubeApp {
             .on_mouse_move(cx.listener(Self::handle_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::handle_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::handle_mouse_up));
-
-        if is_fullscreen {
-            bar = bar.absolute().bottom(px(0.0)).left(px(0.0)).right(px(0.0));
-        }
 
         bar.when(show_progress_bar, |bar| {
             bar.child(
@@ -703,20 +683,6 @@ impl NosTubeApp {
 mod tests {
     use super::*;
 
-    fn regular_views() -> [MainViewMode; 9] {
-        [
-            MainViewMode::BrowseGrid,
-            MainViewMode::Subscriptions,
-            MainViewMode::Live,
-            MainViewMode::Library,
-            MainViewMode::History,
-            MainViewMode::Notifications,
-            MainViewMode::AuthorFull(AuthorTab::Videos),
-            MainViewMode::ShortsGrid,
-            MainViewMode::Player,
-        ]
-    }
-
     #[test]
     fn volume_icon_follows_the_audible_volume() {
         assert_eq!(volume_icon(0.0), icons::Icon::VolumeX);
@@ -725,157 +691,15 @@ mod tests {
     }
 
     #[test]
-    fn cold_start_without_media_hides_transport_bar() {
-        let state = PlaybackState::default();
-        let active = playback_session_active(false, false, state.current_url.as_deref());
-        assert!(!active);
-        for view in regular_views() {
-            assert!(!should_show_bottom_transport_bar(view, active), "{view:?}");
-        }
-        assert!(!should_show_bottom_transport_bar(
-            MainViewMode::Shorts,
-            active
-        ));
-    }
-
-    #[test]
-    fn paused_at_position_zero_with_selected_video_keeps_transport_bar() {
-        let state = PlaybackState {
-            position: 0.0,
-            duration: 120.0,
-            paused: true,
-            ..Default::default()
-        };
-        let active = playback_session_active(true, false, state.current_url.as_deref());
-        assert!(active);
-        assert!(should_show_bottom_transport_bar(
-            MainViewMode::BrowseGrid,
-            active
-        ));
-    }
-
-    #[test]
-    fn playing_video_keeps_transport_bar() {
-        let state = PlaybackState {
-            position: 42.5,
-            duration: 120.0,
-            paused: false,
-            current_url: Some("https://example.com/video.mp4".to_string()),
-            ..Default::default()
-        };
-        let active = playback_session_active(true, false, state.current_url.as_deref());
-        assert!(active);
-        assert!(should_show_bottom_transport_bar(
-            MainViewMode::BrowseGrid,
-            active
-        ));
-    }
-
-    #[test]
-    fn ended_replayable_video_keeps_transport_bar() {
-        let state = PlaybackState {
-            position: 120.0,
-            duration: 120.0,
-            paused: true,
-            eof: true,
-            current_url: Some("https://example.com/video.mp4".to_string()),
-            ..Default::default()
-        };
-        let active = playback_session_active(true, false, state.current_url.as_deref());
-        assert!(active);
-        assert!(should_show_bottom_transport_bar(
-            MainViewMode::BrowseGrid,
-            active
-        ));
-    }
-
-    #[test]
-    fn live_stream_with_unknown_duration_keeps_transport_bar() {
-        let state = PlaybackState {
-            position: 0.0,
-            duration: 0.0,
-            paused: false,
-            current_url: Some("https://example.com/live.m3u8".to_string()),
-            ..Default::default()
-        };
-        let active = playback_session_active(false, true, state.current_url.as_deref());
-        assert!(active);
-        assert!(should_show_bottom_transport_bar(
-            MainViewMode::BrowseGrid,
-            active
-        ));
-        assert!(should_show_bottom_transport_bar(MainViewMode::Live, active));
-    }
-
-    #[test]
-    fn local_file_without_feed_selection_keeps_transport_bar() {
-        let state = PlaybackState {
-            position: 0.0,
-            duration: 0.0,
-            paused: true,
-            current_url: Some("/Users/test/Videos/clip.mp4".to_string()),
-            ..Default::default()
-        };
-        let active = playback_session_active(false, false, state.current_url.as_deref());
-        assert!(active);
-        assert!(should_show_bottom_transport_bar(
-            MainViewMode::BrowseGrid,
-            active
-        ));
-        assert!(should_show_bottom_transport_bar(
-            MainViewMode::Player,
-            active
-        ));
-    }
-
-    #[test]
-    fn closed_medium_or_blank_url_hides_transport_bar() {
-        let closed = PlaybackState {
-            position: 0.0,
-            duration: 0.0,
-            paused: false,
-            eof: false,
-            current_url: None,
-            ..Default::default()
-        };
-        assert!(!playback_session_active(
+    fn playback_session_needs_a_video_a_stream_or_a_url() {
+        assert!(!playback_session_active(false, false, None));
+        assert!(!playback_session_active(false, false, Some("   ")));
+        assert!(playback_session_active(true, false, None));
+        assert!(playback_session_active(false, true, None));
+        assert!(playback_session_active(
             false,
             false,
-            closed.current_url.as_deref()
-        ));
-
-        let blank_url = PlaybackState {
-            current_url: Some("   ".to_string()),
-            ..Default::default()
-        };
-        assert!(!playback_session_active(
-            false,
-            false,
-            blank_url.current_url.as_deref()
-        ));
-    }
-
-    #[test]
-    fn view_switching_uses_shared_decision_and_never_shows_in_shorts() {
-        let active = playback_session_active(true, false, Some("https://example.com/v.mp4"));
-        for view in regular_views() {
-            assert!(should_show_bottom_transport_bar(view, active), "{view:?}");
-        }
-        assert!(!should_show_bottom_transport_bar(
-            MainViewMode::Shorts,
-            active
-        ));
-
-        let inactive = playback_session_active(false, false, None);
-        for view in regular_views() {
-            assert!(
-                !should_show_bottom_transport_bar(view, inactive),
-                "{view:?}"
-            );
-        }
-        assert!(!should_show_bottom_transport_bar(
-            MainViewMode::Shorts,
-            inactive
+            Some("https://example.com/v.mp4")
         ));
     }
 }

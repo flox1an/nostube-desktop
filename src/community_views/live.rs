@@ -104,6 +104,8 @@ impl NosTubeApp {
                 self.eof_advanced = false;
                 self.last_video_load = Instant::now();
                 self.selected_video = None;
+                self._playlist_task = None;
+                self.active_queue = ActiveQueue::GlobalFeed;
 
                 let current_state = self.player.state();
                 self.playback = PlaybackState {
@@ -387,6 +389,7 @@ impl NosTubeApp {
             .overflow_y_scroll()
             .bg(rgb(BG_SIDEBAR))
             .p_5()
+            .pb(self.mini_player_room(20.0))
             .flex()
             .flex_col()
             .gap_4()

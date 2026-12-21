@@ -436,7 +436,6 @@ impl NosTubeApp {
         let lang = self.settings.language;
         let unread = self.community.notifications.unread_count();
         let has_playback = self.selected_video.is_some() || self.is_live_mode();
-        let shrink_hint = tr(lang, "nav.shrink_hint").to_string();
         let is_browse_feed = matches!(self.main_view_mode, MainViewMode::BrowseGrid)
             && matches!(self.browse_mode, BrowseMode::Feed);
         let inline_search = use_inline_nav_search(is_browse_feed, viewport_width);
@@ -666,31 +665,6 @@ impl NosTubeApp {
                     // Both buttons return to a playing video; without one they lead nowhere.
                     .when(has_playback, |el| {
                         el.child(
-                            div()
-                                .id("nav-shrink-btn")
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .flex_shrink_0()
-                                .whitespace_nowrap()
-                                .gap_1()
-                                .px_2()
-                                .py_1()
-                                .rounded_md()
-                                .cursor_pointer()
-                                .hover(|s| s.bg(rgba(0xffffff12)))
-                                .text_xs()
-                                .text_color(rgb(TEXT_SECONDARY))
-                                .tooltip(move |_, cx| {
-                                    NosTubeApp::tooltip_view(shrink_hint.clone(), cx)
-                                })
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.shrink_to_sidebar(cx);
-                                }))
-                                .child(crate::icons::icon(crate::icons::Icon::PanelLeft, 14.0))
-                                .child(tr(lang, "nav.shrink")),
-                        )
-                        .child(
                             div()
                                 .id("nav-back-to-player-btn")
                                 .flex_shrink_0()

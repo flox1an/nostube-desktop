@@ -5,38 +5,31 @@ impl NosTubeApp {
         &mut self,
         pubkey_hex: String,
         hint_relays: Vec<String>,
-        full_view: bool,
         cx: &mut Context<Self>,
     ) {
         if !is_real_author_pubkey(&pubkey_hex) {
             return;
         }
 
-        if full_view
-            || matches!(
-                self.main_view_mode,
-                MainViewMode::Subscriptions
-                    | MainViewMode::Live
-                    | MainViewMode::Library
-                    | MainViewMode::Notifications
-                    | MainViewMode::Shorts
-            )
-        {
-            self.push_nav_snapshot();
-            self.main_view_mode = MainViewMode::AuthorFull(AuthorTab::Videos);
-        } else {
-            self.push_nav_snapshot();
-            self.show_feed_sidebar = true;
-            self.sidebar_mode = SidebarMode::AuthorOverview;
-            if matches!(self.main_view_mode, MainViewMode::BrowseGrid) {
-                self.main_view_mode = MainViewMode::Player;
-            }
-        }
+        // From one channel to another the view stays the same, but "back" must return.
+        self.push_nav_snapshot();
+        self.enter_gallery(MainViewMode::AuthorFull(AuthorTab::Videos), cx);
+        self.load_author(pubkey_hex, hint_relays, cx);
+    }
 
+    fn load_author(
+        &mut self,
+        pubkey_hex: String,
+        hint_relays: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
         // Reuse cached catalog if it's already loaded for this author
-        if self.active_author_pubkey.as_deref() == Some(pubkey_hex.as_str())
-            && self.author_catalog.is_some()
+        if self
+            .author_catalog
+            .as_ref()
+            .is_some_and(|catalog| catalog.profile.pubkey == pubkey_hex)
         {
+            self.active_author_pubkey = Some(pubkey_hex);
             self.author_loading = false;
             self.author_error = None;
             cx.notify();
@@ -47,9 +40,6 @@ impl NosTubeApp {
         self.author_catalog = None;
         self.author_loading = true;
         self.author_error = None;
-        self.active_playlist = None;
-        self.playlist_videos = Arc::default();
-        self.playlist_error = None;
         cx.notify();
 
         let (tx, rx) = oneshot::channel();
@@ -92,58 +82,49 @@ impl NosTubeApp {
         }));
     }
 
-    pub(crate) fn open_playlist(
-        &mut self,
-        playlist: AuthorPlaylist,
-        switch_to_player: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let playlist_id = playlist.id.clone();
+    /// Loads a playlist, then plays it from the start with its videos listed on the right.
+    pub(crate) fn open_playlist(&mut self, playlist: AuthorPlaylist, cx: &mut Context<Self>) {
         let relays = self
             .author_catalog
             .as_ref()
             .map(|c| c.relays_used.clone())
             .unwrap_or_default();
-
-        self.active_playlist = Some(playlist.clone());
-        self.playlist_videos = Arc::default();
-        self.playlist_loading = true;
-        self.playlist_error = None;
-        self.sidebar_mode = SidebarMode::PlaylistQueue;
-        self.show_feed_sidebar = true;
-        if switch_to_player {
-            self.main_view_mode = MainViewMode::Player;
-        }
-        cx.notify();
+        let title = playlist.title.clone();
+        let channel = self.active_author_pubkey.clone();
+        self.set_notice(tr(self.settings.language, "playlist.loading"), cx);
 
         let (tx, rx) = oneshot::channel();
         self.runtime.spawn(async move {
-            let result = nostr_feed::fetch_playlist_videos(&playlist, &relays).await;
-            let _ = tx.send(result);
+            let _ = tx.send(nostr_feed::fetch_playlist_videos(&playlist, &relays).await);
         });
-
+        // Replaced or dropped as soon as something else is opened.
         self._playlist_task = Some(cx.spawn(async move |this, cx| {
             let Ok(result) = rx.await else {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
-                if this.active_playlist.as_ref().map(|p| p.id.as_str())
-                    != Some(playlist_id.as_str())
+                if !matches!(this.main_view_mode, MainViewMode::AuthorFull(_))
+                    || this.active_author_pubkey != channel
                 {
+                    // The user has moved on.
                     return;
                 }
-                this.playlist_loading = false;
-                match result {
-                    Ok(videos) => {
-                        this.remember_video_profiles(&videos);
-                        this.playlist_videos = videos.into();
-                        this.playlist_error = None;
-                    }
+                let lang = this.settings.language;
+                let videos: Arc<[VideoItem]> = match result {
+                    Ok(videos) => videos.into(),
                     Err(err) => {
-                        this.playlist_error = Some(err.to_string());
+                        let detail = truncate_chars(&err.to_string(), 44);
+                        this.set_notice(tf(lang, "common.error_detail", &[&detail]), cx);
+                        return;
                     }
-                }
-                cx.notify();
+                };
+                let Some(first) = videos.first().cloned() else {
+                    this.set_notice(tr(lang, "playlist.empty"), cx);
+                    return;
+                };
+                this.remember_video_profiles(&videos);
+                this.open_video_internal(first, ActiveQueue::Playlist { title, videos }, cx);
+                this.open_right_sidebar_tab(RightSidebarTab::Playlist, cx);
             });
         }));
     }
@@ -154,9 +135,60 @@ impl NosTubeApp {
         queue: ActiveQueue,
         cx: &mut Context<Self>,
     ) {
+        self._playlist_task = None;
+        if self.right_sidebar_tab == RightSidebarTab::Chat {
+            // The chat opened by itself with the live stream.
+            self.show_info_sidebar = false;
+        }
+        if self.is_gallery_mode() {
+            self.push_nav_snapshot();
+        }
+        let short = is_short_video(&video);
+        self.start_video(video, queue, cx);
+        self.main_view_mode = if short {
+            MainViewMode::Shorts
+        } else {
+            MainViewMode::Player
+        };
+        if !(short && self.is_fullscreen && !self.chrome_visible) {
+            self.note_user_activity();
+        }
+    }
+
+    /// Continues with another video of the queue. While browsing, the mini player goes on
+    /// with it instead of taking the user back to the player.
+    pub(crate) fn advance_to_video(
+        &mut self,
+        video: VideoItem,
+        queue: ActiveQueue,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_gallery_mode() {
+            self.start_video(video, queue, cx);
+        } else {
+            self.open_video_internal(video, queue, cx);
+        }
+    }
+
+    /// A channel's queue with its videos, so that browsing on to another channel doesn't
+    /// change what plays next.
+    fn fixed_author_queue(&self, queue: ActiveQueue) -> ActiveQueue {
+        match (&queue, &self.author_catalog) {
+            (ActiveQueue::AuthorVideos, Some(catalog)) => ActiveQueue::Fixed {
+                videos: catalog.videos.clone().into(),
+            },
+            (ActiveQueue::AuthorShorts, Some(catalog)) => ActiveQueue::Fixed {
+                videos: catalog.shorts.clone().into(),
+            },
+            _ => queue,
+        }
+    }
+
+    /// Loads and plays a video without changing the view.
+    fn start_video(&mut self, video: VideoItem, queue: ActiveQueue, cx: &mut Context<Self>) {
+        let queue = self.fixed_author_queue(queue);
+        self.mini_player_hidden = false;
         self.save_current_history();
-        self.push_nav_snapshot();
-        let opened_from_gallery = self.is_gallery_mode();
         self.clear_video_frame(cx);
         self.eof_advanced = false;
         self.last_video_load = Instant::now();
@@ -164,7 +196,8 @@ impl NosTubeApp {
         self.community.active_live_stream = None;
         self.community.live_chat.close();
         self._live_chat_task = None;
-        self.right_sidebar_tab = RightSidebarTab::Info;
+        self.right_sidebar_tab =
+            tab_for_new_video(self.right_sidebar_tab, &self.active_queue, &queue);
         self.description_expanded = false;
         self.info_more_menu_open = false;
         self.error_details_open = false;
@@ -222,7 +255,6 @@ impl NosTubeApp {
 
         self.player.load_urls(play_urls, subs, start_secs);
         let video_id = video.id.clone();
-        let short = is_short_video(&video);
         if let Some(pos) = resume_secs {
             let time = format_time(pos);
             self.set_notice(tf(lang, "notice.resume_at", &[&time]), cx);
@@ -231,24 +263,6 @@ impl NosTubeApp {
         self.update_sync();
         self.read_local_comments(cx);
         self.active_queue = queue;
-        if opened_from_gallery {
-            if let Some(saved) = self.saved_gallery_sidebars.take() {
-                self.show_feed_sidebar = saved.show_feed;
-                self.show_info_sidebar = saved.show_info
-                    && (saved.right_tab != RightSidebarTab::Chat || self.is_live_mode());
-            } else {
-                self.show_feed_sidebar = false;
-                self.show_info_sidebar = false;
-            }
-        }
-        self.main_view_mode = if short {
-            MainViewMode::Shorts
-        } else {
-            MainViewMode::Player
-        };
-        if !(short && self.is_fullscreen && !self.chrome_visible) {
-            self.note_user_activity();
-        }
         self.load_related_for_video(video_id, cx);
         cx.notify();
     }
@@ -277,6 +291,26 @@ impl NosTubeApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.is_gallery_mode()
+            && !self.playback.eof
+            && self
+                .selected_video
+                .as_ref()
+                .is_some_and(|v| v.id == video.id)
+        {
+            // Already playing in the corner: go on without loading it again.
+            let queue = self.fixed_author_queue(queue);
+            self.right_sidebar_tab =
+                tab_for_new_video(self.right_sidebar_tab, &self.active_queue, &queue);
+            self.active_queue = queue;
+            self._playlist_task = None;
+            if self.playback.paused {
+                self.toggle_playback(cx);
+            }
+            self.search_focused = false;
+            self.exit_gallery_to_player(cx);
+            return;
+        }
         let title = format!(
             "{} · {}",
             single_line(&video.title),
@@ -305,9 +339,7 @@ impl NosTubeApp {
                     .map_or(&[], |c| c.shorts.as_slice()),
                 false,
             ),
-            ActiveQueue::Playlist { videos, .. } | ActiveQueue::History { videos } => {
-                (videos, false)
-            }
+            ActiveQueue::Playlist { videos, .. } | ActiveQueue::Fixed { videos } => (videos, false),
             ActiveQueue::Related { videos } => (videos, true),
         };
         videos
@@ -416,7 +448,9 @@ impl NosTubeApp {
             self.load_more_shorts(cx);
         }
         let queue = self.active_queue.clone();
-        if let Some(win) = window {
+        if self.is_gallery_mode() {
+            self.advance_to_video(next_video, queue, cx);
+        } else if let Some(win) = window {
             self.open_video(next_video, queue, win, cx);
         } else {
             self.open_video_internal(next_video, queue, cx);
@@ -438,7 +472,7 @@ impl NosTubeApp {
         // Check npub / nprofile first
         if let Some((pubkey_hex, hint_relays)) = nostr_feed::extract_author_from_nip19(&text) {
             self.set_notice(tr(lang, "notice.loading_profile"), cx);
-            self.open_author(pubkey_hex, hint_relays, true, cx);
+            self.open_author(pubkey_hex, hint_relays, cx);
             return;
         }
 
@@ -493,15 +527,6 @@ impl NosTubeApp {
         self.set_notice(tr(lang, "notice.clipboard_no_video"), cx);
     }
 
-    pub(crate) fn toggle_feed_sidebar(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        self.show_feed_sidebar = !self.show_feed_sidebar;
-        if self.show_feed_sidebar && !matches!(self.main_view_mode, MainViewMode::Player) {
-            self.main_view_mode = MainViewMode::Player;
-        }
-        self.note_user_activity();
-        cx.notify();
-    }
-
     /// Drops the current video picture (new video or stream is loading).
     pub(crate) fn clear_video_frame(&mut self, cx: &mut Context<Self>) {
         self.has_video_frame = false;
@@ -511,13 +536,11 @@ impl NosTubeApp {
         });
     }
 
-    /// Whether the video canvas is part of the current layout (Player or Shorts stage
-    /// with something loaded). Frames are only pulled while this holds.
+    /// Whether the video is on screen (player, Shorts stage or mini player). Frames are only
+    /// pulled while this holds.
     pub(crate) fn video_canvas_visible(&self) -> bool {
-        matches!(
-            self.main_view_mode,
-            MainViewMode::Player | MainViewMode::Shorts
-        ) && (self.selected_video.is_some() || self.is_live_mode())
+        self.mini_player_visible()
+            || (!self.is_gallery_mode() && (self.selected_video.is_some() || self.is_live_mode()))
     }
 
     pub(crate) fn is_live_mode(&self) -> bool {
@@ -556,33 +579,32 @@ impl NosTubeApp {
     }
 
     pub(crate) fn toggle_info_sidebar(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_gallery_mode() {
+            self.exit_gallery_to_player(cx);
+            self.open_right_sidebar_tab(RightSidebarTab::Info, cx);
+            return;
+        }
         if self.show_info_sidebar && self.right_sidebar_tab == RightSidebarTab::Info {
             self.show_info_sidebar = false;
         } else {
             self.show_info_sidebar = true;
             self.right_sidebar_tab = RightSidebarTab::Info;
         }
-        if self.show_info_sidebar
-            && !matches!(
-                self.main_view_mode,
-                MainViewMode::Player | MainViewMode::Shorts
-            )
-        {
-            self.main_view_mode = MainViewMode::Player;
-        }
         self.note_user_activity();
         cx.notify();
     }
 
     pub(crate) fn toggle_chat_sidebar(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_gallery_mode() {
+            self.exit_gallery_to_player(cx);
+            self.open_right_sidebar_tab(RightSidebarTab::Chat, cx);
+            return;
+        }
         if self.show_info_sidebar && self.right_sidebar_tab == RightSidebarTab::Chat {
             self.show_info_sidebar = false;
         } else {
             self.show_info_sidebar = true;
             self.right_sidebar_tab = RightSidebarTab::Chat;
-        }
-        if self.show_info_sidebar && !matches!(self.main_view_mode, MainViewMode::Player) {
-            self.main_view_mode = MainViewMode::Player;
         }
         self.note_user_activity();
         cx.notify();
@@ -604,7 +626,7 @@ impl NosTubeApp {
             MainViewMode::AuthorFull(_) => tr(lang, "nav.channel").to_string(),
             MainViewMode::Player => match &self.browse_mode {
                 BrowseMode::Search(_) | BrowseMode::Tag(_) => tr(lang, "search.title").to_string(),
-                BrowseMode::Feed => tr(lang, "nav.back_to_playback").to_string(),
+                BrowseMode::Feed => tr(lang, "nav.playback").to_string(),
             },
         }
     }
@@ -612,15 +634,12 @@ impl NosTubeApp {
     pub(crate) fn push_nav_snapshot(&mut self) {
         let snap = NavSnapshot {
             main_view_mode: self.main_view_mode,
-            sidebar_mode: self.sidebar_mode,
-            show_feed_sidebar: self.show_feed_sidebar,
             browse_mode: self.browse_mode.clone(),
             active_author_pubkey: self.active_author_pubkey.clone(),
             label: self.current_nav_label(),
         };
         if let Some(last) = self.nav_back_stack.last()
             && last.main_view_mode == snap.main_view_mode
-            && last.sidebar_mode == snap.sidebar_mode
             && last.browse_mode == snap.browse_mode
             && last.active_author_pubkey == snap.active_author_pubkey
         {
@@ -642,11 +661,32 @@ impl NosTubeApp {
         let Some(snap) = self.nav_back_stack.pop() else {
             return;
         };
-        self.main_view_mode = snap.main_view_mode;
-        self.sidebar_mode = snap.sidebar_mode;
-        self.show_feed_sidebar = snap.show_feed_sidebar;
-        self.browse_mode = snap.browse_mode;
-        self.active_author_pubkey = snap.active_author_pubkey;
+        self._playlist_task = None;
+        self.main_view_mode = match snap.main_view_mode {
+            // Something else may have started in the mini player meanwhile.
+            MainViewMode::Player | MainViewMode::Shorts => self.stage_for_current_video(),
+            view => view,
+        };
+        if self.browse_mode != snap.browse_mode {
+            self.search_input.set_text(&match &snap.browse_mode {
+                BrowseMode::Feed => String::new(),
+                BrowseMode::Search(query) => query.clone(),
+                BrowseMode::Tag(tag) => format!("#{tag}"),
+            });
+            match snap.browse_mode {
+                BrowseMode::Feed => self.refresh_feed(cx),
+                other => {
+                    self.browse_mode = other;
+                    self.reload_current_list(cx);
+                }
+            }
+        }
+        if let (MainViewMode::AuthorFull(_), Some(pubkey)) =
+            (snap.main_view_mode, &snap.active_author_pubkey)
+        {
+            // The catalog may belong to a channel opened in between.
+            self.load_author(pubkey.clone(), Vec::new(), cx);
+        }
         self.community.active_input = community_ui::ActiveCommunityInput::None;
         self.note_user_activity();
         cx.notify();
@@ -660,13 +700,6 @@ impl NosTubeApp {
     }
 
     pub(crate) fn enter_gallery(&mut self, target: MainViewMode, cx: &mut Context<Self>) {
-        if !self.is_gallery_mode() && self.saved_gallery_sidebars.is_none() {
-            self.saved_gallery_sidebars = Some(SavedSidebarLayout {
-                show_feed: self.show_feed_sidebar,
-                show_info: self.show_info_sidebar,
-                right_tab: self.right_sidebar_tab,
-            });
-        }
         if self.main_view_mode != target {
             self.push_nav_snapshot();
         }
@@ -676,40 +709,25 @@ impl NosTubeApp {
         cx.notify();
     }
 
-    pub(crate) fn exit_gallery_to_player(&mut self, cx: &mut Context<Self>) {
-        let layout = self.saved_gallery_sidebars.take();
-        if let Some(saved) = layout {
-            self.show_feed_sidebar = saved.show_feed;
-            self.show_info_sidebar = saved.show_info
-                && (saved.right_tab != RightSidebarTab::Chat || self.is_live_mode());
-            self.right_sidebar_tab =
-                if saved.right_tab == RightSidebarTab::Chat && !self.is_live_mode() {
-                    RightSidebarTab::Info
-                } else {
-                    saved.right_tab
-                };
-        } else {
-            self.show_feed_sidebar = false;
-            self.show_info_sidebar = false;
-        }
-        self.main_view_mode = if self.selected_video.as_ref().is_some_and(is_short_video) {
+    fn stage_for_current_video(&self) -> MainViewMode {
+        if self.selected_video.as_ref().is_some_and(is_short_video) {
             MainViewMode::Shorts
         } else {
             MainViewMode::Player
-        };
-        self.note_user_activity();
-        cx.notify();
+        }
     }
 
-    pub(crate) fn shrink_to_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.show_feed_sidebar = true;
-        self.sidebar_mode = SidebarMode::Feed;
-        self.saved_gallery_sidebars = None;
-        self.main_view_mode = if self.selected_video.as_ref().is_some_and(is_short_video) {
-            MainViewMode::Shorts
-        } else {
-            MainViewMode::Player
-        };
+    pub(crate) fn exit_gallery_to_player(&mut self, cx: &mut Context<Self>) {
+        // "Back" would only lead to the player, where the user is now.
+        while self.nav_back_stack.last().is_some_and(|snap| {
+            matches!(
+                snap.main_view_mode,
+                MainViewMode::Player | MainViewMode::Shorts
+            )
+        }) {
+            self.nav_back_stack.pop();
+        }
+        self.main_view_mode = self.stage_for_current_video();
         self.note_user_activity();
         cx.notify();
     }
@@ -720,5 +738,39 @@ impl NosTubeApp {
         } else {
             self.enter_gallery(MainViewMode::BrowseGrid, cx);
         }
+    }
+}
+
+/// The right panel's tab after a video change: starting a playlist shows its list, and
+/// moving within one keeps the open tab. Any other video starts on its info.
+fn tab_for_new_video(
+    current: RightSidebarTab,
+    old_queue: &ActiveQueue,
+    new_queue: &ActiveQueue,
+) -> RightSidebarTab {
+    let is_playlist = |queue: &ActiveQueue| matches!(queue, ActiveQueue::Playlist { .. });
+    if is_playlist(new_queue) && (current == RightSidebarTab::Playlist || !is_playlist(old_queue)) {
+        RightSidebarTab::Playlist
+    } else {
+        RightSidebarTab::Info
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn playlist_tab_opens_with_a_playlist_and_stays_while_it_plays() {
+        use RightSidebarTab::{Comments, Info, Playlist, Related};
+        let playlist = ActiveQueue::Playlist {
+            title: String::new(),
+            videos: Arc::default(),
+        };
+        let feed = ActiveQueue::GlobalFeed;
+        assert_eq!(tab_for_new_video(Related, &feed, &playlist), Playlist);
+        assert_eq!(tab_for_new_video(Playlist, &playlist, &playlist), Playlist);
+        assert_eq!(tab_for_new_video(Comments, &playlist, &playlist), Info);
+        assert_eq!(tab_for_new_video(Playlist, &playlist, &feed), Info);
     }
 }

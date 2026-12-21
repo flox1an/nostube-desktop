@@ -126,19 +126,13 @@ impl NosTubeApp {
         let is_fullscreen = window.is_fullscreen();
         if !self.is_fullscreen && is_fullscreen {
             // Remember sidebar layout so exiting fullscreen restores it.
-            self.saved_fullscreen_sidebars = Some((
-                self.show_feed_sidebar,
-                self.show_info_sidebar,
-                self.right_sidebar_tab,
-            ));
+            self.saved_fullscreen_sidebars = Some((self.show_info_sidebar, self.right_sidebar_tab));
             // Entering fullscreen always starts as pure cinema.
-            self.show_feed_sidebar = false;
             self.show_info_sidebar = false;
             self.chrome_visible = true;
             self.last_mouse_move = Instant::now();
         } else if self.is_fullscreen && !is_fullscreen {
-            if let Some((feed, mut info, tab)) = self.saved_fullscreen_sidebars.take() {
-                self.show_feed_sidebar = feed;
+            if let Some((mut info, tab)) = self.saved_fullscreen_sidebars.take() {
                 // Do not reopen live chat if live mode ended while in fullscreen.
                 if tab == RightSidebarTab::Chat && !self.is_live_mode() {
                     info = false;
@@ -150,17 +144,18 @@ impl NosTubeApp {
         }
         self.is_fullscreen = is_fullscreen;
 
-        let show_feed =
-            self.show_feed_sidebar && matches!(self.main_view_mode, MainViewMode::Player);
         let show_info = self.show_info_sidebar
             && matches!(
                 self.main_view_mode,
                 MainViewMode::Player | MainViewMode::Shorts
             );
+        if !self.is_gallery_mode() {
+            self.mini_player_hidden = false;
+        }
         self.follow_live_chat(
             show_info && self.is_live_mode() && self.right_sidebar_tab == RightSidebarTab::Chat,
         );
-        self.sync_window_lock(show_feed || show_info, window, cx);
+        self.sync_window_lock(show_info, window, cx);
         let overlay_cinema = matches!(
             self.main_view_mode,
             MainViewMode::Player | MainViewMode::Shorts
@@ -214,7 +209,6 @@ impl NosTubeApp {
                 .w_full()
                 .flex()
                 .flex_row()
-                .when(show_feed, |el| el.child(self.render_left_sidebar(cx)))
                 .child(
                     div()
                         .relative()
@@ -237,11 +231,7 @@ impl NosTubeApp {
                                     .right(px(0.0))
                                     .h(px(38.0))
                                     .opacity(chrome_opacity)
-                                    .child(self.render_top_bar(
-                                        is_fullscreen || show_feed,
-                                        true,
-                                        cx,
-                                    )),
+                                    .child(self.render_top_bar(is_fullscreen, true, cx)),
                             )
                             .when(!shorts_stage, |el| {
                                 el.child(
@@ -252,7 +242,7 @@ impl NosTubeApp {
                                         .right(px(0.0))
                                         .h(px(bottom_h))
                                         .opacity(chrome_opacity)
-                                        .child(self.render_transport_bar(true, cx)),
+                                        .child(self.render_transport_bar(cx)),
                                 )
                             })
                         }),
@@ -262,148 +252,33 @@ impl NosTubeApp {
                 })
                 .into_any_element()
         } else {
-            let show_bottom_transport = self.show_bottom_transport_bar();
-            match self.main_view_mode {
-                MainViewMode::BrowseGrid => div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .child(self.render_browse_grid(window, cx))
-                    .when(show_bottom_transport, |el| {
-                        el.child(self.render_transport_bar(false, cx))
-                    })
-                    .into_any_element(),
-                MainViewMode::Subscriptions => div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        self.render_subscriptions_view(window.viewport_size().width.as_f32(), cx),
-                    )
-                    .when(show_bottom_transport, |el| {
-                        el.child(self.render_transport_bar(false, cx))
-                    })
-                    .into_any_element(),
-                MainViewMode::Live => div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .child(self.render_live_view(cx))
-                    .when(show_bottom_transport, |el| {
-                        el.child(self.render_transport_bar(false, cx))
-                    })
-                    .into_any_element(),
-                MainViewMode::Library => div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .child(self.render_library_view(cx))
-                    .when(show_bottom_transport, |el| {
-                        el.child(self.render_transport_bar(false, cx))
-                    })
-                    .into_any_element(),
-                MainViewMode::History => div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .child(self.render_history_view(cx))
-                    .when(show_bottom_transport, |el| {
-                        el.child(self.render_transport_bar(false, cx))
-                    })
-                    .into_any_element(),
-                MainViewMode::Notifications => div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .child(self.render_notifications_view(cx))
-                    .when(show_bottom_transport, |el| {
-                        el.child(self.render_transport_bar(false, cx))
-                    })
-                    .into_any_element(),
-                MainViewMode::AuthorFull(tab) => div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .child(self.render_author_full_view(tab, window, cx))
-                    .when(show_bottom_transport, |el| {
-                        el.child(self.render_transport_bar(false, cx))
-                    })
-                    .into_any_element(),
-                MainViewMode::ShortsGrid => div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .child(self.render_shorts_grid(window, cx))
-                    .when(show_bottom_transport, |el| {
-                        el.child(self.render_transport_bar(false, cx))
-                    })
-                    .into_any_element(),
-                MainViewMode::Shorts => div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h(px(0.0))
-                            .w_full()
-                            .flex()
-                            .flex_row()
-                            .child(self.render_shorts_stage(window, cx))
-                            .when(show_info, |el| {
-                                el.child(self.render_right_panel(window, cx))
-                            }),
-                    )
-                    .into_any_element(),
-                MainViewMode::Player => div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .w_full()
-                    .flex()
-                    .flex_row()
-                    .when(show_feed, |el| el.child(self.render_left_sidebar(cx)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .h_full()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_h(px(0.0))
-                                    .w_full()
-                                    .flex()
-                                    .child(self.render_video_canvas(cx)),
-                            )
-                            .when(show_bottom_transport, |el| {
-                                el.child(self.render_transport_bar(false, cx))
-                            }),
-                    )
-                    .when(show_info, |el| {
-                        el.child(self.render_right_panel(window, cx))
-                    })
-                    .into_any_element(),
-            }
+            let view = match self.main_view_mode {
+                MainViewMode::BrowseGrid => self.render_browse_grid(window, cx),
+                MainViewMode::Subscriptions => {
+                    self.render_subscriptions_view(window.viewport_size().width.as_f32(), cx)
+                }
+                MainViewMode::Live => self.render_live_view(cx),
+                MainViewMode::Library => self.render_library_view(cx),
+                MainViewMode::History => self.render_history_view(cx),
+                MainViewMode::Notifications => self.render_notifications_view(cx),
+                MainViewMode::AuthorFull(tab) => self.render_author_full_view(tab, window, cx),
+                MainViewMode::ShortsGrid => self.render_shorts_grid(window, cx),
+                // Nothing is playing yet.
+                MainViewMode::Shorts => self.render_shorts_stage(window, cx),
+                MainViewMode::Player => self.render_video_canvas(cx),
+            };
+            let stage = !self.is_gallery_mode();
+            div()
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .flex()
+                .when(!stage, |el| el.flex_col())
+                .child(view)
+                .when(show_info, |el| {
+                    el.child(self.render_right_panel(window, cx))
+                })
+                .into_any_element()
         };
 
         let mut root = div()
@@ -430,10 +305,7 @@ impl NosTubeApp {
             }))
             .on_action(cx.listener(|this, _: &TogglePlayPauseAction, _, cx| {
                 if this.selected_video.is_some() {
-                    this.player.toggle_pause();
-                    this.playback.paused = !this.playback.paused;
-                    this.note_user_activity();
-                    cx.notify();
+                    this.toggle_playback(cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &ToggleMuteAction, _, cx| {
@@ -442,11 +314,6 @@ impl NosTubeApp {
                 this.note_user_activity();
                 cx.notify();
             }))
-            .on_action(
-                cx.listener(|this, _: &ToggleFeedSidebarAction, window, cx| {
-                    this.toggle_feed_sidebar(window, cx);
-                }),
-            )
             .on_action(
                 cx.listener(|this, _: &ToggleInfoSidebarAction, window, cx| {
                     this.toggle_info_sidebar(window, cx);

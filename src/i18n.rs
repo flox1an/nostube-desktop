@@ -238,7 +238,6 @@ catalogue! {
         "Lade Videos von Nostr-Relays…",
         "Fetching videos from Nostr relays…",
     ),
-    "feed.load_failed_detail" => ("Laden fehlgeschlagen: {}", "Failed to load: {}"),
     "feed.empty" => ("Noch keine Videos.", "No videos yet."),
     "feed.loading_more" => ("Lade weitere Videos…", "Loading more videos…"),
     "feed.no_more" => ("Keine weiteren Videos", "No more videos"),
@@ -353,7 +352,7 @@ catalogue! {
     ),
     "info.description" => ("BESCHREIBUNG", "DESCRIPTION"),
     "info.tab_info" => ("Info", "Info"),
-    "info.tab_comments" => ("Kommentare ({})", "Comments ({})"),
+    "info.tab_comments" => ("Kommentare", "Comments"),
     "info.tab_related" => ("Empfehlungen", "Up next"),
     "info.playback_details" => ("Wiedergabedetails", "Playback details"),
     "info.more" => ("Mehr", "More"),
@@ -389,31 +388,6 @@ catalogue! {
     "player.status_ready" => ("Bereit", "Ready"),
 
     // Author overview / full view
-    "author.loading_overview" => (
-        "Lade Creator-Profil…",
-        "Loading creator profile…",
-    ),
-    "author.loading_overview_desc" => (
-        "Videos, Playlists und Shorts werden von Relays abgerufen.",
-        "Fetching videos, playlists and shorts from relays.",
-    ),
-    "author.overview_load_failed" => (
-        "Profil konnte nicht geladen werden",
-        "Could not load profile",
-    ),
-    "author.section.latest_videos" => ("NEUESTE VIDEOS", "LATEST VIDEOS"),
-    "author.section.playlists" => ("PLAYLISTS", "PLAYLISTS"),
-    "author.section.latest_shorts" => ("NEUESTE SHORTS", "LATEST SHORTS"),
-    "author.see_all" => ("Alle ({}) →", "All ({}) →"),
-    "author.empty" => (
-        "Keine Videos, Playlists oder Shorts gefunden.",
-        "No videos, playlists or shorts found.",
-    ),
-    "author.none_selected" => ("Kein Profil ausgewählt.", "No profile selected."),
-    "author.back_to_feed" => ("← Feed", "← Feed"),
-    "author.full_view" => ("Vollansicht", "Full view"),
-    "author.still_playing" => ("Läuft weiter: {}", "Still playing: {}"),
-    "author.to_player" => ("Zum Player →", "Go to player →"),
     "author.loading_full" => ("Lade Creator-Kanal…", "Loading creator channel…"),
     "author.load_failed" => (
         "Fehler beim Laden des Profils",
@@ -432,13 +406,6 @@ catalogue! {
 
     // Playlist queue
     "playlist.title" => ("Playlist", "Playlist"),
-    "playlist.back_to_profile" => ("← Profil", "← Profile"),
-    "playlist.play_all" => ("Alle abspielen", "Play all"),
-    "playlist.loading_tracks" => ("Lade Tracks…", "Loading tracks…"),
-    "playlist.count_auto_play" => (
-        "{} Videos · Auto-Play",
-        "{} videos · Auto-play",
-    ),
     "playlist.loading" => (
         "Lade Playlist-Videos von Relays…",
         "Loading playlist videos from relays…",
@@ -761,10 +728,6 @@ catalogue! {
     "menu.play_pause" => ("Abspielen / Pause", "Play / Pause"),
     "menu.mute_unmute" => ("Stumm / Ton an", "Mute / Unmute"),
     "menu.search" => ("Suchen…", "Search…"),
-    "menu.toggle_feed_sidebar" => (
-        "Feed-Seitenleiste umschalten",
-        "Toggle Feed Sidebar",
-    ),
     "menu.toggle_info_sidebar" => (
         "Info-Seitenleiste umschalten",
         "Toggle Info Sidebar",
@@ -780,13 +743,10 @@ catalogue! {
     "nav.subscriptions" => ("Abos", "Subscriptions"),
     "nav.channel" => ("Kanal", "Channel"),
     "nav.expand" => ("Vergrößern", "Expand"),
-    "nav.shrink" => ("Verkleinern", "Shrink"),
-    "nav.shrink_hint" => (
-        "Liste in die Seitenleiste neben den Player verschieben",
-        "Move this list into the sidebar next to the player",
-    ),
+    "mini.close" => ("Anhalten und ausblenden", "Stop and hide"),
     "nav.open_gallery" => ("Galerie öffnen", "Open gallery"),
     "nav.back_to_playback" => ("Zur Wiedergabe", "Back to playback"),
+    "nav.playback" => ("Wiedergabe", "playback"),
     "nav.back_to" => ("Zurück zu {}", "Back to {}"),
     "nav.back_to_search" => ("Zurück zur Suche", "Back to search"),
     "nav.live" => ("Live", "Live"),

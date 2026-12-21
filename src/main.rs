@@ -24,6 +24,7 @@ mod persist;
 mod profiles;
 mod settings;
 mod settings_ui;
+mod stderr_log;
 mod text_edit;
 mod ui_controls;
 mod video_proxy;
@@ -76,7 +77,6 @@ actions!(
         RefreshFeedAction,
         TogglePlayPauseAction,
         ToggleMuteAction,
-        ToggleFeedSidebarAction,
         ToggleInfoSidebarAction,
         ToggleBrowseGridAction,
         ToggleFullscreenAction,
@@ -107,14 +107,12 @@ const BG_CANVAS: u32 = 0x000000;
 const SHORTS_FRAME_BG: u32 = 0x07070b;
 const BG_CHROME: u32 = 0x121218;
 const BG_SIDEBAR: u32 = 0x13131a;
-const BG_TRANSPORT: u32 = 0x14141b;
 const BG_ELEVATED: u32 = 0x16161e;
 pub(crate) const BG_CARD: u32 = ui_controls::CARD_BG;
 pub(crate) const BG_CARD_HOVER: u32 = 0x20202d;
 const BG_ACTIVE_ROW: u32 = 0x1e1e2b;
 const BG_BUTTON: u32 = 0x1d1d27;
 const BG_BUTTON_HOVER: u32 = 0x282836;
-const BG_STILL_PLAYING: u32 = 0x1b1829;
 const BORDER_SUBTLE: u32 = 0x23232f;
 const BORDER_VIOLET: u32 = 0x3b2f63;
 const ACCENT_VIOLET: u32 = ui_controls::ACCENT;
@@ -130,9 +128,6 @@ pub(crate) struct NosTubeApp {
     video_proxy: Option<video_proxy::VideoProxy>,
     player: MpvPlayer,
     focus_handle: FocusHandle,
-    feed_scroll_handle: ScrollHandle,
-    author_scroll_handle: ScrollHandle,
-    playlist_scroll_handle: ScrollHandle,
     grid_scroll_handle: ScrollHandle,
     author_full_scroll_handle: ScrollHandle,
     info_scroll_handle: ScrollHandle,
@@ -221,19 +216,13 @@ pub(crate) struct NosTubeApp {
     eof_advanced: bool,
     last_video_load: Instant,
     // Hybrid Player-First navigation & author/playlist state
-    sidebar_mode: SidebarMode,
     main_view_mode: MainViewMode,
     active_queue: ActiveQueue,
     author_catalog: Option<AuthorCatalog>,
     active_author_pubkey: Option<String>,
     author_loading: bool,
     author_error: Option<String>,
-    active_playlist: Option<AuthorPlaylist>,
-    playlist_videos: Arc<[VideoItem]>,
-    playlist_loading: bool,
-    playlist_error: Option<String>,
     // Layout / fullscreen state
-    show_feed_sidebar: bool,
     show_info_sidebar: bool,
     right_sidebar_tab: RightSidebarTab,
     playback_details_open: bool,
@@ -245,11 +234,12 @@ pub(crate) struct NosTubeApp {
     live_status_filter: LiveStatusFilter,
     live_filter_open: bool,
     error_details_open: bool,
-    saved_fullscreen_sidebars: Option<(bool, bool, RightSidebarTab)>,
+    saved_fullscreen_sidebars: Option<(bool, RightSidebarTab)>,
     settled_grid_width: Option<f32>,
     pending_grid_width: Option<f32>,
     _grid_resize_task: Option<Task<()>>,
-    saved_gallery_sidebars: Option<SavedSidebarLayout>,
+    /// The mini player's picture was closed; it returns after the next visit to the player.
+    mini_player_hidden: bool,
     nav_back_stack: Vec<NavSnapshot>,
     is_fullscreen: bool,
     chrome_visible: bool,
@@ -328,9 +318,6 @@ impl NosTubeApp {
             video_proxy,
             player,
             focus_handle,
-            feed_scroll_handle: ScrollHandle::new(),
-            author_scroll_handle: ScrollHandle::new(),
-            playlist_scroll_handle: ScrollHandle::new(),
             grid_scroll_handle: ScrollHandle::new(),
             author_full_scroll_handle: ScrollHandle::new(),
             info_scroll_handle: ScrollHandle::new(),
@@ -401,18 +388,12 @@ impl NosTubeApp {
             playback: initial_state,
             eof_advanced: false,
             last_video_load: Instant::now(),
-            sidebar_mode: SidebarMode::Feed,
             main_view_mode: MainViewMode::BrowseGrid,
             active_queue: ActiveQueue::GlobalFeed,
             author_catalog: None,
             active_author_pubkey: None,
             author_loading: false,
             author_error: None,
-            active_playlist: None,
-            playlist_videos: Arc::default(),
-            playlist_loading: false,
-            playlist_error: None,
-            show_feed_sidebar: true,
             show_info_sidebar: false,
             right_sidebar_tab: RightSidebarTab::Info,
             playback_details_open: false,
@@ -427,7 +408,7 @@ impl NosTubeApp {
             settled_grid_width: None,
             pending_grid_width: None,
             _grid_resize_task: None,
-            saved_gallery_sidebars: None,
+            mini_player_hidden: false,
             nav_back_stack: Vec::new(),
             is_fullscreen: window.is_fullscreen(),
             chrome_visible: true,
@@ -526,6 +507,7 @@ impl Render for NosTubeApp {
 mod tests;
 
 fn main() {
+    stderr_log::init();
     let runtime = Arc::new(
         tokio::runtime::Builder::new_multi_thread()
             .enable_all()
@@ -578,6 +560,16 @@ fn main() {
         }
     });
     app.run(move |cx: &mut App| {
+        #[cfg(target_os = "linux")]
+        if cx.compositor_name() == "headless" {
+            // GPUI would go on with an invisible window.
+            eprintln!(
+                "No display found: neither WAYLAND_DISPLAY nor DISPLAY is usable. \
+                 Start nostube from a terminal inside the desktop session (not over SSH)."
+            );
+            std::process::exit(1);
+        }
+
         cx.on_action(|_: &QuitApp, cx| cx.quit());
         // State files are written on a background thread; finish them before exiting.
         cx.on_app_quit(|_| async { persist::flush() }).detach();
@@ -588,7 +580,6 @@ fn main() {
             KeyBinding::new("cmd-q", QuitApp, None),
             KeyBinding::new("cmd-r", RefreshFeedAction, None),
             KeyBinding::new("cmd-f", FocusSearchAction, None),
-            KeyBinding::new("cmd-b", ToggleFeedSidebarAction, None),
             KeyBinding::new("cmd-i", ToggleInfoSidebarAction, None),
             KeyBinding::new("cmd-g", ToggleBrowseGridAction, None),
             KeyBinding::new("cmd-ctrl-f", ToggleFullscreenAction, None),
@@ -613,10 +604,6 @@ fn main() {
             Menu::new(tr(lang, "menu.view")).items([
                 MenuItem::action(tr(lang, "menu.search"), FocusSearchAction),
                 MenuItem::separator(),
-                MenuItem::action(
-                    tr(lang, "menu.toggle_feed_sidebar"),
-                    ToggleFeedSidebarAction,
-                ),
                 MenuItem::action(
                     tr(lang, "menu.toggle_info_sidebar"),
                     ToggleInfoSidebarAction,

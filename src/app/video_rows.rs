@@ -162,12 +162,7 @@ impl NosTubeApp {
                                     })
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         cx.stop_propagation();
-                                        this.open_author(
-                                            pubkey_for_click.clone(),
-                                            vec![],
-                                            false,
-                                            cx,
-                                        );
+                                        this.open_author(pubkey_for_click.clone(), vec![], cx);
                                     }))
                                     .child(author)
                                     .into_any_element()
@@ -218,7 +213,6 @@ impl NosTubeApp {
         video: &VideoItem,
         is_current: bool,
         queue: ActiveQueue,
-        open_author_full: bool,
         card_width: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -332,12 +326,7 @@ impl NosTubeApp {
                                     })
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         cx.stop_propagation();
-                                        this.open_author(
-                                            pubkey_for_click.clone(),
-                                            vec![],
-                                            open_author_full,
-                                            cx,
-                                        );
+                                        this.open_author(pubkey_for_click.clone(), vec![], cx);
                                     }))
                                     .child(author)
                                     .into_any_element()

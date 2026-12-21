@@ -1,8 +1,26 @@
 use crate::*;
 
 impl NosTubeApp {
+    /// Before the list is replaced: the running video goes on with the videos it came from.
+    fn keep_playing_queue(&mut self) {
+        let playing = self.selected_video.as_ref();
+        if matches!(self.active_queue, ActiveQueue::GlobalFeed)
+            && playing.is_some_and(|video| self.videos.iter().any(|v| v.id == video.id))
+        {
+            self.active_queue = ActiveQueue::Fixed {
+                videos: self
+                    .videos
+                    .iter()
+                    .filter(|v| !self.is_muted_video(v))
+                    .cloned()
+                    .collect(),
+            };
+        }
+    }
+
     pub(crate) fn refresh_feed(&mut self, cx: &mut Context<Self>) {
         if self.browse_mode != BrowseMode::Feed {
+            self.keep_playing_queue();
             self.videos.clear();
         }
         self.browse_mode = BrowseMode::Feed;
@@ -82,6 +100,7 @@ impl NosTubeApp {
         self.local.showing_cache = false;
         self.list_generation = self.list_generation.wrapping_add(1);
         let generation = self.list_generation;
+        self.keep_playing_queue();
         self.videos.clear();
         self.feed_loading = true;
         self.feed_error = None;
@@ -91,7 +110,6 @@ impl NosTubeApp {
         self.search_offset = None;
         self.offline_search_filter = None;
         self._load_more_task = None;
-        self.feed_scroll_handle.set_offset(point(px(0.0), px(0.0)));
         self.grid_scroll_handle.set_offset(point(px(0.0), px(0.0)));
         self.read_local_feed(cx);
         cx.notify();
@@ -478,10 +496,12 @@ impl NosTubeApp {
                 }
             }
             SearchIntent::Tag(tag) => {
+                self.enter_gallery(MainViewMode::BrowseGrid, cx);
                 self.search_input.set_text(&format!("#{tag}"));
                 self.load_tag(tag, cx);
             }
             SearchIntent::Query(query) => {
+                self.enter_gallery(MainViewMode::BrowseGrid, cx);
                 self.search_input.set_text(&query);
                 self.load_search(query, cx);
             }
@@ -503,19 +523,15 @@ impl NosTubeApp {
             return;
         }
         self.search_focused = false;
+        self.push_nav_snapshot();
         self.search_input.set_text(&format!("#{tag}"));
-        self.sidebar_mode = SidebarMode::Feed;
-        self.show_feed_sidebar = true;
-        if matches!(self.main_view_mode, MainViewMode::AuthorFull(_)) {
-            self.main_view_mode = MainViewMode::Player;
-        }
+        self.enter_gallery(MainViewMode::BrowseGrid, cx);
         self.load_tag(tag, cx);
     }
 
     pub(crate) fn begin_search_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(self.main_view_mode, MainViewMode::Player) {
-            self.show_feed_sidebar = true;
-            self.sidebar_mode = SidebarMode::Feed;
+        if !self.is_gallery_mode() {
+            self.enter_gallery(MainViewMode::BrowseGrid, cx);
         }
         self.search_focused = true;
         self.focus_handle.focus(window, cx);

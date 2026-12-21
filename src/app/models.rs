@@ -6,6 +6,8 @@ pub(crate) enum RightSidebarTab {
     Info,
     Comments,
     Related,
+    /// Only offered while a playlist is playing.
+    Playlist,
     Chat,
 }
 
@@ -38,13 +40,6 @@ impl Render for SimpleTooltip {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SidebarMode {
-    Feed,
-    AuthorOverview,
-    PlaylistQueue,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AuthorTab {
     Videos,
     Playlists,
@@ -65,18 +60,9 @@ pub(crate) enum MainViewMode {
     Notifications,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SavedSidebarLayout {
-    pub(crate) show_feed: bool,
-    pub(crate) show_info: bool,
-    pub(crate) right_tab: RightSidebarTab,
-}
-
 #[derive(Clone, Debug)]
 pub(crate) struct NavSnapshot {
     pub(crate) main_view_mode: MainViewMode,
-    pub(crate) sidebar_mode: SidebarMode,
-    pub(crate) show_feed_sidebar: bool,
     pub(crate) browse_mode: BrowseMode,
     pub(crate) active_author_pubkey: Option<String>,
     pub(crate) label: String,
@@ -141,7 +127,8 @@ pub(crate) enum ActiveQueue {
     Related {
         videos: Arc<Vec<VideoItem>>,
     },
-    History {
+    /// A fixed list in its own order: the history, or a channel's videos.
+    Fixed {
         videos: Arc<[VideoItem]>,
     },
 }

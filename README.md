@@ -29,7 +29,6 @@ A native, video-focused desktop client for [NosTube](https://nostu.be) built wit
 | `F` / `Cmd+Ctrl+F` | Toggle fullscreen |
 | `I` / `Cmd+I` | Toggle info / right sidebar |
 | `C` | Toggle live chat (in live mode) |
-| `B` / `Cmd+B` | Toggle left sidebar |
 | `G` / `Cmd+G` | Toggle gallery / player view |
 | `Cmd+F` | Focus search |
 | `Cmd+R` | Refresh current feed |
@@ -52,7 +51,7 @@ npm run docs:dev
 - Rust toolchain (Edition 2024)
 - `libmpv` development headers and library (`pkg-config`)
   - **macOS:** `brew install mpv pkg-config`
-  - **Debian / Ubuntu:** `sudo apt install libmpv-dev pkg-config`
+  - **Debian / Ubuntu:** see [`docs/guide/installation.md`](docs/guide/installation.md#linux) for the full package list
 
 ## Building & Running
 

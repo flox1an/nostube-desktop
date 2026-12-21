@@ -105,7 +105,10 @@ impl NosTubeApp {
                             && !this.eof_advanced
                             && this.last_video_load.elapsed() >= Duration::from_millis(1500)
                         {
-                            if matches!(this.main_view_mode, MainViewMode::Shorts) {
+                            let loops = matches!(this.main_view_mode, MainViewMode::Shorts)
+                                || (this.is_gallery_mode()
+                                    && this.selected_video.as_ref().is_some_and(is_short_video));
+                            if loops {
                                 this.player.seek_absolute(0.0);
                                 if this.playback.paused {
                                     this.player.toggle_pause();
@@ -166,7 +169,7 @@ impl NosTubeApp {
 
                                 if let Some((next_video, notice)) = next {
                                     this.eof_advanced = true;
-                                    this.open_video_internal(next_video, queue, cx);
+                                    this.advance_to_video(next_video, queue, cx);
                                     this.set_notice(notice, cx);
                                     changed = true;
                                 } else if matches!(
@@ -315,7 +318,7 @@ impl NosTubeApp {
         }
 
         if !self.dragging_seek {
-            let new_hover = if !matches!(self.main_view_mode, MainViewMode::Shorts) {
+            let new_hover = if matches!(self.main_view_mode, MainViewMode::Player) {
                 self.progress_bounds.get().and_then(|bounds| {
                     let width = bounds.size.width.as_f32();
                     if width > 0.0 && bounds.contains(&event.position) {
@@ -579,10 +582,7 @@ impl NosTubeApp {
             }
             "space" => {
                 if self.selected_video.is_some() || self.is_live_mode() {
-                    self.player.toggle_pause();
-                    self.playback.paused = !self.playback.paused;
-                    self.note_user_activity();
-                    cx.notify();
+                    self.toggle_playback(cx);
                 }
             }
             "left" => {
@@ -625,9 +625,6 @@ impl NosTubeApp {
                 if self.is_live_mode() {
                     self.toggle_chat_sidebar(window, cx);
                 }
-            }
-            "b" => {
-                self.toggle_feed_sidebar(window, cx);
             }
             "g" => {
                 self.toggle_browse_grid(window, cx);

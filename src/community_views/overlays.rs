@@ -292,6 +292,15 @@ impl NosTubeApp {
     }
 
     /// Overlay dialogs for Trust Warning, NIP-56 Report, Clear History, and Contact Import.
+    /// Whether [`Self::render_community_overlays`] shows anything.
+    pub(crate) fn community_overlay_open(&self) -> bool {
+        (self.delivery_panel_open && !self.community.delivery.is_empty())
+            || self.community.trust_warning_open
+            || self.community.clear_history_dialog_open
+            || self.community.report_dialog_target.is_some()
+            || self.community.contact_import.is_some()
+    }
+
     pub(crate) fn render_community_overlays(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let lang = self.settings.language;
         let mut out = Vec::new();

@@ -115,7 +115,7 @@ impl NosTubeApp {
                     .hover(|s| s.bg(rgb(BG_BUTTON_HOVER)))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_author(pk.clone(), vec![], false, cx);
+                        this.open_author(pk.clone(), vec![], cx);
                     }))
                     .child(self.profile_identity(&ch.pubkey, ch.display_name.as_deref(), 34.))
                     .into_any_element(),
@@ -295,6 +295,7 @@ impl NosTubeApp {
                                             .flex_1()
                                             .min_h_0()
                                             .overflow_y_scroll()
+                                            .pb(self.mini_player_room(0.0))
                                             .child(self.virtual_grid(
                                                 video_rows,
                                                 "sub-video-row",

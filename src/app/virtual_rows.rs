@@ -75,45 +75,37 @@ fn virtual_rows(
 }
 
 impl NosTubeApp {
-    pub(super) fn virtual_sidebar(
+    pub(super) fn virtual_playlist(
         &self,
-        indices: Vec<usize>,
-        queue: ActiveQueue,
+        title: &str,
+        videos: &Arc<[VideoItem]>,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let playlist = matches!(queue, ActiveQueue::Playlist { .. });
-        let videos = if playlist {
-            &*self.playlist_videos
-        } else {
-            &self.videos
+        // Allow two lines of title and the author beside landscape thumbnails.
+        let offsets = RowOffsets::new(
+            videos
+                .iter()
+                .map(|v| if is_portrait_video(v) { 88. } else { 80. }),
+        );
+        let videos = videos.clone();
+        let queue = ActiveQueue::Playlist {
+            title: title.to_string(),
+            videos: videos.clone(),
         };
-        let offsets = RowOffsets::new(indices.iter().map(|&i| {
-            let portrait = is_portrait_video(&videos[i]);
-            // Allow two lines of title and the author beside landscape thumbnails.
-            match (playlist, portrait) {
-                (true, true) => 88.,
-                (false, true) => 112.,
-                _ => 80.,
-            }
-        }));
         virtual_rows(offsets, cx, move |this, row, cx| {
-            let (prefix, video) = if playlist {
-                ("pl-track", &this.playlist_videos[indices[row]])
-            } else {
-                ("feed-row", &this.videos[indices[row]])
-            };
+            let video = &videos[row];
             let current = this
                 .selected_video
                 .as_ref()
                 .is_some_and(|v| v.id == video.id);
             this.render_compact_video_row(
-                prefix,
+                "pl-track",
                 row,
                 video,
                 current,
                 queue.clone(),
-                !playlist,
-                playlist.then(|| format!("{}.", row + 1)),
+                false,
+                Some(format!("{}.", row + 1)),
                 cx,
             )
         })
@@ -159,7 +151,6 @@ impl NosTubeApp {
                                 video,
                                 current,
                                 queue.clone(),
-                                true,
                                 width,
                                 cx,
                             )

@@ -158,7 +158,7 @@ impl NosTubeApp {
             return None;
         }
         let queue_videos: Vec<VideoItem> = entries.iter().map(|e| e.video.clone()).collect();
-        let queue = ActiveQueue::History {
+        let queue = ActiveQueue::Fixed {
             videos: queue_videos.into(),
         };
 
