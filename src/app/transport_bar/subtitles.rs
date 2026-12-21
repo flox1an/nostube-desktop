@@ -1,23 +1,12 @@
 use crate::*;
 
-pub(crate) fn format_subtitle_label(raw_lang: &str, idx: usize) -> String {
-    let trimmed = raw_lang.trim();
-    if trimmed.is_empty() {
-        return format!("Track {}", idx + 1);
+/// Menu label of a `(url, language tag)` track: the language name, else the tag as given.
+fn subtitle_label(lang: Language, (_, track_lang): &(String, String), idx: usize) -> String {
+    let tag = track_lang.trim();
+    if tag.is_empty() {
+        return tf(lang, "transport.subtitle_track", &[&(idx + 1).to_string()]);
     }
-    match trimmed.to_ascii_lowercase().as_str() {
-        "de" | "deu" | "ger" => "Deutsch (DE)".to_string(),
-        "en" | "eng" => "English (EN)".to_string(),
-        "fr" | "fra" | "fre" => "Français (FR)".to_string(),
-        "es" | "spa" => "Español (ES)".to_string(),
-        "it" | "ita" => "Italiano (IT)".to_string(),
-        "pt" | "por" => "Português (PT)".to_string(),
-        "nl" | "nld" | "dut" => "Nederlands (NL)".to_string(),
-        "ja" | "jpn" => "日本語 (JA)".to_string(),
-        "zh" | "zho" | "chi" => "中文 (ZH)".to_string(),
-        _ if trimmed.len() <= 3 => trimmed.to_ascii_uppercase(),
-        _ => trimmed.to_string(),
-    }
+    i18n::language_name(lang, tag).unwrap_or_else(|| tag.to_string())
 }
 
 impl NosTubeApp {
@@ -32,7 +21,7 @@ impl NosTubeApp {
             .text_tracks
             .iter()
             .enumerate()
-            .map(|(idx, (track_lang, _))| (idx, format_subtitle_label(track_lang, idx)))
+            .map(|(idx, track)| (idx, subtitle_label(lang, track, idx)))
             .collect();
         let sub_active = state.sub_visible && state.selected_sub_index.is_some();
         let menu_open = self.subtitle_menu_open;
@@ -125,14 +114,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn format_subtitle_label_maps_known_codes_and_fallbacks() {
-        assert_eq!(format_subtitle_label("de", 0), "Deutsch (DE)");
-        assert_eq!(format_subtitle_label("ENG", 1), "English (EN)");
-        assert_eq!(format_subtitle_label("sv", 2), "SV");
-        assert_eq!(format_subtitle_label("  ", 0), "Track 1");
-        assert_eq!(
-            format_subtitle_label("Portuguese (Brazil)", 0),
-            "Portuguese (Brazil)"
-        );
+    fn subtitle_label_shows_the_language_and_never_the_url() {
+        let label = |lang, tag: &str| {
+            let track = ("https://cdn.example/subs.vtt".to_string(), tag.to_string());
+            subtitle_label(lang, &track, 1)
+        };
+        assert_eq!(label(Language::De, "en"), "Englisch");
+        assert_eq!(label(Language::En, "de-AT"), "German (Austria)");
+        assert_eq!(label(Language::En, "Director's cut"), "Director's cut");
+        assert_eq!(label(Language::De, "  "), "Untertitel 2");
     }
 }

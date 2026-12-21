@@ -5,6 +5,9 @@
 
 use serde::{Deserialize, Serialize};
 
+mod languages;
+pub use languages::language_name;
+
 /// Interface language.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum Language {
@@ -369,6 +372,7 @@ catalogue! {
     "transport.unmute" => ("Ton an", "Unmute"),
     "transport.cc" => ("CC", "CC"),
     "transport.subtitles_off" => ("Aus", "Off"),
+    "transport.subtitle_track" => ("Untertitel {}", "Subtitle {}"),
 
     // Player canvas
     "player.empty_hint" => (

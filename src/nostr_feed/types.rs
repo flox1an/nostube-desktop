@@ -33,6 +33,7 @@ pub struct VideoItem {
     pub published_at: u64,
     pub video_urls: Vec<String>,
     pub variants: Vec<VideoVariant>,
+    /// Subtitles as `(url, language tag)`; the tag is empty when unknown.
     pub text_tracks: Vec<(String, String)>,
     pub tags: Vec<String>,
     pub content_warning: Option<String>,

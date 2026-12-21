@@ -442,7 +442,7 @@ mod tests {
         rich.author_name = Some("Rich Author".to_string());
         rich.thumbnail_url = Some("https://example.com/rich.jpg".to_string());
         rich.content_warning = Some("warning".to_string());
-        rich.text_tracks = vec![("en".to_string(), "https://example.com/en.vtt".to_string())];
+        rich.text_tracks = vec![("https://example.com/en.vtt".to_string(), "en".to_string())];
         rich.variants = vec![crate::nostr_feed::VideoVariant {
             url: "https://example.com/rich.m3u8".to_string(),
             mime_type: Some("application/x-mpegURL".to_string()),
@@ -487,7 +487,7 @@ mod tests {
         updated.author_name = Some("New Author".to_string());
         updated.thumbnail_url = Some("https://example.com/new.jpg".to_string());
         updated.content_warning = Some("new warning".to_string());
-        updated.text_tracks = vec![("fr".to_string(), "https://example.com/fr.vtt".to_string())];
+        updated.text_tracks = vec![("https://example.com/fr.vtt".to_string(), "fr".to_string())];
         updated.variants = vec![crate::nostr_feed::VideoVariant {
             url: "https://example.com/new.m3u8".to_string(),
             mime_type: None,
@@ -507,7 +507,7 @@ mod tests {
             Some("https://example.com/new.jpg")
         );
         assert_eq!(entry.video.content_warning.as_deref(), Some("new warning"));
-        assert_eq!(entry.video.text_tracks[0].0, "fr");
+        assert_eq!(entry.video.text_tracks[0].1, "fr");
         assert_eq!(entry.video.variants[0].url, "https://example.com/new.m3u8");
 
         assert!(history.remove("same"));
@@ -721,7 +721,7 @@ mod tests {
         let mut history = WatchHistory::default();
         let mut v = test_video("serde-1");
         v.content_warning = Some("nsfw".to_string());
-        v.text_tracks = vec![("de".to_string(), "https://example.com/de.vtt".to_string())];
+        v.text_tracks = vec![("https://example.com/de.vtt".to_string(), "de".to_string())];
         v.variants = vec![crate::nostr_feed::VideoVariant {
             url: "https://example.com/serde-1.mp4".to_string(),
             mime_type: Some("video/mp4".to_string()),
