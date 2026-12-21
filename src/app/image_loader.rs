@@ -192,23 +192,33 @@ impl NosTubeApp {
         cx: &mut Context<Self>,
     ) {
         self._image_task = Some(cx.spawn(async move |this, cx| {
-            while let Some((generation, key, payload)) = rx.recv().await {
+            while let Some(first) = rx.recv().await {
+                // Drain everything that already arrived so a burst of thumbnails is
+                // applied in one update with a single re-render.
+                let mut batch = vec![first];
+                while let Ok(next) = rx.try_recv() {
+                    batch.push(next);
+                }
                 let updated = this.update(cx, |this, cx| {
-                    if generation != *this.images.generation.borrow() {
-                        return;
+                    let current = *this.images.generation.borrow();
+                    let mut any_loaded = false;
+                    for (generation, key, payload) in batch {
+                        if generation != current {
+                            continue;
+                        }
+                        let image = payload.and_then(|(w, h, pixels)| {
+                            let bytes = pixels.len();
+                            bgra_to_render_image(w, h, pixels).map(|image| (image, bytes))
+                        });
+                        any_loaded |= image.is_some();
+                        let evicted =
+                            this.images
+                                .cache
+                                .borrow_mut()
+                                .finish(key, image, Instant::now());
+                        this.stale_frames.extend(evicted);
                     }
-                    let image = payload.and_then(|(w, h, pixels)| {
-                        let bytes = pixels.len();
-                        bgra_to_render_image(w, h, pixels).map(|image| (image, bytes))
-                    });
-                    let loaded = image.is_some();
-                    let evicted = this
-                        .images
-                        .cache
-                        .borrow_mut()
-                        .finish(key, image, Instant::now());
-                    this.stale_frames.extend(evicted);
-                    if loaded {
+                    if any_loaded {
                         cx.notify();
                     }
                 });

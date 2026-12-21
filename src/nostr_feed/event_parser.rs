@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use nostr_sdk::prelude::{Client, Event, EventId, Filter};
+use nostr_sdk::prelude::{Event, EventId, Filter};
 
 use super::types::{AuthorPlaylist, ParsedVariant, PlaylistRef, VideoItem, VideoVariant};
 use super::url_media::{
@@ -481,7 +481,7 @@ pub async fn resolve_video_ref(
     if relay_list.is_empty() {
         bail!("no relays configured to resolve video reference");
     }
-    let client = Client::default();
+    let client = super::pool::ScopedClient::new();
     for relay in &relay_list {
         let _ = client.add_relay(relay).await;
     }

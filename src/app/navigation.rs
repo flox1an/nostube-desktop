@@ -157,9 +157,7 @@ impl NosTubeApp {
         self.save_current_history();
         self.push_nav_snapshot();
         let opened_from_gallery = self.is_gallery_mode();
-        if let Some(old_frame) = self.current_frame.take() {
-            self.stale_frames.push(old_frame);
-        }
+        self.clear_video_frame(cx);
         self.eof_advanced = false;
         self.last_video_load = Instant::now();
         self.community.live_playback.return_to_video_mode();
@@ -501,6 +499,24 @@ impl NosTubeApp {
         }
         self.note_user_activity();
         cx.notify();
+    }
+
+    /// Drops the current video picture (new video or stream is loading).
+    pub(crate) fn clear_video_frame(&mut self, cx: &mut Context<Self>) {
+        self.has_video_frame = false;
+        self.video_layer.update(cx, |layer, cx| {
+            layer.clear();
+            cx.notify();
+        });
+    }
+
+    /// Whether the video canvas is part of the current layout (Player or Shorts stage
+    /// with something loaded). Frames are only pulled while this holds.
+    pub(crate) fn video_canvas_visible(&self) -> bool {
+        matches!(
+            self.main_view_mode,
+            MainViewMode::Player | MainViewMode::Shorts
+        ) && (self.selected_video.is_some() || self.is_live_mode())
     }
 
     pub(crate) fn is_live_mode(&self) -> bool {

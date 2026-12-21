@@ -110,6 +110,7 @@ impl Store {
         }
         let conn = Connection::open(path)?;
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;
+          PRAGMA busy_timeout=5000; PRAGMA temp_store=MEMORY;
           BEGIN;
           CREATE TABLE IF NOT EXISTS events (
             row INTEGER PRIMARY KEY,id BLOB UNIQUE NOT NULL,author BLOB NOT NULL,
@@ -127,7 +128,14 @@ impl Store {
             DELETE FROM search WHERE rowid=old.row;
           END;
           COMMIT;")?;
+        // Refresh planner statistics (sampled, so a few ms even for large stores) before
+        // the reader opens: an open connection keeps the statistics it loaded.
+        if let Err(err) = conn.execute_batch("PRAGMA analysis_limit=400; PRAGMA optimize=0x10002;")
+        {
+            eprintln!("[relay] PRAGMA optimize failed: {err}");
+        }
         let reader = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        reader.execute_batch("PRAGMA busy_timeout=5000; PRAGMA temp_store=MEMORY;")?;
         Ok(Self {
             writer: Arc::new(Mutex::new(conn)),
             reader: Arc::new(Mutex::new(reader)),
@@ -246,7 +254,14 @@ fn save(c: &Connection, e: &Event) -> rusqlite::Result<Status> {
     .execute(params![id, author, kind, ts, expires, addr, raw])?;
     let row = c.last_insert_rowid();
     let mut add = c.prepare_cached("INSERT OR IGNORE INTO tags VALUES(?,?,?)")?;
-    let mut text = e.content.clone();
+    // Full-text search only serves videos, shorts, live streams and profiles; indexing
+    // reactions, comments and lists only bloated the FTS table.
+    let searchable = is_searchable_kind(kind);
+    let mut text = if searchable {
+        e.content.clone()
+    } else {
+        String::new()
+    };
     for tag in e.tags.iter() {
         let [name, value, ..] = tag.as_slice() else {
             continue;
@@ -254,17 +269,26 @@ fn save(c: &Connection, e: &Event) -> rusqlite::Result<Status> {
         if name.len() == 1 && name.as_bytes()[0].is_ascii_alphabetic() {
             add.execute(params![name, value, row])?;
         }
-        if matches!(
-            name.as_str(),
-            "title" | "summary" | "description" | "t" | "alt"
-        ) {
+        if searchable
+            && matches!(
+                name.as_str(),
+                "title" | "summary" | "description" | "t" | "alt"
+            )
+        {
             text.push(' ');
             text.push_str(value);
         }
     }
-    c.prepare_cached("INSERT INTO search(rowid,body) VALUES(?,?)")?
-        .execute(params![row, text])?;
+    if searchable {
+        c.prepare_cached("INSERT INTO search(rowid,body) VALUES(?,?)")?
+            .execute(params![row, text])?;
+    }
     Ok(Status::Success)
+}
+
+/// Kinds whose text goes into the FTS index (profiles, videos, shorts, live streams).
+pub(crate) fn is_searchable_kind(kind: u16) -> bool {
+    matches!(kind, 0 | 21 | 22 | 30311 | 34235 | 34236)
 }
 
 // All values are bound. Column names come exclusively from constants below.
@@ -441,6 +465,16 @@ impl NostrDatabase for Store {
 #[cfg(test)]
 mod stats_tests {
     use super::*;
+
+    #[test]
+    fn only_discoverable_kinds_are_full_text_indexed() {
+        for kind in [0, 21, 22, 30311, 34235, 34236] {
+            assert!(is_searchable_kind(kind), "{kind}");
+        }
+        for kind in [1, 3, 5, 7, 1111, 1311, 10002, 30005] {
+            assert!(!is_searchable_kind(kind), "{kind}");
+        }
+    }
 
     #[test]
     fn classify_kind_stats_groups_event_kinds() {

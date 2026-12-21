@@ -136,6 +136,9 @@ pub fn resolve_playlist_items(
 ) -> (Vec<VideoItem>, usize) {
     let mut resolved = Vec::with_capacity(ordered_refs.len());
     let mut unresolved_count = 0usize;
+    // Secondary lookup (event id, alias, canonical key, address -> video), built once on
+    // the first miss instead of scanning every known video for every reference.
+    let mut secondary: Option<HashMap<String, &VideoItem>> = None;
 
     for raw_ref in ordered_refs {
         let target = raw_ref.trim();
@@ -145,13 +148,10 @@ pub fn resolve_playlist_items(
         }
 
         let found = videos_by_key.get(target).or_else(|| {
-            videos_by_key.values().find(|video| {
-                if video.id == target || video.alias_ids.iter().any(|alias| alias == target) {
-                    return true;
-                }
-                let vref = video.video_ref();
-                vref.canonical_key() == target || vref.address().as_deref() == Some(target)
-            })
+            secondary
+                .get_or_insert_with(|| secondary_video_index(videos_by_key))
+                .get(target)
+                .copied()
         });
 
         match found {
@@ -161,6 +161,23 @@ pub fn resolve_playlist_items(
     }
 
     (resolved, unresolved_count)
+}
+
+fn secondary_video_index(
+    videos_by_key: &HashMap<String, VideoItem>,
+) -> HashMap<String, &VideoItem> {
+    let mut index = HashMap::with_capacity(videos_by_key.len() * 2);
+    for video in videos_by_key.values() {
+        let vref = video.video_ref();
+        let keys = std::iter::once(video.id.clone())
+            .chain(video.alias_ids.iter().cloned())
+            .chain(std::iter::once(vref.canonical_key()))
+            .chain(vref.address());
+        for key in keys {
+            index.entry(key).or_insert(video);
+        }
+    }
+    index
 }
 
 /// Builds a complete [`LibrarySnapshot`] for either a signed-in account or a Guest.

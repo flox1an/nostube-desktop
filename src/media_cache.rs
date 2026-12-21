@@ -15,6 +15,8 @@ use crate::blossom::is_non_blossom_host;
 pub(crate) use crate::blossom::normalize_extension;
 const MAX_CONCURRENT_VIDEO_DOWNLOADS: usize = 2;
 const DEFAULT_MAX_CACHE_BYTES: u64 = 2048 * 1024 * 1024;
+/// Sentinel for "total cache size not measured yet" in `MediaCache::approx_bytes`.
+const UNKNOWN_SIZE: u64 = u64::MAX;
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -97,6 +99,9 @@ pub struct MediaCache {
     root: PathBuf,
     max_size_bytes: Arc<AtomicU64>,
     eviction_lock: Arc<Mutex<()>>,
+    /// Running estimate of the bytes on disk, so writes only walk the cache tree
+    /// when the budget is exceeded. `UNKNOWN_SIZE` until the first walk seeds it.
+    approx_bytes: Arc<AtomicU64>,
     in_flight_videos: Arc<Mutex<HashSet<String>>>,
     video_download_sem: Arc<Semaphore>,
 }
@@ -116,6 +121,7 @@ impl MediaCache {
             root,
             max_size_bytes: Arc::new(AtomicU64::new(max_size_bytes)),
             eviction_lock: Arc::new(Mutex::new(())),
+            approx_bytes: Arc::new(AtomicU64::new(UNKNOWN_SIZE)),
             in_flight_videos: Arc::new(Mutex::new(HashSet::new())),
             video_download_sem: Arc::new(Semaphore::new(MAX_CONCURRENT_VIDEO_DOWNLOADS)),
         }
@@ -224,13 +230,23 @@ impl MediaCache {
     ) -> Result<Vec<u8>> {
         let target = classify_url(url);
 
-        if cache_enabled
-            && let Some(cached_path) = self.find_cached_file(&target)
-            && let Ok(bytes) = tokio::fs::read(&cached_path).await
-            && !bytes.is_empty()
-        {
-            touch_file(&cached_path);
-            return Ok(bytes);
+        if cache_enabled {
+            // Directory lookup, read and LRU touch are blocking syscalls: keep them off
+            // the async workers that also drive relay sockets and the video proxy.
+            let cache = self.clone();
+            let lookup = target.clone();
+            let hit = tokio::task::spawn_blocking(move || {
+                let path = cache.find_cached_file(&lookup)?;
+                let bytes = std::fs::read(&path).ok().filter(|b| !b.is_empty())?;
+                touch_file(&path);
+                Some(bytes)
+            })
+            .await
+            .ok()
+            .flatten();
+            if let Some(bytes) = hit {
+                return Ok(bytes);
+            }
         }
 
         let response = client
@@ -311,7 +327,31 @@ impl MediaCache {
             return Err(err).context("failed to finalize cache file");
         }
 
-        let summary = self.evict_if_needed(Some(&final_path));
+        self.note_stored(&final_path, bytes.len() as u64).await;
+
+        Ok(final_path)
+    }
+
+    /// Records `added` freshly written bytes and runs the full LRU eviction walk only when
+    /// the tracked total is still unknown (first write after start) or over budget. The
+    /// walk runs on a blocking thread, never on an async worker.
+    pub(crate) async fn note_stored(&self, path: &Path, added: u64) -> EvictionSummary {
+        let limit = self.max_size_bytes.load(Ordering::Relaxed);
+        let updated = self
+            .approx_bytes
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |cur| {
+                (cur != UNKNOWN_SIZE).then(|| cur.saturating_add(added))
+            });
+        if let Ok(prev) = updated
+            && prev.saturating_add(added) <= limit
+        {
+            return EvictionSummary::default();
+        }
+        let cache = self.clone();
+        let protect = path.to_path_buf();
+        let summary = tokio::task::spawn_blocking(move || cache.evict_after_store(&protect))
+            .await
+            .unwrap_or_default();
         if summary.removed_files > 0 {
             eprintln!(
                 "[media_cache] evicted {} old file(s), freed {}",
@@ -319,8 +359,7 @@ impl MediaCache {
                 format_bytes(summary.freed_bytes)
             );
         }
-
-        Ok(final_path)
+        summary
     }
 
     /// Spawns a deduplicated background download to cache the first cacheable video URL
@@ -493,14 +532,7 @@ impl MediaCache {
             return Err(err).context("failed to finalize cached video");
         }
 
-        let summary = self.evict_if_needed(Some(&final_path));
-        if summary.removed_files > 0 {
-            eprintln!(
-                "[media_cache] evicted {} old file(s), freed {}",
-                summary.removed_files,
-                format_bytes(summary.freed_bytes)
-            );
-        }
+        self.note_stored(&final_path, total_bytes).await;
 
         Ok(final_path)
     }
@@ -513,7 +545,21 @@ impl MediaCache {
 
     pub(crate) fn evict_if_needed(&self, protect: Option<&Path>) -> EvictionSummary {
         let _guard = self.eviction_lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.evict_locked(protect)
+    }
 
+    /// Eviction after a write. Concurrent first writes queue on the lock; once one walk
+    /// has measured the cache and found it within budget, the others skip their walk.
+    fn evict_after_store(&self, protect: &Path) -> EvictionSummary {
+        let _guard = self.eviction_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let known = self.approx_bytes.load(Ordering::Relaxed);
+        if known != UNKNOWN_SIZE && known <= self.max_size_bytes.load(Ordering::Relaxed) {
+            return EvictionSummary::default();
+        }
+        self.evict_locked(Some(protect))
+    }
+
+    fn evict_locked(&self, protect: Option<&Path>) -> EvictionSummary {
         let limit = self.max_size_bytes.load(Ordering::Relaxed);
         let mut entries = Vec::new();
         collect_cache_entries(&self.blossom_root(), &mut entries);
@@ -521,6 +567,7 @@ impl MediaCache {
 
         let mut total_bytes: u64 = entries.iter().map(|e| e.size).sum();
         if total_bytes <= limit {
+            self.approx_bytes.store(total_bytes, Ordering::Relaxed);
             return EvictionSummary::default();
         }
 
@@ -542,16 +589,21 @@ impl MediaCache {
                 prune_empty_parents(&entry.path, &self.root);
             }
         }
+        self.approx_bytes.store(total_bytes, Ordering::Relaxed);
 
         summary
     }
 
     /// Computes file count and disk usage for Blossom and external caches.
+    /// Walks the whole cache tree: call it off the UI thread.
     pub fn stats(&self) -> CacheStats {
-        CacheStats {
+        let stats = CacheStats {
             blossom: dir_stats(&self.blossom_root()),
             external: dir_stats(&self.external_root()),
-        }
+        };
+        self.approx_bytes
+            .store(stats.total_bytes(), Ordering::Relaxed);
+        stats
     }
 
     /// Removes all cached files from both `blossom/` and `external/`.
@@ -562,6 +614,7 @@ impl MediaCache {
                     .with_context(|| format!("failed to clear {}", dir.display()))?;
             }
         }
+        self.approx_bytes.store(0, Ordering::Relaxed);
         Ok(())
     }
 }

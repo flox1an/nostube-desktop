@@ -184,9 +184,9 @@ fn event_targets_video(event: &Event, video_ref: &VideoRef) -> bool {
 /// - Ignores reactions from `blocked_pubkeys` and reactions targeting unrelated events/addresses.
 /// - Resolves each author's latest reaction polarity (deterministic tie-break by event ID).
 /// - Populates `user_reaction` and `user_reaction_event_id` for `active_pubkey` when provided.
-pub fn aggregate_reactions(
+pub fn aggregate_reactions<'a>(
     video_ref: &VideoRef,
-    events: &[Event],
+    events: impl IntoIterator<Item = &'a Event>,
     active_pubkey: Option<&str>,
     blocked_pubkeys: &HashSet<String>,
 ) -> ReactionSummary {
@@ -387,8 +387,13 @@ impl ReactionsStore {
     ) -> ReactionSummary {
         match self.buckets.get(&video_ref.canonical_key()) {
             Some(bucket) => {
-                let events: Vec<Event> = bucket.events_by_id.values().cloned().collect();
-                aggregate_reactions(video_ref, &events, active_pubkey, blocked_pubkeys)
+                // Borrow the stored events: this runs on every render of the player.
+                aggregate_reactions(
+                    video_ref,
+                    bucket.events_by_id.values(),
+                    active_pubkey,
+                    blocked_pubkeys,
+                )
             }
             None => ReactionSummary {
                 video_key: video_ref.canonical_key(),

@@ -100,9 +100,7 @@ impl NosTubeApp {
             Ok(plan) => {
                 let direct_url = plan.direct_url.clone();
                 self.save_current_history();
-                if let Some(old_frame) = self.current_frame.take() {
-                    self.stale_frames.push(old_frame);
-                }
+                self.clear_video_frame(cx);
                 self.eof_advanced = false;
                 self.last_video_load = Instant::now();
                 self.selected_video = None;

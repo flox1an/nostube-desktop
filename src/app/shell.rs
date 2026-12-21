@@ -87,6 +87,8 @@ impl NosTubeApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        // Cleared here; the video canvas republishes its bounds during prepaint.
+        self.video_viewport.set(None);
         self.profiles.begin_frame();
         self.images.begin_frame();
         // Drop evicted images and replaced video frames from the GPU sprite atlas before building the next tree.
@@ -473,7 +475,8 @@ impl NosTubeApp {
             .flex()
             .flex_col()
             .size_full()
-            .bg(rgb(BG_CANVAS))
+            // No background: the window root paints it, and the video layer behind this
+            // view must show through the video canvas.
             .text_color(rgb(TEXT_PRIMARY));
 
         if overlay_cinema {

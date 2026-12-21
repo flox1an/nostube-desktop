@@ -13,7 +13,74 @@ use crate::{
 };
 use gpui::{Context, Task};
 use nostr_sdk::prelude::{Event, Filter, Kind, PublicKey, SingleLetterTag};
-use std::{collections::BTreeSet, time::Duration};
+use std::{
+    collections::{BTreeSet, HashSet},
+    time::{Duration, Instant},
+};
+
+/// Minimum gap between two view reloads triggered by background sync. During an
+/// initial sync events arrive continuously; reloading at most once per second keeps
+/// the UI responsive instead of re-querying every 180 ms.
+const RELOAD_MIN_INTERVAL: Duration = Duration::from_secs(1);
+const RELOAD_DEBOUNCE: Duration = Duration::from_millis(180);
+
+/// What one burst of stored events touched, so only views that can show them reload.
+#[derive(Default)]
+struct ChangeBatch {
+    missed: bool,
+    kinds: BTreeSet<u16>,
+    authors: HashSet<String>,
+    /// Values of single-letter tags (`e`, `a`, `E`, `A`, ...): what the events point at.
+    refs: HashSet<String>,
+}
+
+impl ChangeBatch {
+    fn add(&mut self, event: &Event) {
+        self.kinds.insert(event.kind.as_u16());
+        self.authors.insert(event.pubkey.to_hex());
+        for tag in event.tags.iter() {
+            if let [name, value, ..] = tag.as_slice()
+                && name.len() == 1
+            {
+                self.refs.insert(value.clone());
+            }
+        }
+    }
+
+    fn has_kind(&self, list: &[u16]) -> bool {
+        self.missed || list.iter().any(|k| self.kinds.contains(k))
+    }
+
+    fn feed(&self) -> bool {
+        self.has_kind(&[5, 21, 22, 34235, 34236])
+    }
+
+    /// Own reactions, lists and deletions, or new videos from followed channels.
+    fn account(&self, owner: Option<&str>, followed: &[String]) -> bool {
+        if self.missed {
+            return true;
+        }
+        let own =
+            owner.is_some_and(|o| self.authors.contains(o)) && self.has_kind(&[5, 7, 10020, 30005]);
+        let followed_video = self.has_kind(&[21, 22, 34235, 34236])
+            && followed.iter().any(|pk| self.authors.contains(pk));
+        own || followed_video
+    }
+
+    /// Comments or reactions referencing the open video, or any deletion: a kind 5
+    /// that removes a comment points at the comment id, not at the video.
+    fn comments(&self, video_keys: &[String]) -> bool {
+        self.has_kind(&[5])
+            || (self.has_kind(&[1, 7, 1111]) && video_keys.iter().any(|k| self.refs.contains(k)))
+    }
+
+    /// Anything published by the open author page.
+    fn author(&self, author: Option<&str>) -> bool {
+        self.missed
+            || (self.has_kind(&[0, 5, 21, 22, 30005, 34235, 34236])
+                && author.is_some_and(|a| self.authors.contains(a)))
+    }
+}
 use tokio::sync::watch;
 
 #[derive(Default)]
@@ -35,21 +102,27 @@ impl NosTubeApp {
         let mut changes = db.changes.subscribe();
         self.runtime.spawn(sync::worker(db, rx));
         self.local.listener = Some(cx.spawn(async move |this, cx| {
+            let mut last_reload: Option<Instant> = None;
             loop {
                 let first = changes.recv().await;
                 if matches!(first, Err(tokio::sync::broadcast::error::RecvError::Closed)) {
                     break;
                 }
+                let throttle = last_reload
+                    .map(|at| RELOAD_MIN_INTERVAL.saturating_sub(at.elapsed()))
+                    .unwrap_or_default();
                 cx.background_executor()
-                    .timer(Duration::from_millis(180))
+                    .timer(RELOAD_DEBOUNCE.max(throttle))
                     .await;
-                let mut kinds = BTreeSet::new();
+                let mut batch = ChangeBatch {
+                    missed: first.is_err(),
+                    ..ChangeBatch::default()
+                };
                 let mut profiles = Vec::new();
-                let mut missed = first.is_err();
                 let mut next = first.ok();
                 loop {
                     if let Some(e) = next.take() {
-                        kinds.insert(e.kind.as_u16());
+                        batch.add(&e);
                         if e.kind == Kind::Metadata {
                             profiles.push(e);
                         }
@@ -57,32 +130,49 @@ impl NosTubeApp {
                     match changes.try_recv() {
                         Ok(e) => next = Some(e),
                         Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {
-                            missed = true
+                            batch.missed = true
                         }
                         Err(_) => break,
                     }
                 }
+                last_reload = Some(Instant::now());
                 if this
                     .update(cx, |app, cx| {
-                        let has = |list: &[u16]| missed || list.iter().any(|k| kinds.contains(k));
+                        let mut changed = false;
                         for profile in
                             nostr_feed::latest_profiles(profiles.iter().map(|e| &**e)).into_values()
                         {
                             app.remember_profile(profile);
+                            changed = true;
                         }
-                        if has(&[5, 21, 22, 34235, 34236]) {
+                        if batch.feed() {
                             app.read_local_feed(cx);
                         }
-                        if has(&[5, 7, 21, 22, 10020, 30005, 34235, 34236]) {
+                        let owner = app.session_state.scope.pubkey().map(str::to_string);
+                        if batch.account(owner.as_deref(), &app.community.follows.followed_pubkeys)
+                        {
                             app.read_local_account(cx);
                         }
-                        if has(&[1, 5, 7, 1111]) {
+                        let video_keys: Vec<String> = app
+                            .selected_video
+                            .as_ref()
+                            .map(|v| {
+                                let vref = v.video_ref();
+                                std::iter::once(v.id.clone())
+                                    .chain(vref.address())
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        if batch.comments(&video_keys) {
                             app.read_local_comments(cx);
                         }
-                        if has(&[0, 5, 21, 22, 30005, 34235, 34236]) {
+                        if batch.author(app.active_author_pubkey.as_deref()) {
                             app.read_local_author(cx);
                         }
-                        cx.notify();
+                        // The reads above notify when their results land.
+                        if changed {
+                            cx.notify();
+                        }
                     })
                     .is_err()
                 {
@@ -362,4 +452,51 @@ impl NosTubeApp {
 
 fn node_contains_id(node: &crate::community::comments::CommentNode, id: &str) -> bool {
     node.id == id || node.replies.iter().any(|r| node_contains_id(r, id))
+}
+
+#[cfg(test)]
+mod change_batch_tests {
+    use super::ChangeBatch;
+
+    fn batch(kinds: &[u16], authors: &[&str], refs: &[&str]) -> ChangeBatch {
+        ChangeBatch {
+            missed: false,
+            kinds: kinds.iter().copied().collect(),
+            authors: authors.iter().map(|s| s.to_string()).collect(),
+            refs: refs.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn unrelated_reactions_do_not_reload_comments_or_account() {
+        let b = batch(&[7], &["stranger"], &["other-video"]);
+        assert!(!b.comments(&["open-video".into()]));
+        assert!(!b.account(Some("me"), &["friend".into()]));
+        assert!(!b.feed());
+        assert!(!b.author(Some("creator")));
+    }
+
+    #[test]
+    fn relevant_events_trigger_matching_views() {
+        assert!(batch(&[1111], &["x"], &["open-video"]).comments(&["open-video".into()]));
+        assert!(batch(&[7], &["me"], &[]).account(Some("me"), &[]));
+        assert!(batch(&[34235], &["friend"], &[]).account(None, &["friend".into()]));
+        assert!(batch(&[21], &["creator"], &[]).author(Some("creator")));
+        assert!(batch(&[21], &["x"], &[]).feed());
+    }
+
+    #[test]
+    fn comment_deletions_reload_comments_without_referencing_the_video() {
+        let deletion = batch(&[5], &["commenter"], &["comment-id"]);
+        assert!(deletion.comments(&["open-video".into()]));
+    }
+
+    #[test]
+    fn lagged_receiver_reloads_everything() {
+        let b = ChangeBatch {
+            missed: true,
+            ..ChangeBatch::default()
+        };
+        assert!(b.feed() && b.account(None, &[]) && b.comments(&[]) && b.author(None));
+    }
 }

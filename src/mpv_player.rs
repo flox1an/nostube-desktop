@@ -165,14 +165,21 @@ fn oriented_dimensions(w: u32, h: u32, rotate_deg: u32) -> (u32, u32) {
 }
 
 /// Rotates a packed BGRA buffer clockwise by 0/90/180/270 degrees.
+#[cfg(test)]
 fn rotate_bgra(src: Vec<u8>, w: u32, h: u32, rotate_deg: u32) -> (Vec<u8>, u32, u32) {
+    rotate_bgra_from(&src, w, h, rotate_deg).unwrap_or((src, w, h))
+}
+
+/// Rotated copy of a borrowed BGRA buffer, or `None` when no rotation applies. Lets
+/// the render thread keep reusing its scratch buffer for rotated videos.
+fn rotate_bgra_from(src: &[u8], w: u32, h: u32, rotate_deg: u32) -> Option<(Vec<u8>, u32, u32)> {
     let w_usize = w as usize;
     let h_usize = h as usize;
     if rotate_deg == 0 || w_usize == 0 || h_usize == 0 {
-        return (src, w, h);
+        return None;
     }
     if src.len() != w_usize * h_usize * 4 {
-        return (src, w, h);
+        return None;
     }
 
     match rotate_deg {
@@ -188,7 +195,7 @@ fn rotate_bgra(src: Vec<u8>, w: u32, h: u32, rotate_deg: u32) -> (Vec<u8>, u32, 
                     dst[d..d + 4].copy_from_slice(&src[s..s + 4]);
                 }
             }
-            (dst, h, w)
+            Some((dst, h, w))
         }
         180 => {
             let mut dst = vec![0u8; src.len()];
@@ -198,7 +205,7 @@ fn rotate_bgra(src: Vec<u8>, w: u32, h: u32, rotate_deg: u32) -> (Vec<u8>, u32, 
                 let d = (total_px - 1 - i) * 4;
                 dst[d..d + 4].copy_from_slice(&src[s..s + 4]);
             }
-            (dst, w, h)
+            Some((dst, w, h))
         }
         270 => {
             let mut dst = vec![0u8; src.len()];
@@ -213,9 +220,9 @@ fn rotate_bgra(src: Vec<u8>, w: u32, h: u32, rotate_deg: u32) -> (Vec<u8>, u32, 
                     dst[d..d + 4].copy_from_slice(&src[s..s + 4]);
                 }
             }
-            (dst, h, w)
+            Some((dst, h, w))
         }
-        _ => (src, w, h),
+        _ => None,
     }
 }
 
@@ -618,6 +625,8 @@ fn render_loop(
     video_rotate: Arc<AtomicU32>,
 ) {
     let ctx = render_ctx.0;
+    // Reused render target for rotated videos (their output is a fresh rotated copy).
+    let mut scratch: Vec<u8> = Vec::new();
 
     while !shutdown.load(Ordering::Acquire) {
         // Wait for update callback signal or 100ms timeout to check shutdown flag.
@@ -650,7 +659,17 @@ fn render_loop(
         let mut size: [c_int; 2] = [width as c_int, height as c_int];
         let format = c"bgr0";
         let mut stride: usize = (width as usize) * 4;
-        let mut buf = vec![0u8; stride * (height as usize)];
+        let len = stride * (height as usize);
+        let rot = video_rotate.load(Ordering::Relaxed);
+        // Unrotated frames are handed to the UI as-is, so they need their own buffer;
+        // rotated frames render into the reused scratch buffer instead.
+        let mut buf = if rot == 0 {
+            vec![0u8; len]
+        } else {
+            let mut reused = std::mem::take(&mut scratch);
+            reused.resize(len, 0);
+            reused
+        };
 
         let mut params = [
             MpvRenderParam {
@@ -683,8 +702,13 @@ fn render_loop(
             for px in buf.as_chunks_mut::<4>().0 {
                 px[3] = 255;
             }
-            let rot = video_rotate.load(Ordering::Relaxed);
-            let (final_buf, out_w, out_h) = rotate_bgra(buf, width, height, rot);
+            let (final_buf, out_w, out_h) = match rotate_bgra_from(&buf, width, height, rot) {
+                Some(rotated) => {
+                    scratch = buf;
+                    rotated
+                }
+                None => (buf, width, height),
+            };
             latest_frame.publish(VideoFrame {
                 width: out_w,
                 height: out_h,

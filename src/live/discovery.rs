@@ -174,11 +174,12 @@ impl LiveDiscoveryState {
         let mut groups = LiveDiscoveryGroups::default();
 
         for stored in self.streams.values() {
-            let mut stream = stored.clone();
-            stream.status = effective_status(&stream.raw_status, stream.updated_at, now_secs);
-            if !is_live_stream_allowed(&stream, policy, mutes, ModerationSurface::Feed) {
+            // Moderation does not depend on the status: filter before cloning.
+            if !is_live_stream_allowed(stored, policy, mutes, ModerationSurface::Feed) {
                 continue;
             }
+            let mut stream = stored.clone();
+            stream.status = effective_status(&stream.raw_status, stream.updated_at, now_secs);
             match stream.status {
                 LiveStreamStatus::Live | LiveStreamStatus::Stale => groups.live_now.push(stream),
                 LiveStreamStatus::Planned => groups.planned.push(stream),

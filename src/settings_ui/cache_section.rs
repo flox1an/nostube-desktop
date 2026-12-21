@@ -20,7 +20,8 @@ pub(super) fn render_cache(
     let max_cache_mb = settings.max_cache_size_mb;
     let max_cache_bytes = settings.max_cache_size_bytes();
     let cache = media_cache::MediaCache::global();
-    let stats = cache.stats();
+    settings_win.refresh_cache_stats(false, cx);
+    let stats = settings_win.cache_stats.unwrap_or_default();
     let total_bytes = stats.total_bytes();
     let blossom_ratio = if max_cache_bytes > 0 {
         stats.blossom.bytes as f32 / max_cache_bytes as f32
@@ -91,14 +92,27 @@ pub(super) fn render_cache(
                     let limit_bytes = app.settings.max_cache_size_bytes();
                     let cache = media_cache::MediaCache::global();
                     cache.set_max_size_bytes(limit_bytes);
-                    let summary = cache.enforce_max_size();
-                    if summary.removed_files > 0 {
-                        let lang = app.settings.language;
-                        let files = summary.removed_files.to_string();
-                        let freed = media_cache::format_bytes(summary.freed_bytes);
-                        app.set_notice(tf(lang, "notice.cache_cleaned", &[&files, &freed]), cx);
-                    }
+                    let lang = app.settings.language;
+                    // The LRU walk touches every cached file: run it off the UI thread.
+                    let task = cx
+                        .background_executor()
+                        .spawn(async move { media_cache::MediaCache::global().enforce_max_size() });
+                    cx.spawn(async move |app, cx| {
+                        let summary = task.await;
+                        if summary.removed_files > 0 {
+                            let files = summary.removed_files.to_string();
+                            let freed = media_cache::format_bytes(summary.freed_bytes);
+                            let _ = app.update(cx, |app, cx| {
+                                app.set_notice(
+                                    tf(lang, "notice.cache_cleaned", &[&files, &freed]),
+                                    cx,
+                                );
+                            });
+                        }
+                    })
+                    .detach();
                 });
+                this.refresh_cache_stats(true, cx);
                 cx.notify();
             })),
         })
@@ -332,6 +346,7 @@ pub(super) fn render_cache(
                         }
                     }
                 });
+                this.refresh_cache_stats(true, cx);
                 cx.notify();
             }),
         ))

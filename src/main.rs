@@ -19,6 +19,7 @@ mod mpv_player;
 mod nip46;
 mod nostr_feed;
 mod paths;
+mod persist;
 mod profiles;
 mod settings;
 mod settings_ui;
@@ -101,6 +102,8 @@ const SPEED_STEPS: &[f64] = &[1.0, 1.25, 1.5, 2.0, 0.5];
 
 // Re-exported from `ui_controls` so the app shares a single palette source of truth.
 const BG_CANVAS: u32 = 0x000000;
+/// Frame colour around the Shorts player.
+const SHORTS_FRAME_BG: u32 = 0x07070b;
 const BG_CHROME: u32 = 0x121218;
 const BG_SIDEBAR: u32 = 0x13131a;
 const BG_TRANSPORT: u32 = 0x14141b;
@@ -200,7 +203,13 @@ pub(crate) struct NosTubeApp {
     login_cancel: Option<Arc<AtomicBool>>,
     // Playback state
     selected_video: Option<VideoItem>,
-    current_frame: Option<Arc<RenderImage>>,
+    /// Video frames are painted by this sibling layer behind the app (see `video_layer`).
+    video_layer: gpui::Entity<app::video_layer::VideoLayer>,
+    /// Bounds of the on-screen video canvas, published during prepaint for the layer.
+    video_viewport: app::video_layer::SharedViewport,
+    /// Whether the layer holds a frame for the current video (poster/buffering UI).
+    has_video_frame: bool,
+    /// Evicted thumbnails to release from the GPU atlas on the next render.
     stale_frames: Vec<Arc<RenderImage>>,
     playback: PlaybackState,
     eof_advanced: bool,
@@ -295,6 +304,11 @@ impl NosTubeApp {
             }
         };
         let initial_state = player.state();
+        let video_viewport: app::video_layer::SharedViewport = Rc::new(Cell::new(None));
+        let video_layer = {
+            let viewport = video_viewport.clone();
+            cx.new(|_| app::video_layer::VideoLayer::new(viewport))
+        };
         let (image_result_tx, image_result_rx) = mpsc::unbounded_channel();
 
         let mut app = Self {
@@ -364,7 +378,9 @@ impl NosTubeApp {
             login_generation: 0,
             login_cancel: None,
             selected_video: None,
-            current_frame: None,
+            video_layer,
+            video_viewport,
+            has_video_frame: false,
             stale_frames: Vec::new(),
             playback: initial_state,
             eof_advanced: false,
@@ -482,6 +498,7 @@ impl NosTubeApp {
 
 impl Render for NosTubeApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        app::render_stats::tick("NosTubeApp");
         self.render_app_shell(window, cx)
     }
 }
@@ -544,6 +561,8 @@ fn main() {
     });
     app.run(move |cx: &mut App| {
         cx.on_action(|_: &QuitApp, cx| cx.quit());
+        // State files are written on a background thread; finish them before exiting.
+        cx.on_app_quit(|_| async { persist::flush() }).detach();
         cx.bind_keys([
             KeyBinding::new("cmd-,", OpenSettings, None),
             KeyBinding::new("cmd-.", OpenSettings, None),
@@ -608,7 +627,11 @@ fn main() {
         let runtime = runtime.clone();
         let pending_for_window = pending_for_app.clone();
         cx.open_window(options, move |window, cx| {
-            cx.new(|cx| NosTubeApp::new(runtime, player, settings, pending_for_window, window, cx))
+            let app = cx.new(|cx| {
+                NosTubeApp::new(runtime, player, settings, pending_for_window, window, cx)
+            });
+            let layer = app.read(cx).video_layer.clone();
+            cx.new(|_| app::video_layer::AppWindowRoot::new(app, layer))
         })
         .detach_and_log_err(cx);
 

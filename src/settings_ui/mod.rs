@@ -55,6 +55,13 @@ pub(crate) struct SettingsWindow {
     pub(super) scroll_handle: ScrollHandle,
     pub(super) relay_stats: Option<crate::local_relay::RelayStats>,
     pub(super) relay_stats_loading: bool,
+    /// Last measured media-cache usage; measured on a background thread because it
+    /// walks the whole cache tree.
+    pub(super) cache_stats: Option<crate::media_cache::CacheStats>,
+    cache_stats_at: Option<std::time::Instant>,
+    cache_stats_loading: bool,
+    /// A forced refresh arrived while a measurement was running: measure again after it.
+    cache_stats_rerun: bool,
 }
 
 impl SettingsWindow {
@@ -98,6 +105,10 @@ impl SettingsWindow {
             scroll_handle: ScrollHandle::new(),
             relay_stats: None,
             relay_stats_loading: false,
+            cache_stats: None,
+            cache_stats_at: None,
+            cache_stats_loading: false,
+            cache_stats_rerun: false,
         };
         this.refresh_relay_stats(cx);
         // Re-render while a text input is focused so its caret blinks.
@@ -202,6 +213,37 @@ impl SettingsWindow {
             let _ = this.update(cx, |this, cx| {
                 this.relay_stats = stats;
                 this.relay_stats_loading = false;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Re-measures media-cache usage in the background when the last value is older
+    /// than a few seconds (or `force`). Safe to call from `render`: it never blocks.
+    pub(super) fn refresh_cache_stats(&mut self, force: bool, cx: &mut Context<Self>) {
+        const MAX_AGE: std::time::Duration = std::time::Duration::from_secs(3);
+        if self.cache_stats_loading {
+            self.cache_stats_rerun |= force;
+            return;
+        }
+        let fresh = self.cache_stats_at.is_some_and(|at| at.elapsed() < MAX_AGE);
+        if fresh && !force {
+            return;
+        }
+        self.cache_stats_loading = true;
+        let task = cx
+            .background_executor()
+            .spawn(async { crate::media_cache::MediaCache::global().stats() });
+        cx.spawn(async move |this, cx| {
+            let stats = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.cache_stats = Some(stats);
+                this.cache_stats_at = Some(std::time::Instant::now());
+                this.cache_stats_loading = false;
+                if std::mem::take(&mut this.cache_stats_rerun) {
+                    this.refresh_cache_stats(true, cx);
+                }
                 cx.notify();
             });
         })

@@ -1,8 +1,8 @@
 use std::sync::{OnceLock, RwLock};
-use std::time::Duration;
 
 mod author;
 mod event_parser;
+pub(crate) mod pool;
 mod search;
 mod types;
 mod url_media;
@@ -74,7 +74,6 @@ pub fn set_image_proxy_url(raw: &str) {
 }
 
 pub(super) const METADATA_RELAY: &str = "wss://purplepag.es";
-pub(super) const SEARCH_AUTHOR_METADATA_TIMEOUT: Duration = Duration::from_millis(1500);
 pub(super) const KIND_PLAYLIST: u16 = 30005;
 pub(super) const KIND_RELAY_LIST: u16 = 10002;
 

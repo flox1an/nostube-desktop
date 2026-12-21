@@ -4,6 +4,13 @@ use std::cell::RefCell;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_keys_without_local_profile_go_to_relays() {
+        let keys = vec!["a".to_string(), "b".to_string(), "c".to_string()];
+        let stored = ["b".to_string()].into_iter().collect();
+        assert_eq!(network_profile_keys(&keys, &stored), vec!["a", "c"]);
+    }
     #[test]
     fn profile_labels_keep_handle_and_hide_legacy_keys() {
         let key = "abcdef01".repeat(8);
@@ -213,6 +220,17 @@ fn labels(
     )
 }
 
+/// Keys that still need a relay query: those without a locally stored profile.
+fn network_profile_keys(
+    keys: &[String],
+    stored: &std::collections::HashSet<String>,
+) -> Vec<String> {
+    keys.iter()
+        .filter(|k| !stored.contains(k.as_str()))
+        .cloned()
+        .collect()
+}
+
 /// Name for an author without a usable profile name: the shortened npub
 /// (`npub1abcd…wxyz`), or a localized "Unknown" when `key` is not a valid pubkey.
 fn unknown_label(key: &str, lang: Language) -> String {
@@ -277,34 +295,45 @@ impl NosTubeApp {
             .relay_plan(&self.settings.relays)
             .read_relays;
         let ticket = self.session_state.current_ticket();
-        let local_keys = keys.clone();
-        let local = self.runtime.spawn(async move {
+        // Local store first; only keys it has no profile for go to the relays, instead of
+        // querying the network for every key in parallel. A stored profile is refreshed
+        // from the relays when its author page is opened.
+        let task = self.runtime.spawn(async move {
             use nostr::prelude::{Filter, Kind, PublicKey};
-            let authors = local_keys
-                .iter()
-                .filter_map(|k| PublicKey::from_hex(k).ok());
+            let authors = keys.iter().filter_map(|k| PublicKey::from_hex(k).ok());
             let events =
                 crate::local_relay::cached(Filter::new().kind(Kind::Metadata).authors(authors))
                     .await;
-            nostr_feed::latest_profiles(events.iter())
+            let stored: std::collections::HashSet<String> =
+                events.iter().map(|e| e.pubkey.to_hex()).collect();
+            let local = nostr_feed::latest_profiles(events.iter());
+            let missing = network_profile_keys(&keys, &stored);
+            (local, missing)
         });
-        let task = self
-            .runtime
-            .spawn(async move { nostr_feed::fetch_profiles(&keys, relays).await });
         cx.spawn(async move |this, cx| {
-            if let Ok(found) = local.await
-                && !found.is_empty()
-            {
+            let Ok((local, missing)) = task.await else {
+                return;
+            };
+            if !local.is_empty() {
                 let _ = this.update(cx, |app, cx| {
                     if app.session_state.is_current(&ticket) {
-                        for profile in found.into_values() {
+                        for profile in local.into_values() {
                             app.remember_profile(profile);
                         }
                         cx.notify();
                     }
                 });
             }
-            let result = task.await;
+            let result = if missing.is_empty() {
+                Ok(Default::default())
+            } else {
+                let Ok(runtime) = this.read_with(cx, |app, _| app.runtime.clone()) else {
+                    return;
+                };
+                runtime
+                    .spawn(async move { nostr_feed::fetch_profiles(&missing, relays).await })
+                    .await
+            };
             let _ = this.update(cx, |this, cx| {
                 this.profiles.loading = false;
                 if this.session_state.is_current(&ticket)

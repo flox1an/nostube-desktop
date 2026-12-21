@@ -10,8 +10,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
 use crate::media_cache::{
-    CacheTarget, MediaCache, MediaKind, format_bytes, hex_encode, resolve_extension,
-    video_http_client,
+    CacheTarget, MediaCache, MediaKind, hex_encode, resolve_extension, video_http_client,
 };
 
 use super::range_set::Segment;
@@ -656,14 +655,11 @@ pub(super) async fn maybe_finalize(session: &ProxySession, cache: &MediaCache) {
         inner.part_file = None;
     }
 
-    let summary = cache.evict_if_needed(Some(&final_path));
-    if summary.removed_files > 0 {
-        eprintln!(
-            "[video_proxy] evicted {} old file(s), freed {}",
-            summary.removed_files,
-            format_bytes(summary.freed_bytes)
-        );
-    }
+    let size = tokio::fs::metadata(&final_path)
+        .await
+        .map(|m| m.len())
+        .unwrap_or(0);
+    cache.note_stored(&final_path, size).await;
 }
 
 pub(super) fn is_benign_disconnect_msg(msg: &str) -> bool {

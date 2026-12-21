@@ -21,14 +21,23 @@ impl NosTubeApp {
                     }
 
                     if this.selected_video.is_some() || this.is_live_mode() {
-                        if let Some(frame) = this.player.take_latest_frame()
+                        // Only convert/upload frames while the video canvas is on screen.
+                        // The player keeps the newest frame in its slot, so coming back
+                        // to the player shows the current picture right away.
+                        // A frame only repaints the video layer, not the app view.
+                        if this.video_canvas_visible()
+                            && let Some(frame) = this.player.take_latest_frame()
                             && let Some(new_img) =
                                 bgra_to_render_image(frame.width, frame.height, frame.bgra)
                         {
-                            if let Some(old) = this.current_frame.replace(new_img) {
-                                this.stale_frames.push(old);
+                            this.video_layer.update(cx, |layer, cx| {
+                                layer.set_frame(new_img);
+                                cx.notify();
+                            });
+                            if !this.has_video_frame {
+                                this.has_video_frame = true;
+                                changed = true;
                             }
-                            changed = true;
                         }
 
                         let new_state = this.player.state();

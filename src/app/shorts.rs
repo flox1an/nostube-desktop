@@ -421,7 +421,6 @@ impl NosTubeApp {
             .justify_center()
             .pt(px(TOP_INSET))
             .overflow_hidden()
-            .bg(rgb(BG_CANVAS))
             .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
                 let delta_y = event.delta.pixel_delta(px(20.0)).y.as_f32();
                 if delta_y.abs() < 1.0
@@ -441,7 +440,7 @@ impl NosTubeApp {
                     .flex()
                     .rounded_xl()
                     .overflow_hidden()
-                    .bg(rgb(0x07070b))
+                    .when(!self.has_video_frame, |el| el.bg(rgb(SHORTS_FRAME_BG)))
                     .border_1()
                     .border_color(rgb(BORDER_SUBTLE))
                     .child(self.render_video_canvas_with_poster(Some((frame_w, frame_h)), cx))

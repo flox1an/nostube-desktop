@@ -598,8 +598,20 @@ pub(crate) fn adhoc_video_from_url(raw_url: String) -> VideoItem {
     }
 }
 
+/// Whether a position change is visible: the displayed second changed, or the
+/// scrubber moved about a pixel (assuming ~800 px), bounded to 1–10 repaints/second.
+/// Re-rendering the whole UI for every 50 ms tick was the main idle playback cost.
+pub(crate) fn position_change_visible(old: f64, new: f64, duration: f64) -> bool {
+    let step = if duration.is_finite() && duration > 0.0 {
+        (duration / 800.0).clamp(0.1, 1.0)
+    } else {
+        1.0
+    };
+    old.floor() != new.floor() || (old - new).abs() >= step
+}
+
 pub(crate) fn playback_state_changed(old: &PlaybackState, new: &PlaybackState) -> bool {
-    (old.position - new.position).abs() >= 0.05
+    position_change_visible(old.position, new.position, new.duration)
         || (old.duration - new.duration).abs() >= 0.05
         || old.paused != new.paused
         || old.buffering != new.buffering
@@ -653,4 +665,28 @@ pub(crate) fn render_avatar(
                 .into_any_element()
         })
         .into_any_element()
+}
+
+#[cfg(test)]
+mod position_repaint_tests {
+    use super::position_change_visible;
+
+    #[test]
+    fn repaints_on_second_boundary() {
+        assert!(position_change_visible(9.98, 10.01, 600.0));
+        assert!(!position_change_visible(10.01, 10.4, 600.0));
+    }
+
+    #[test]
+    fn short_videos_repaint_up_to_ten_times_per_second() {
+        // 15 s short: step clamps to 0.1 s.
+        assert!(!position_change_visible(3.0, 3.05, 15.0));
+        assert!(position_change_visible(3.0, 3.1, 15.0));
+    }
+
+    #[test]
+    fn seeks_and_unknown_duration() {
+        assert!(position_change_visible(120.0, 30.0, 600.0));
+        assert!(!position_change_visible(1.2, 1.5, 0.0));
+    }
 }

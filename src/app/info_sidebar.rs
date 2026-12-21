@@ -76,8 +76,11 @@ impl NosTubeApp {
                 .map(|warning| tf(lang, "info.warning_suffix", &[&warning]))
                 .unwrap_or_default();
 
+            // Rows are only built for the tab that shows them.
             let mut related_rows = Vec::new();
-            if self.related_for_video_id.as_deref() == Some(video.id.as_str()) {
+            if self.right_sidebar_tab == RightSidebarTab::Related
+                && self.related_for_video_id.as_deref() == Some(video.id.as_str())
+            {
                 let queue = ActiveQueue::Related {
                     videos: self.related_videos.clone(),
                 };
@@ -137,8 +140,17 @@ impl NosTubeApp {
             let can_open_creator = is_real_author_pubkey(&video.pubkey);
             let creator_pubkey = video.pubkey.clone();
 
-            let mut mirror_rows = Vec::with_capacity(video.video_urls.len());
-            for (idx, url) in video.video_urls.iter().enumerate() {
+            let info_tab_visible = !matches!(
+                self.right_sidebar_tab,
+                RightSidebarTab::Comments | RightSidebarTab::Related
+            );
+            let mirror_urls: &[String] = if info_tab_visible {
+                &video.video_urls
+            } else {
+                &[]
+            };
+            let mut mirror_rows = Vec::with_capacity(mirror_urls.len());
+            for (idx, url) in mirror_urls.iter().enumerate() {
                 let is_active = state.current_url.as_deref() == Some(url.as_str())
                     || state.current_url.as_deref().is_some_and(|cur| {
                         self.video_proxy

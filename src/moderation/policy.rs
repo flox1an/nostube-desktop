@@ -68,8 +68,11 @@ fn normalize_tag(value: &str) -> String {
     value.trim().trim_start_matches('#').to_lowercase()
 }
 
+/// O(1) lookup. All moderation sets hold normalized entries (presets normalize on
+/// parse/deserialize, reports and reveals normalize on insert), so a plain
+/// `contains` on the normalized target is enough — no per-entry scan.
 fn set_contains_normalized(set: &HashSet<String>, target: &str) -> bool {
-    set.contains(target) || set.iter().any(|entry| normalize_id(entry) == target)
+    set.contains(target)
 }
 
 impl ModerationPolicy {
@@ -150,8 +153,7 @@ impl ModerationPolicy {
                 return Some(format!("NSFW tag: {tag}"));
             }
             if let Some(preset) = &self.preset
-                && (preset.nsfw_tags.contains(&tag)
-                    || preset.nsfw_tags.iter().any(|t| normalize_tag(t) == tag))
+                && preset.nsfw_tags.contains(&tag)
             {
                 return Some(format!("NSFW tag: {tag}"));
             }
@@ -160,8 +162,13 @@ impl ModerationPolicy {
         None
     }
 
-    fn apply_nsfw_filter(&self, reason: String, is_revealed: bool) -> ModerationDecision {
-        match self.nsfw_filter {
+    fn apply_nsfw_filter(
+        &self,
+        filter: NsfwFilter,
+        reason: String,
+        is_revealed: bool,
+    ) -> ModerationDecision {
+        match filter {
             NsfwFilter::Hide => ModerationDecision::Hide { reason },
             NsfwFilter::Warning => {
                 if is_revealed {
@@ -183,7 +190,18 @@ impl ModerationPolicy {
     pub fn evaluate_video(
         &self,
         input: &VideoModerationInput<'_>,
+        surface: ModerationSurface,
+    ) -> ModerationDecision {
+        self.evaluate_video_with_filter(input, surface, self.nsfw_filter)
+    }
+
+    /// Like [`Self::evaluate_video`] but with an explicit NSFW filter, so callers that
+    /// hold the filter in settings do not need to clone the whole policy.
+    pub fn evaluate_video_with_filter(
+        &self,
+        input: &VideoModerationInput<'_>,
         _surface: ModerationSurface,
+        nsfw_filter: NsfwFilter,
     ) -> ModerationDecision {
         if let Some(reason) = self.blocked_pubkey_reason(input.pubkey) {
             return ModerationDecision::Block {
@@ -198,12 +216,21 @@ impl ModerationPolicy {
         if let Some(reason) = self.nsfw_reason(input) {
             let revealed =
                 set_contains_normalized(&self.revealed_video_ids, &normalize_id(input.event_id));
-            return self.apply_nsfw_filter(reason, revealed);
+            return self.apply_nsfw_filter(nsfw_filter, reason, revealed);
         }
         ModerationDecision::Allow
     }
 
     pub fn evaluate_author(&self, pubkey: &str) -> ModerationDecision {
+        self.evaluate_author_with_filter(pubkey, self.nsfw_filter)
+    }
+
+    /// Like [`Self::evaluate_author`] but with an explicit NSFW filter.
+    pub fn evaluate_author_with_filter(
+        &self,
+        pubkey: &str,
+        nsfw_filter: NsfwFilter,
+    ) -> ModerationDecision {
         if let Some(reason) = self.blocked_pubkey_reason(pubkey) {
             return ModerationDecision::Block {
                 reason: reason.to_string(),
@@ -214,6 +241,7 @@ impl ModerationPolicy {
             if !normalized.is_empty() && set_contains_normalized(&preset.nsfw_pubkeys, &normalized)
             {
                 return self.apply_nsfw_filter(
+                    nsfw_filter,
                     "Author marked as NSFW by moderation preset".to_string(),
                     false,
                 );

@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use nostr_sdk::prelude::{
-    Client, Event, EventId, Filter, FromBech32, Kind, Metadata, Nip19, PublicKey, ToBech32,
+    Event, EventId, Filter, FromBech32, Kind, Metadata, Nip19, PublicKey, ToBech32,
 };
 
 use super::event_parser::{
@@ -42,7 +42,7 @@ pub async fn fetch_video_by_nip19(input: &str) -> Result<VideoItem> {
         _ => bail!("unsupported NIP-19 entity; expected nevent1 or naddr1"),
     };
 
-    let client = Client::default();
+    let client = super::pool::ScopedClient::new();
     let mut seen_relays = HashSet::new();
     let mut added_any = false;
 
@@ -60,7 +60,7 @@ pub async fn fetch_video_by_nip19(input: &str) -> Result<VideoItem> {
         bail!("failed to add any relays for NIP-19 lookup");
     }
 
-    client.connect().and_wait(Duration::from_secs(4)).await;
+    client.connect_and_wait(Duration::from_secs(4)).await;
 
     let events = match client
         .fetch_events(filter)
@@ -105,7 +105,7 @@ pub async fn fetch_profile_brief(pubkey: &str, extra_relays: &[String]) -> Resul
         ..AuthorProfile::default()
     };
 
-    let client = Client::default();
+    let client = super::pool::ScopedClient::new();
     let mut seen = HashSet::new();
     let mut relays_added = false;
 
@@ -124,7 +124,7 @@ pub async fn fetch_profile_brief(pubkey: &str, extra_relays: &[String]) -> Resul
         bail!("failed to add any relays for profile lookup");
     }
 
-    client.connect().and_wait(Duration::from_secs(3)).await;
+    client.connect_and_wait(Duration::from_secs(3)).await;
 
     let filter = Filter::new().kind(Kind::Metadata).author(pk);
     if let Ok(events) = client
@@ -175,7 +175,7 @@ pub async fn fetch_author_catalog(
     let pubkey = pk.to_hex();
     let npub = pk.to_bech32().unwrap_or_default();
 
-    let client = Client::default();
+    let client = super::pool::ScopedClient::new();
     let mut seen_relays = HashSet::new();
     let mut relays_used = Vec::new();
 
@@ -216,7 +216,7 @@ pub async fn fetch_author_catalog(
         bail!("failed to add any relays for author catalog lookup");
     }
 
-    client.connect().and_wait(Duration::from_secs(4)).await;
+    client.connect_and_wait(Duration::from_secs(4)).await;
 
     let mut profile = AuthorProfile {
         pubkey: pubkey.clone(),
@@ -275,7 +275,7 @@ pub async fn fetch_author_catalog(
         }
     }
     if added_extra {
-        client.connect().and_wait(Duration::from_secs(4)).await;
+        client.connect_and_wait(Duration::from_secs(4)).await;
     }
 
     // Main fetch: horizontal videos, vertical shorts, and NIP-51 playlists.
@@ -468,7 +468,7 @@ pub async fn fetch_playlist_videos(
         return Ok(Vec::new());
     }
 
-    let client = Client::default();
+    let client = super::pool::ScopedClient::new();
     let mut seen_relays = HashSet::new();
     let mut added_any = false;
     for relay in DEFAULT_RELAYS
@@ -489,7 +489,7 @@ pub async fn fetch_playlist_videos(
         bail!("failed to add any relays for playlist lookup");
     }
 
-    client.connect().and_wait(Duration::from_secs(4)).await;
+    client.connect_and_wait(Duration::from_secs(4)).await;
 
     let events = match client
         .fetch_events(filters)
@@ -612,7 +612,10 @@ fn non_empty_trimmed_owned(opt: Option<String>) -> Option<String> {
     })
 }
 
-pub(super) async fn populate_author_names(client: &Client, items: &mut [VideoItem]) {
+pub(super) async fn populate_author_names(
+    client: &super::pool::ScopedClient,
+    items: &mut [VideoItem],
+) {
     let mut seen = HashSet::new();
     let mut authors = Vec::new();
     for item in items.iter() {
@@ -627,7 +630,7 @@ pub(super) async fn populate_author_names(client: &Client, items: &mut [VideoIte
         return;
     }
     let _ = client.add_relay(METADATA_RELAY).await;
-    client.connect().and_wait(Duration::from_secs(2)).await;
+    client.connect_and_wait(Duration::from_secs(2)).await;
     let profiles = query_profiles(client, authors).await;
     for item in items {
         if let Some(profile) = profiles.get(&item.pubkey) {
@@ -651,19 +654,19 @@ pub async fn fetch_profiles(
     if authors.is_empty() {
         return HashMap::new();
     }
-    let client = Client::default();
+    let client = super::pool::ScopedClient::new();
     let _ = client.add_relay(METADATA_RELAY).await;
     for relay in relays {
         let _ = client.add_relay(relay).await;
     }
-    client.connect().and_wait(Duration::from_secs(2)).await;
+    client.connect_and_wait(Duration::from_secs(2)).await;
     let profiles = query_profiles(&client, authors).await;
     client.disconnect().await;
     profiles
 }
 
 async fn query_profiles(
-    client: &Client,
+    client: &super::pool::ScopedClient,
     authors: Vec<PublicKey>,
 ) -> HashMap<String, std::sync::Arc<AuthorProfile>> {
     let filter = Filter::new().kind(Kind::Metadata).authors(authors);

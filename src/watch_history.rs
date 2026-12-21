@@ -62,8 +62,12 @@ impl WatchHistory {
         Self::load_from(&Self::history_path())
     }
 
+    /// Serializes on the caller's thread and writes the file on the background
+    /// persist writer, so playback progress saves never block the UI thread.
     pub fn save(&self) -> Result<()> {
-        self.save_to(&Self::history_path())
+        let json = serde_json::to_vec(self)?;
+        crate::persist::write_in_background(Self::history_path(), json);
+        Ok(())
     }
 
     pub fn history_path() -> PathBuf {
@@ -77,31 +81,15 @@ impl WatchHistory {
             .unwrap_or_default()
     }
 
+    #[cfg(test)]
     pub fn save_to(&self, path: &Path) -> Result<()> {
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
         {
             fs::create_dir_all(parent)?;
         }
-        let json = serde_json::to_string_pretty(self)?;
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|duration| duration.as_nanos())
-            .unwrap_or(0);
-        let file_name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("history.json");
-        let tmp_path =
-            path.with_file_name(format!(".{file_name}.{}.{nanos}.tmp", std::process::id()));
-        if let Err(err) = fs::write(&tmp_path, json) {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(err.into());
-        }
-        if let Err(err) = fs::rename(&tmp_path, path) {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(err.into());
-        }
+        let json = serde_json::to_vec(self)?;
+        crate::persist::write_atomic(path, &json)?;
         Ok(())
     }
 

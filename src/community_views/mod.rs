@@ -253,8 +253,7 @@ impl NosTubeApp {
                     };
             }
         }
-        let mut policy = self.community.moderation_policy.clone();
-        policy.nsfw_filter = self.settings.nsfw_filter;
+        let policy = &self.community.moderation_policy;
         self.videos.retain(|video| {
             let input = VideoModerationInput {
                 event_id: &video.id,
@@ -341,8 +340,8 @@ impl NosTubeApp {
         if self.is_muted_video(video) {
             return false;
         }
-        let mut policy = self.community.moderation_policy.clone();
-        policy.nsfw_filter = self.settings.nsfw_filter;
+        let policy = &self.community.moderation_policy;
+        let nsfw_filter = self.settings.nsfw_filter;
         let input = VideoModerationInput {
             event_id: &video.id,
             pubkey: &video.pubkey,
@@ -351,7 +350,7 @@ impl NosTubeApp {
             alias_ids: &video.alias_ids,
         };
         !matches!(
-            policy.evaluate_video(&input, ModerationSurface::Feed),
+            policy.evaluate_video_with_filter(&input, ModerationSurface::Feed, nsfw_filter),
             ModerationDecision::Block { .. } | ModerationDecision::Hide { .. }
         )
     }
@@ -359,8 +358,8 @@ impl NosTubeApp {
     /// Returns the NSFW warning reason for `video` from `content_warning`, the active
     /// moderation preset (`nsfw_pubkeys`, `nsfw_event_ids`, `nsfw_tags`), or default NSFW tags.
     pub(crate) fn video_nsfw_warning(&self, video: &VideoItem) -> Option<String> {
-        let mut policy = self.community.moderation_policy.clone();
-        policy.nsfw_filter = self.settings.nsfw_filter;
+        let policy = &self.community.moderation_policy;
+        let nsfw_filter = self.settings.nsfw_filter;
         let input = VideoModerationInput {
             event_id: &video.id,
             pubkey: &video.pubkey,
@@ -368,7 +367,7 @@ impl NosTubeApp {
             content_warning: video.content_warning.as_deref(),
             alias_ids: &video.alias_ids,
         };
-        match policy.evaluate_video(&input, ModerationSurface::Feed) {
+        match policy.evaluate_video_with_filter(&input, ModerationSurface::Feed, nsfw_filter) {
             ModerationDecision::Warn { reason } | ModerationDecision::Hide { reason } => {
                 Some(reason)
             }
@@ -378,10 +377,10 @@ impl NosTubeApp {
 
     /// Whether `pubkey` is marked as NSFW by the active moderation preset.
     pub(crate) fn is_author_nsfw(&self, pubkey: &str) -> bool {
-        let mut policy = self.community.moderation_policy.clone();
-        policy.nsfw_filter = self.settings.nsfw_filter;
         matches!(
-            policy.evaluate_author(pubkey),
+            self.community
+                .moderation_policy
+                .evaluate_author_with_filter(pubkey, self.settings.nsfw_filter),
             ModerationDecision::Warn { .. } | ModerationDecision::Hide { .. }
         )
     }

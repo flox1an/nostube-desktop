@@ -3,7 +3,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use nostr_sdk::prelude::{Client, Event, Filter, Kind, Timestamp};
+use nostr_sdk::prelude::{Event, Filter, Kind, Timestamp};
 
 use super::author::populate_author_names;
 use super::event_parser::{insert_deduped_video, parse_video_event};
@@ -16,7 +16,7 @@ use super::url_media::{
     is_hls_media, is_http_url, is_youtube_url, normalize_blossom_servers, normalize_published_at,
     page_cursor, parse_dim_height, resolve_blossom_hash_and_ext,
 };
-use super::{DEFAULT_RELAYS, NSFW_TAGS, SEARCH_AUTHOR_METADATA_TIMEOUT, search_service_url};
+use super::{DEFAULT_RELAYS, NSFW_TAGS, search_service_url};
 use crate::video_ref::{
     KIND_ADDRESSABLE_SHORT, KIND_ADDRESSABLE_VIDEO, KIND_REGULAR_SHORT, KIND_REGULAR_VIDEO,
     VideoKey,
@@ -81,7 +81,7 @@ async fn fetch_kinds_page(
         });
     }
 
-    let client = Client::default();
+    let client = super::pool::ScopedClient::new();
     let mut seen_relays = HashSet::new();
     let mut added_any = false;
 
@@ -105,7 +105,7 @@ async fn fetch_kinds_page(
         bail!("failed to add any relays");
     }
 
-    client.connect().and_wait(Duration::from_secs(4)).await;
+    client.connect_and_wait(Duration::from_secs(4)).await;
 
     let fetch_limit = limit.saturating_mul(8).clamp(200, 400);
     let mut filter = Filter::new()
@@ -347,17 +347,35 @@ async fn parse_json_response<T: serde::de::DeserializeOwned>(
     serde_json::from_str(&body).context("invalid search service response")
 }
 
+/// Fills author names from the local store only. Authors it does not know are
+/// resolved by the UI's profile loader in the background, so search results show
+/// immediately instead of waiting up to 1.5 s for a fresh relay connection.
 async fn populate_search_author_names(items: &mut [VideoItem]) {
     if items.is_empty() {
         return;
     }
-    let client = Client::default();
-    let _ = tokio::time::timeout(
-        SEARCH_AUTHOR_METADATA_TIMEOUT,
-        populate_author_names(&client, items),
-    )
-    .await;
-    client.disconnect().await;
+    let authors: Vec<nostr_sdk::prelude::PublicKey> = items
+        .iter()
+        .map(|item| item.pubkey.as_str())
+        .collect::<std::collections::HashSet<_>>()
+        .into_iter()
+        .filter_map(|k| nostr_sdk::prelude::PublicKey::from_hex(k).ok())
+        .collect();
+    if authors.is_empty() {
+        return;
+    }
+    let events =
+        crate::local_relay::cached(Filter::new().kind(Kind::Metadata).authors(authors)).await;
+    let profiles = super::author::latest_profiles(events.iter());
+    for item in items {
+        if let Some(profile) = profiles.get(&item.pubkey) {
+            item.author_name = profile
+                .display_name
+                .clone()
+                .or_else(|| profile.name.clone());
+            item.author_profile = Some(profile.clone());
+        }
+    }
 }
 
 /// Fetches related videos through the hosted Nostube search service.

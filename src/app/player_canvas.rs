@@ -208,8 +208,8 @@ impl NosTubeApp {
 
         let state = &self.playback;
         let has_error = is_playback_error(&state.status_text);
-        let show_buffering = !has_error && (self.current_frame.is_none() || state.buffering);
-        let overlay_text: SharedString = if self.current_frame.is_none() {
+        let show_buffering = !has_error && (!self.has_video_frame || state.buffering);
+        let overlay_text: SharedString = if !self.has_video_frame {
             tr(lang, "player.connecting").into()
         } else {
             tr(lang, "player.buffering").into()
@@ -227,7 +227,8 @@ impl NosTubeApp {
             .items_center()
             .justify_center()
             .overflow_hidden()
-            .bg(rgb(BG_CANVAS))
+            // Transparent once frames arrive: the video layer paints behind this view.
+            .when(!self.has_video_frame, |el| el.bg(rgb(BG_CANVAS)))
             .cursor_pointer()
             .on_mouse_down(
                 MouseButton::Left,
@@ -245,7 +246,29 @@ impl NosTubeApp {
                     cx.notify();
                 }),
             )
-            .when(self.current_frame.is_none(), |el| {
+            .child({
+                let cell = self.video_viewport.clone();
+                // Shorts sit in a darker, rounded frame (`rounded_xl` minus its 1px
+                // border) than the regular player.
+                let (letterbox, corner_radius) = if poster_size.is_some() {
+                    (rgb(SHORTS_FRAME_BG), px(11.0))
+                } else {
+                    (rgb(BG_CANVAS), px(0.0))
+                };
+                canvas(
+                    move |bounds, _, _| {
+                        cell.set(Some(app::video_layer::VideoViewport {
+                            bounds,
+                            letterbox,
+                            corner_radius,
+                        }));
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0()
+            })
+            .when(!self.has_video_frame, |el| {
                 let poster = self
                     .selected_video
                     .as_ref()
@@ -269,9 +292,6 @@ impl NosTubeApp {
                                 .child(image),
                         )
                     })
-            })
-            .when_some(self.current_frame.clone(), |el, frame| {
-                el.child(img(frame).size_full().object_fit(ObjectFit::Contain))
             })
             .when(show_buffering, |el| {
                 el.child(

@@ -128,13 +128,9 @@ fn event_matches_stream_address(event: &Event, stream_address: &str) -> bool {
 }
 
 fn is_blocked(pubkey: &str, blocked_pubkeys: &HashSet<String>) -> bool {
-    if blocked_pubkeys.contains(pubkey) {
-        return true;
-    }
-    let lower = pubkey.to_ascii_lowercase();
-    blocked_pubkeys
-        .iter()
-        .any(|blocked| blocked.trim().to_ascii_lowercase() == lower)
+    // Moderation sets hold normalized (trimmed, lowercase) hex, so two O(1) lookups suffice.
+    blocked_pubkeys.contains(pubkey)
+        || blocked_pubkeys.contains(pubkey.trim().to_ascii_lowercase().as_str())
 }
 
 /// Manages a single active NIP-53 live chat subscription, message deduplication,

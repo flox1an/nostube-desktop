@@ -172,17 +172,8 @@ impl CommunityUiState {
             guest_mutes_json: self.mutes.serialize_guest_mutes().ok(),
             notifications_read_by_account: self.saved_read_by_account.clone(),
         };
-        let path = Self::state_path();
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            let _ = fs::create_dir_all(parent);
-        }
-        if let Ok(json) = serde_json::to_string_pretty(&persisted) {
-            let tmp = path.with_extension("json.tmp");
-            if fs::write(&tmp, json).is_ok() {
-                let _ = fs::rename(&tmp, &path);
-            }
+        if let Ok(json) = serde_json::to_vec(&persisted) {
+            crate::persist::write_in_background(Self::state_path(), json);
         }
     }
 
@@ -258,7 +249,7 @@ async fn fetch_filters_once(
     if urls.is_empty() {
         return Err("no_usable_read_relay".to_string());
     }
-    let client = Client::default();
+    let client = crate::nostr_feed::pool::ScopedClient::new();
     for url in &urls {
         let _ = client.add_relay(url).await;
     }
@@ -476,30 +467,34 @@ pub async fn publish_event_per_relay(
     relays: Vec<String>,
 ) -> Vec<(String, RelayDeliveryState)> {
     let urls = filter_ws_relays(&relays);
-    let mut results = Vec::with_capacity(urls.len());
-    for url in urls {
-        let client = Client::default();
-        if client.add_relay(&url).await.is_err() {
-            results.push((
-                url,
-                RelayDeliveryState::Failed {
-                    reason: "invalid_relay".to_string(),
-                },
-            ));
-            continue;
-        }
-        client.connect().await;
-        let state =
-            match tokio::time::timeout(Duration::from_secs(5), client.send_event(&event)).await {
-                Ok(Ok(_)) => RelayDeliveryState::Confirmed,
-                Ok(Err(err)) => RelayDeliveryState::Failed {
-                    reason: err.to_string(),
-                },
-                Err(_) => RelayDeliveryState::Timeout,
-            };
-        client.disconnect().await;
-        results.push((url, state));
-    }
+    // All relays in parallel: total latency is the slowest relay, not the sum.
+    let event_ref = &event;
+    let results: Vec<(String, RelayDeliveryState)> =
+        futures::future::join_all(urls.into_iter().map(|url| async move {
+            let client = Client::default();
+            if client.add_relay(&url).await.is_err() {
+                return (
+                    url,
+                    RelayDeliveryState::Failed {
+                        reason: "invalid_relay".to_string(),
+                    },
+                );
+            }
+            client.connect().await;
+            let state =
+                match tokio::time::timeout(Duration::from_secs(5), client.send_event(event_ref))
+                    .await
+                {
+                    Ok(Ok(_)) => RelayDeliveryState::Confirmed,
+                    Ok(Err(err)) => RelayDeliveryState::Failed {
+                        reason: err.to_string(),
+                    },
+                    Err(_) => RelayDeliveryState::Timeout,
+                };
+            client.disconnect().await;
+            (url, state)
+        }))
+        .await;
     if results
         .iter()
         .any(|(_, s)| matches!(s, RelayDeliveryState::Confirmed))
