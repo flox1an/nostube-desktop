@@ -1,4 +1,4 @@
-use std::ffi::{CStr, c_int, c_void};
+use std::ffi::{CStr, CString, c_int, c_void};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use anyhow::{Result, anyhow};
 
-use crate::gpu_video::{GpuRenderer, GpuVideo};
+use crate::gpu_video::{GpuRenderer, GpuVideo, MPV_OWNS_OUTPUT};
 
 #[path = "mpv_ffi.rs"]
 mod ffi;
@@ -16,6 +16,10 @@ use ffi::*;
 #[path = "mpv_render_context.rs"]
 mod render_context;
 use render_context::*;
+
+#[cfg(target_os = "windows")]
+#[path = "mpv_window_output.rs"]
+mod window_output;
 
 #[path = "mpv_control.rs"]
 mod control;
@@ -296,7 +300,7 @@ impl MpvPlayer {
         }
 
         let gpu = GpuVideo::new().map(Arc::new);
-        let hwdec = if gpu.is_some() {
+        let hwdec = if gpu.is_some() && !MPV_OWNS_OUTPUT {
             HWDEC_GPU
         } else {
             HWDEC_SOFTWARE
@@ -347,6 +351,14 @@ impl MpvPlayer {
             }
         }
 
+        // A log file for bug reports, as there is no other way to see what mpv is doing.
+        if let Some(path) = std::env::var("NOSTUBE_MPV_LOG")
+            .ok()
+            .and_then(|path| CString::new(path).ok())
+        {
+            set_option_string(mpv, c"log-file", &path);
+        }
+
         // SAFETY: `mpv` is valid and uninitialized.
         let init_rc = unsafe { mpv_initialize(mpv) };
         if init_rc < 0 {
@@ -358,18 +370,20 @@ impl MpvPlayer {
         }
 
         // Prefer the GPU; without a usable GL context everything runs in software.
+        // An output of mpv's own replaces the software context later (see `window_output`).
         let gpu_ctx = gpu
             .as_deref()
+            .filter(|_| !MPV_OWNS_OUTPUT)
             .and_then(|gpu| create_gl_render_context(mpv, gpu));
         let (render_ctx, gpu) = match gpu_ctx {
             Some(ctx) => (ctx, gpu),
             None => {
-                if gpu.is_some() {
+                if gpu.is_some() && !MPV_OWNS_OUTPUT {
                     eprintln!("mpv_player: GPU rendering unavailable, using software");
                     set_option_string(mpv, c"hwdec", HWDEC_SOFTWARE);
                 }
                 match create_sw_render_context(mpv) {
-                    Ok(ctx) => (ctx, None),
+                    Ok(ctx) => (ctx, gpu.filter(|_| MPV_OWNS_OUTPUT)),
                     Err(err) => {
                         unsafe { mpv_terminate_destroy(mpv) };
                         return Err(err);
@@ -414,7 +428,7 @@ impl MpvPlayer {
             let video_w = Arc::clone(&shared_video_w);
             let video_h = Arc::clone(&shared_video_h);
             let video_rotate = Arc::clone(&shared_video_rotate);
-            let gpu = gpu.clone();
+            let gpu = gpu.clone().filter(|_| !MPV_OWNS_OUTPUT);
 
             thread::Builder::new()
                 .name("mpv-render".to_string())

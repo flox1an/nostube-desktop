@@ -1,0 +1,58 @@
+# Checks the Windows GPU video output (src/gpu_video/windows.rs) on a runner without a GPU:
+# everything is rendered by the WARP software adapter.
+name: GPU video (Windows)
+
+on:
+  push:
+    branches: ['gpu/windows']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  lint:
+    name: fmt, clippy & test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: Get libmpv
+        shell: pwsh
+        run: .github/scripts/windows-libmpv.ps1
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+
+  smoke:
+    name: Smoke test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: Get libmpv
+        shell: pwsh
+        run: .github/scripts/windows-libmpv.ps1
+      - run: cargo build --locked --release
+      - name: Run the app
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          choco install ffmpeg -y --no-progress | Out-Null
+          .github/scripts/smoke-windows.ps1 -Exe target\release\nostube.exe -Out smoke
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke
+          path: smoke

@@ -3,6 +3,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "windows")]
+use super::ffi::MPV_EVENT_PLAYBACK_RESTART;
 use super::ffi::{
     MPV_END_FILE_REASON_EOF, MPV_END_FILE_REASON_ERROR, MPV_END_FILE_REASON_STOP,
     MPV_EVENT_END_FILE, MPV_EVENT_FILE_LOADED, MPV_EVENT_NONE, MPV_EVENT_SHUTDOWN,
@@ -30,6 +32,8 @@ struct ControlContext {
     gpu: Option<Arc<GpuVideo>>,
     /// Number of the newest load for `GpuVideo::load_started`.
     gpu_load: u64,
+    #[cfg(target_os = "windows")]
+    window_output: Option<super::window_output::WindowOutput>,
     fallback_urls: Vec<String>,
     fallback_index: usize,
     pending_subtitles: Vec<String>,
@@ -397,9 +401,22 @@ impl ControlContext {
                     }
                 }
             }
+            #[cfg(target_os = "windows")]
+            MPV_EVENT_PLAYBACK_RESTART => {
+                if let Some(output) = &self.window_output {
+                    output.first_frame_shown(self.mpv);
+                }
+            }
             _ => {}
         }
         true
+    }
+
+    #[cfg(target_os = "windows")]
+    fn sync_window_output(&mut self) {
+        if let Some(output) = &mut self.window_output {
+            output.sync(self.mpv);
+        }
     }
 
     fn refresh_video_dimensions(&mut self) {
@@ -519,6 +536,8 @@ pub(super) fn control_loop(
         video_w,
         video_h,
         video_rotate,
+        #[cfg(target_os = "windows")]
+        window_output: gpu.clone().map(super::window_output::WindowOutput::new),
         gpu,
         gpu_load: 0,
         fallback_urls: Vec::new(),
@@ -539,6 +558,9 @@ pub(super) fn control_loop(
         loop {
             match cmd_rx.try_recv() {
                 Ok(cmd) => {
+                    // The output window has to be known before the first file loads.
+                    #[cfg(target_os = "windows")]
+                    ctx.sync_window_output();
                     if !ctx.handle_command(cmd) {
                         return;
                     }
@@ -547,6 +569,9 @@ pub(super) fn control_loop(
                 Err(mpsc::TryRecvError::Disconnected) => return,
             }
         }
+
+        #[cfg(target_os = "windows")]
+        ctx.sync_window_output();
 
         // 2. Wait up to 50ms for the next mpv event, then drain any additional queued events.
         // SAFETY: Only the control thread calls `mpv_wait_event` on `ctx.mpv`.

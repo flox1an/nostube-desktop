@@ -306,6 +306,11 @@ impl NosTubeApp {
                 None
             }
         };
+        // mpv needs its output window before the first file loads (see `gpu_video::windows`).
+        #[cfg(target_os = "windows")]
+        if let Some(gpu) = player.gpu_video() {
+            gpu.attach(window);
+        }
         let initial_state = player.state();
         let video_viewport: app::video_layer::SharedViewport = Rc::new(Cell::new(None));
         let video_layer = {

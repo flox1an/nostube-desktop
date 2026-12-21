@@ -33,6 +33,8 @@ pub(super) const MPV_EVENT_START_FILE: c_int = 6;
 pub(super) const MPV_EVENT_END_FILE: c_int = 7;
 pub(super) const MPV_EVENT_FILE_LOADED: c_int = 8;
 pub(super) const MPV_EVENT_VIDEO_RECONFIG: c_int = 17;
+#[cfg(target_os = "windows")]
+pub(super) const MPV_EVENT_PLAYBACK_RESTART: c_int = 21;
 
 // enum mpv_end_file_reason
 pub(super) const MPV_END_FILE_REASON_EOF: c_int = 0;
@@ -120,6 +122,10 @@ unsafe extern "C" {
         format: c_int,
         data: *mut c_void,
     ) -> c_int;
+    #[cfg(target_os = "windows")]
+    fn mpv_get_property_string(ctx: *mut MpvHandle, name: *const c_char) -> *mut c_char;
+    #[cfg(target_os = "windows")]
+    fn mpv_free(data: *mut c_void);
     pub(super) fn mpv_wait_event(ctx: *mut MpvHandle, timeout: c_double) -> *mut MpvEvent;
 
     // render.h
@@ -239,4 +245,18 @@ pub(super) fn get_double_property(mpv: *mut MpvHandle, name: &CStr) -> Option<f6
         )
     };
     if rc >= 0 { Some(v) } else { None }
+}
+
+#[cfg(target_os = "windows")]
+pub(super) fn get_string_property(mpv: *mut MpvHandle, name: &CStr) -> Option<String> {
+    // SAFETY: `mpv` is valid on the control thread; the returned string is ours to free.
+    unsafe {
+        let value = mpv_get_property_string(mpv, name.as_ptr());
+        if value.is_null() {
+            return None;
+        }
+        let copy = CStr::from_ptr(value).to_string_lossy().into_owned();
+        mpv_free(value.cast());
+        Some(copy)
+    }
 }

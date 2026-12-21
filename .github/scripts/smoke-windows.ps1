@@ -1,0 +1,194 @@
+# Plays generated clips in the real app, drives it with simulated input and takes screenshots.
+param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$Out)
+$ErrorActionPreference = "Stop"
+
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class Win {
+  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int L, T, R, B; }
+  delegate bool EnumProc(IntPtr h, IntPtr p);
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint f, IntPtr e);
+  [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int ht, bool r);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Rect r);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr h);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h, EnumProc cb, IntPtr p);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr p);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  static string Describe(IntPtr h) {
+    var name = new StringBuilder(64); GetClassName(h, name, 64);
+    Rect r; GetWindowRect(h, out r);
+    return name + " " + r.L + "," + r.T + " " + (r.R - r.L) + "x" + (r.B - r.T)
+      + (IsWindowVisible(h) ? " visible" : " hidden") + (IsWindowEnabled(h) ? "" : " disabled");
+  }
+  // Every top-level window of the process with its descendants.
+  public static string Tree(uint process) {
+    var s = new StringBuilder();
+    EnumWindows((h, p) => {
+      uint pid; GetWindowThreadProcessId(h, out pid);
+      if (pid == process) {
+        s.AppendLine(Describe(h));
+        EnumChildWindows(h, (c, q) => { s.AppendLine("  " + Describe(c)); return true; }, IntPtr.Zero);
+      }
+      return true;
+    }, IntPtr.Zero);
+    return s.ToString();
+  }
+  public static Rect Bounds(IntPtr h) { Rect r; GetWindowRect(h, out r); return r; }
+}
+"@
+[void][Win]::SetProcessDPIAware()
+
+New-Item -ItemType Directory -Force -Path $Out | Out-Null
+$Out = (Resolve-Path $Out).Path
+$Exe = (Resolve-Path $Exe).Path
+$failures = [System.Collections.Generic.List[string]]::new()
+function Say($text) { Write-Host $text; Add-Content "$Out\report.txt" $text }
+function Check($ok, $what) {
+  Say "$(if ($ok) { 'ok  ' } else { 'FAIL' }) $what"
+  if (-not $ok) { $failures.Add($what) }
+}
+
+try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { Say "resolution: $_" }
+Start-Sleep 2
+$screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+Say "screen: $screen"
+Get-CimInstance Win32_VideoController | ForEach-Object { Say "adapter: $($_.Name)" }
+
+# --- Clips: moving test pattern (16:9 with sound) and still colour bars (4:3) ------------
+$clips = Join-Path $env:RUNNER_TEMP "clips"
+New-Item -ItemType Directory -Force -Path $clips | Out-Null
+$x264 = "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-movflags", "+faststart"
+ffmpeg -v error -y -f lavfi -i "testsrc2=s=1280x720:r=30" -f lavfi -i "sine=f=220" -t 120 @x264 -c:a aac "$clips\pattern.mp4"
+ffmpeg -v error -y -f lavfi -i "smptebars=s=640x480:r=30" -t 120 @x264 "$clips\bars.mp4"
+$server = Start-Process python -ArgumentList "-m", "http.server", "8123", "--bind", "127.0.0.1" -WorkingDirectory $clips -PassThru -WindowStyle Hidden
+
+# --- Helpers -----------------------------------------------------------------------------
+$script:app = $null; $script:hwnd = [IntPtr]::Zero
+function Grab {
+  $bmp = [System.Drawing.Bitmap]::new($screen.Width, $screen.Height)
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen(0, 0, 0, 0, $bmp.Size); $g.Dispose()
+  $bmp
+}
+function Shot($name) {
+  $bmp = Grab; $bmp.Save("$Out\$name.png"); $bmp.Dispose()
+  Add-Content "$Out\windows.txt" "== $name`n$([Win]::Tree($script:app.Id))"
+}
+# Pixels of a patch in the upper middle of the player, clear of pause icon and controls.
+function Patch {
+  $r = [Win]::Bounds($script:hwnd); $bmp = Grab
+  $colors = foreach ($dx in -120..120 | Where-Object { $_ % 8 -eq 0 }) {
+    foreach ($dy in -60..0 | Where-Object { $_ % 6 -eq 0 }) {
+      $bmp.GetPixel(($r.L + $r.R) / 2 + $dx, $r.T + ($r.B - $r.T) * 0.35 + $dy).ToArgb()
+    }
+  }
+  $bmp.Dispose(); $colors
+}
+function Moving { $a = Patch; Start-Sleep -Milliseconds 700; $b = Patch; (Compare-Object $a $b -SyncWindow 0 | Measure-Object).Count -gt 10 }
+function Start-App($name, $file, $vars) {
+  $userdir = Join-Path $env:RUNNER_TEMP "profile-$name"
+  New-Item -ItemType Directory -Force -Path "$userdir\Roaming", "$userdir\Local" | Out-Null
+  $old = @{}
+  $vars = $vars + @{ APPDATA = "$userdir\Roaming"; LOCALAPPDATA = "$userdir\Local"; USERPROFILE = $userdir; NOSTUBE_MPV_LOG = "$Out\$name-mpv.log"; RUST_BACKTRACE = "1" }
+  foreach ($k in $vars.Keys) { $old[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $vars[$k]) }
+  $script:app = Start-Process $Exe -ArgumentList $file -PassThru -RedirectStandardError "$Out\$name-app.log" -RedirectStandardOutput "$Out\$name-out.log"
+  $null = $script:app.Handle # keeps the exit code readable
+  foreach ($k in $old.Keys) { [Environment]::SetEnvironmentVariable($k, $old[$k]) }
+  foreach ($i in 1..60) {
+    Start-Sleep -Milliseconds 500; $script:app.Refresh()
+    if ($script:app.MainWindowHandle -ne 0) { break }
+  }
+  $script:hwnd = $script:app.MainWindowHandle
+  [void][Win]::MoveWindow($script:hwnd, 100, 60, 1320, 840, $true)
+  [void][Win]::SetForegroundWindow($script:hwnd)
+  Start-Sleep 8
+  Say "--- $name (foreground: $([Win]::GetForegroundWindow() -eq $script:hwnd))"
+}
+function Stop-App($name) {
+  [void][Win]::PostMessage($script:hwnd, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
+  $done = $script:app.WaitForExit(15000)
+  Check ($done -and $script:app.ExitCode -eq 0) "${name}: exits cleanly (exited: $done, code: $(if ($done) { $script:app.ExitCode }))"
+  if (-not $done) { $script:app.Kill() }
+}
+function Move-To($fx, $fy) {
+  $r = [Win]::Bounds($script:hwnd)
+  $x = [int]($r.L + ($r.R - $r.L) * $fx); $y = [int]($r.T + ($r.B - $r.T) * $fy)
+  [void][Win]::SetCursorPos($x - 3, $y); [Win]::mouse_event(1, 3, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 150
+}
+function Click($fx, $fy) {
+  Move-To $fx $fy
+  [Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 60
+  [Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 700
+}
+function Key($vk, [switch]$Ctrl) {
+  if ($Ctrl) { [Win]::keybd_event(0x11, 0, 0, [IntPtr]::Zero) }
+  [Win]::keybd_event($vk, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 40
+  [Win]::keybd_event($vk, 0, 2, [IntPtr]::Zero)
+  if ($Ctrl) { [Win]::keybd_event(0x11, 0, 2, [IntPtr]::Zero) }
+}
+function Log($name) { Get-Content "$Out\$name-app.log" -Raw }
+
+# --- GPU output --------------------------------------------------------------------------
+Start-App "gpu" "$clips\pattern.mp4" @{}
+Shot "gpu-01-playing"
+Check (Moving) "gpu: picture moves"
+$mpv = Get-Content "$Out\gpu-mpv.log" -Raw
+Check ($mpv -match "VO: \[gpu-next\]") "gpu: mpv uses gpu-next"
+Move-To 0.5 0.6; Shot "gpu-02-controls-over-video"
+Click 0.5 0.5; Start-Sleep 1; Shot "gpu-03-paused-by-click"
+Check (-not (Moving)) "gpu: a click on the video pauses it"
+Key 0x20; Start-Sleep 1
+Check (Moving) "gpu: space key resumes"
+
+[void][Win]::MoveWindow($script:hwnd, 40, 40, 1000, 640, $true); Start-Sleep 1; Shot "gpu-04-resized"
+[void][Win]::MoveWindow($script:hwnd, 100, 60, 1320, 840, $true); Start-Sleep 1
+Key 0x46; Start-Sleep 2; Move-To 0.5 0.6; Shot "gpu-05-fullscreen"
+Key 0x46; Start-Sleep 2
+
+Set-Clipboard "http://127.0.0.1:8123/bars.mp4"
+Key 0x56 -Ctrl
+foreach ($i in 0..11) { $bmp = Grab; $bmp.Save("$Out\gpu-06-switch-$('{0:d2}' -f $i).jpg", [System.Drawing.Imaging.ImageFormat]::Jpeg); $bmp.Dispose(); Start-Sleep -Milliseconds 40 }
+Start-Sleep 3; Shot "gpu-07-second-video"
+
+Key 0x47; Start-Sleep 2; Shot "gpu-08-left-player"
+Key 0x47; Start-Sleep 2; Shot "gpu-09-back-in-player"
+Stop-App "gpu"
+
+# Closing in the middle of playback, too.
+Start-App "close" "$clips\pattern.mp4" @{}
+Stop-App "close"
+
+# --- Fallbacks ---------------------------------------------------------------------------
+Start-App "software" "$clips\pattern.mp4" @{ NOSTUBE_VIDEO_RENDERER = "software" }
+Shot "software-01-playing"
+Check (Moving) "software: picture moves"
+Stop-App "software"
+
+Start-App "nodcomp" "$clips\pattern.mp4" @{ GPUI_DISABLE_DIRECT_COMPOSITION = "1" }
+Shot "nodcomp-01-playing"
+Check (Moving) "nodcomp: picture moves"
+Stop-App "nodcomp"
+
+# Without a working shader compiler neither GPU output of mpv can start.
+$bad = Join-Path (Split-Path $Exe) "d3dcompiler_47.dll"
+Set-Content $bad "not a library"
+Start-App "novo" "$clips\pattern.mp4" @{}
+Shot "novo-01-playing"
+Check (Moving) "novo: picture moves"
+Check ((Log "novo") -match "rendering in software") "novo: mpv fell back to software"
+Stop-App "novo"
+Remove-Item $bad
+
+Stop-Process $server
+if ($failures.Count) { throw "Failed: $($failures -join '; ')" }
