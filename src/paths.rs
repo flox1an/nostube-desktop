@@ -142,9 +142,15 @@ mod tests {
     #[test]
     fn xdg_paths_respect_absolute_override_and_ignore_relative() {
         let home = Path::new("/home/test");
+        // Windows only considers paths with a drive absolute.
+        let custom = Path::new(if cfg!(windows) {
+            "C:/custom/config"
+        } else {
+            "/custom/config"
+        });
         assert_eq!(
-            resolve_xdg_dir(Some(Path::new("/custom/config")), Some(home), ".config"),
-            Some(PathBuf::from("/custom/config/nostube-native"))
+            resolve_xdg_dir(Some(custom), Some(home), ".config"),
+            Some(custom.join("nostube-native"))
         );
         assert_eq!(
             resolve_xdg_dir(Some(Path::new("relative/config")), Some(home), ".config"),
