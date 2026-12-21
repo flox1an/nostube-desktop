@@ -8,10 +8,10 @@ use crate::ui_controls::{
     toggle_switch,
 };
 
-use super::SettingsWindow;
+use super::{GeneralInputField, SettingsWindow};
 
 pub(super) fn render_general(
-    _this: &mut SettingsWindow,
+    this: &mut SettingsWindow,
     settings: &AppSettings,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
@@ -90,31 +90,179 @@ pub(super) fn render_general(
         }),
     );
 
+    let mut rows = vec![
+        setting_row(
+            tr(lang, "settings.general.language"),
+            Some(tr(lang, "settings.general.language_desc")),
+            language_control,
+        ),
+        setting_row(
+            tr(lang, "settings.general.search_mode"),
+            Some(tr(lang, "settings.general.search_mode_desc")),
+            search_mode_control,
+        ),
+    ];
+
+    if search_mode == SearchMode::Online {
+        let search_focused =
+            this.input_active && this.general_field == GeneralInputField::SearchService;
+        let search_error = (this.general_field == GeneralInputField::SearchService)
+            .then(|| this.input_error.clone())
+            .flatten();
+        rows.push(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .px_4()
+                .py_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(TEXT_PRIMARY))
+                                .child(tr(lang, "settings.general.search_service_url")),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(TEXT_MUTED))
+                                .child(tr(lang, "settings.general.service_url_desc")),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div().flex_1().min_w_0().child(
+                                text_input(
+                                    "search-service-url-input",
+                                    &this.search_service_input,
+                                    crate::nostr_feed::SEARCH_SERVICE_URL,
+                                    search_focused,
+                                    false,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.general_field = GeneralInputField::SearchService;
+                                        this.input_active = true;
+                                        this.input_error = None;
+                                        cx.notify();
+                                    },
+                                )),
+                            ),
+                        )
+                        .child(action_button(
+                            "search-service-url-save-btn",
+                            tr(lang, "settings.general.save_url"),
+                            ButtonVariant::Secondary,
+                            cx.listener(|this, _, _, cx| {
+                                this.general_field = GeneralInputField::SearchService;
+                                this.save_search_service_url(cx);
+                            }),
+                        )),
+                )
+                .when_some(search_error, |el, err| {
+                    el.child(div().text_xs().text_color(rgb(DANGER_TEXT)).child(err))
+                })
+                .into_any_element(),
+        );
+    }
+
+    rows.push(setting_row(
+        tr(lang, "settings.general.image_proxy"),
+        Some(tr(lang, "settings.general.image_proxy_desc")),
+        image_proxy_toggle,
+    ));
+
+    if settings.use_image_proxy {
+        let proxy_focused =
+            this.input_active && this.general_field == GeneralInputField::ImageProxy;
+        let proxy_error = (this.general_field == GeneralInputField::ImageProxy)
+            .then(|| this.input_error.clone())
+            .flatten();
+        rows.push(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .px_4()
+                .py_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(TEXT_PRIMARY))
+                                .child(tr(lang, "settings.general.image_proxy_url")),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(TEXT_MUTED))
+                                .child(tr(lang, "settings.general.service_url_desc")),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div().flex_1().min_w_0().child(
+                                text_input(
+                                    "image-proxy-url-input",
+                                    &this.image_proxy_input,
+                                    crate::nostr_feed::IMGPROXY_BASE_URL,
+                                    proxy_focused,
+                                    false,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.general_field = GeneralInputField::ImageProxy;
+                                        this.input_active = true;
+                                        this.input_error = None;
+                                        cx.notify();
+                                    },
+                                )),
+                            ),
+                        )
+                        .child(action_button(
+                            "image-proxy-url-save-btn",
+                            tr(lang, "settings.general.save_url"),
+                            ButtonVariant::Secondary,
+                            cx.listener(|this, _, _, cx| {
+                                this.general_field = GeneralInputField::ImageProxy;
+                                this.save_image_proxy_url(cx);
+                            }),
+                        )),
+                )
+                .when_some(proxy_error, |el, err| {
+                    el.child(div().text_xs().text_color(rgb(DANGER_TEXT)).child(err))
+                })
+                .into_any_element(),
+        );
+    }
+
     div()
         .flex()
         .flex_col()
         .gap_5()
         .child(pane_header(tr(lang, "settings.tab.general"), None::<&str>))
-        .child(setting_section(
-            None::<&str>,
-            vec![
-                setting_row(
-                    tr(lang, "settings.general.language"),
-                    Some(tr(lang, "settings.general.language_desc")),
-                    language_control,
-                ),
-                setting_row(
-                    tr(lang, "settings.general.search_mode"),
-                    Some(tr(lang, "settings.general.search_mode_desc")),
-                    search_mode_control,
-                ),
-                setting_row(
-                    tr(lang, "settings.general.image_proxy"),
-                    Some(tr(lang, "settings.general.image_proxy_desc")),
-                    image_proxy_toggle,
-                ),
-            ],
-        ))
+        .child(setting_section(None::<&str>, rows))
         .into_any_element()
 }
 

@@ -9,7 +9,8 @@ Nostube Desktop is a native desktop client for videos on [Nostr](https://nostr.c
 - **Live streams:** a stream list with live badges and the live chat.
 - **Browsing:** a home grid with Continue Watching and subscriptions, search with filters, tags, playlists and creator channels.
 - **Local relay:** an embedded SQLite relay keeps the events you have seen. The app starts from it immediately, pages through it while you scroll and can search it offline.
-- **Media cache:** videos and thumbnails are kept on disk, up to a size limit you set.
+- **Local video files:** open `.mp4`, `.mov` and `.mkv` files from the command line or via configurable desktop file associations (macOS **Settings → Playback → File Associations**, Linux `.desktop` entry).
+- **Media cache:** videos and thumbnails are kept on disk, up to a size limit you set. Videos larger than 500 MiB bypass the disk cache via HTTP redirect so long videos stream and seek directly without evicting the cache.
 - **Community:** subscriptions, comments, reactions, mute lists, reports and moderation presets. Signing works through a remote signer with Nostr Connect (NIP-46).
 - **Optional Nostube services:** search, recommendations and the image proxy can each be turned off. With them off, the app talks only to Nostr relays and Blossom servers.
 - **Languages:** English and German.

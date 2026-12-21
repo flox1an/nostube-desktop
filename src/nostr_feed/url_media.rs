@@ -6,7 +6,7 @@ use url::Url;
 
 use super::search::http_client;
 use super::types::{VideoItem, VideoVariant};
-use super::{IMGPROXY_BASE_URL, THUMB_MAX_HEIGHT, THUMB_MAX_WIDTH, VIDEO_EXTENSIONS};
+use super::{THUMB_MAX_HEIGHT, THUMB_MAX_WIDTH, VIDEO_EXTENSIONS, image_proxy_url};
 
 /// Builds an imgproxy URL that extracts a still frame from the video when the
 /// event carries no usable thumbnail image. Blossom hash-addressed videos use the
@@ -78,10 +78,8 @@ fn proxied_thumbnail_url(source_url: &str, author_pubkey: &str, kind: ImageKind)
     if let Some((sha256, ext, host)) = parse_blossom_asset_url(source_url) {
         let filename = crate::blossom::filename(&sha256, ext.as_deref());
         let preset = kind.preset();
-        let mut url = Url::parse(&format!(
-            "{IMGPROXY_BASE_URL}/v1/preset/{preset}/{filename}"
-        ))
-        .ok()?;
+        let base = image_proxy_url();
+        let mut url = Url::parse(&format!("{base}/v1/preset/{preset}/{filename}")).ok()?;
         {
             let mut query = url.query_pairs_mut();
             query.append_pair("xs", &host);
@@ -98,8 +96,9 @@ fn proxied_thumbnail_url(source_url: &str, author_pubkey: &str, kind: ImageKind)
         kind.bounds()
     };
     let encoded = utf8_percent_encode(source_url, NON_ALPHANUMERIC);
+    let base = image_proxy_url();
     Some(format!(
-        "{IMGPROXY_BASE_URL}/insecure/f:webp/q:82/rs:fit:{w}:{h}/plain/{encoded}"
+        "{base}/insecure/f:webp/q:82/rs:fit:{w}:{h}/plain/{encoded}"
     ))
 }
 
@@ -176,8 +175,20 @@ impl ImageRequest {
 }
 
 fn is_image_proxy(url: &Url) -> bool {
-    url.host_str()
-        .is_some_and(|host| host.trim_end_matches('.') == "imgproxy.nostu.be")
+    let Some(host) = url.host_str().map(|h| h.trim_end_matches('.')) else {
+        return false;
+    };
+    if host.eq_ignore_ascii_case("imgproxy.nostu.be") {
+        return true;
+    }
+    Url::parse(&image_proxy_url())
+        .ok()
+        .and_then(|configured| {
+            configured
+                .host_str()
+                .map(|h| h.trim_end_matches('.').to_string())
+        })
+        .is_some_and(|configured_host| host.eq_ignore_ascii_case(&configured_host))
 }
 
 fn allowed_image_url(raw: &str, use_proxy: bool) -> Option<Url> {

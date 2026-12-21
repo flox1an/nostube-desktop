@@ -1,12 +1,44 @@
 # Installation
 
-There are no prebuilt downloads yet. You build Nostube Desktop from source with the Rust toolchain. The app needs [libmpv](https://mpv.io/) for video playback, on every platform.
+Nostube Desktop builds on macOS, Linux and Windows in GitHub Actions (`.github/workflows/build.yml`). You can download the build artifacts from a workflow run or build from source with the Rust toolchain. The app needs [libmpv](https://mpv.io/) for video playback, on every platform.
 
-| Platform | Status                                          |
-| -------- | ----------------------------------------------- |
-| macOS    | Supported, this is where the app is developed   |
-| Linux    | Builds with the packages below                  |
-| Windows  | Not tested yet, see [Windows](#windows)         |
+| Platform | Status                                                      |
+| -------- | ----------------------------------------------------------- |
+| macOS    | Supported, developed here (`.dmg` artifact built in CI)     |
+| Linux    | Builds in CI (`.deb` artifact on Ubuntu 24.04)              |
+| Windows  | Builds in CI (`.zip` artifact), runtime not tested yet      |
+
+## Prebuilt CI artifacts
+
+The `Build` workflow publishes three artifacts on every push to `main`:
+
+### macOS (`nostube-macos-dmg`)
+
+- **Self-contained bundle:** `libmpv` and its transitive Homebrew `.dylib` dependencies are bundled inside `nostube.app/Contents/Frameworks/` using `dylibbundler` (along with `THIRD_PARTY_NOTICES.txt` in `Contents/Resources/`). You do not need Homebrew installed to run the app.
+- **Gatekeeper:** the app bundle is ad-hoc signed, not notarized. On first launch, right-click `nostube.app` and choose **Open**, or run:
+
+  ```bash
+  xattr -cr /Applications/nostube.app
+  ```
+
+### Linux (`nostube-linux-deb`)
+
+- Built on **Ubuntu 24.04** (`amd64`). Install with `apt` (not bare `dpkg -i`) so all runtime dependencies (`libmpv2 | libmpv1`, `libfontconfig1`, `libvulkan1`, `libxkbcommon0`, `libxkbcommon-x11-0`, `libdbus-1-3`, `libsecret-1-0`) are resolved automatically:
+
+  ```bash
+  sudo apt install ./nostube_0.1.0_amd64.deb
+  ```
+
+- Includes a desktop entry (`be.nostu.native.desktop`) so `.mp4`, `.mov` and `.mkv` files appear under **Open With**.
+- Older Debian/Ubuntu releases may fail on `glibc` or `libmpv2` versions.
+- For login credentials, a Secret Service daemon (GNOME Keyring or KWallet) must be running.
+
+### Windows (`nostube-windows-zip`)
+
+- **Largely self-contained:** `libmpv-2.dll` is bundled next to `nostube.exe`.
+- Extract the **entire** ZIP into a folder before running `nostube.exe` (do not launch it from inside the archive).
+- On a fresh Windows installation you may need the **Microsoft Visual C++ Redistributable (x64)**.
+- Because the binary is not code-signed, Windows SmartScreen will warn on first launch (**More info → Run anyway**).
 
 ## Requirements on every platform
 
@@ -51,17 +83,28 @@ The build finds libmpv through pkg-config. If that fails, it also looks in the H
 
 ## Linux
 
-1. Install libmpv and pkg-config. On Debian and Ubuntu:
+1. Install libmpv, pkg-config and the GPUI system libraries:
+
+   **Debian / Ubuntu:**
 
    ```bash
-   sudo apt install libmpv-dev pkg-config
+   sudo apt install pkg-config libmpv-dev \
+     libwayland-dev libx11-dev libxkbcommon-dev libxkbcommon-x11-dev \
+     libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+     libfontconfig1-dev libfreetype-dev libasound2-dev libvulkan-dev \
+     libdbus-1-dev libzstd-dev libssl-dev
    ```
 
-   On Fedora the package is `mpv-libs-devel`, on Arch Linux `mpv`.
+   **Arch Linux:** do **not** install the `.deb` package on Arch — `pacman` does not understand Debian package names and rolling-release library SONAMEs differ from Ubuntu 24.04. Build natively instead:
 
-2. The interface toolkit GPUI also needs the usual X11, Wayland, font and Vulkan development packages. The [Zed Linux build guide](https://zed.dev/docs/development/linux) lists them for each distribution. Zed uses the same toolkit.
+   ```bash
+   sudo pacman -S rust mpv pkgconf fontconfig vulkan-icd-loader \
+     libxkbcommon libxkbcommon-x11 dbus libsecret
+   ```
 
-3. Build and start the app:
+   On Fedora the mpv package is `mpv-libs-devel`. The [Zed Linux build guide](https://zed.dev/docs/development/linux) also lists distribution-specific GPUI dependencies.
+
+2. Build and start the app:
 
    ```bash
    cargo build --release
@@ -72,19 +115,30 @@ To sign in, the app stores its connection in the Secret Service. A keyring daemo
 
 ## Windows
 
-::: warning Not tested yet
-Nostube Desktop has not been built or run on Windows yet. The steps below are what it should take. Expect problems, and read [Data locations on Windows](./data-locations#windows) before you use it: the app does not use the usual Windows folders yet.
+::: warning Build passes in CI, runtime not tested yet
+The Windows build passes in GitHub Actions (`.github/workflows/build.yml`), but the app has not been run on Windows interactively yet. Expect rough edges.
 :::
 
 1. Install Rust with [rustup](https://rustup.rs) and the Visual Studio C++ build tools it asks for.
-2. Get libmpv for Windows, for example the `mpv-dev` archive from the [mpv Windows builds](https://sourceforge.net/projects/mpv-player-windows/files/libmpv/). It contains `libmpv-2.dll`.
-3. Make the library findable for the linker. The build links against `mpv`, through pkg-config if it finds it and otherwise by name. With the MSVC toolchain you may have to create an import library `mpv.lib` from the DLL first, and add its folder to the `LIB` environment variable.
+2. Get libmpv for Windows, for example the `mpv-dev-x86_64` archive from [shinchiro/mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake/releases/latest) or the [mpv Windows builds](https://sourceforge.net/projects/mpv-player-windows/files/libmpv/). It contains `libmpv-2.dll`.
+3. Generate an import library `mpv.lib` from `mpv.def` (with MSVC `lib.exe /def:mpv.def /name:libmpv-2.dll /out:mpv.lib /machine:x64`) and add its folder to the `LIB` environment variable.
 4. Build the app, and put `libmpv-2.dll` next to `nostube.exe` or in a folder on your `PATH`:
 
    ```powershell
    cargo build --release
    .\target\release\nostube.exe
    ```
+
+## Local video playback & file associations
+
+You can open local video files directly from the command line on any platform:
+
+```bash
+nostube /path/to/video.mp4
+```
+
+- **macOS:** open **Settings → Playback → File Associations**. Click **Create association** to register `.mp4`, `.mov` and `.mkv` with Finder's **Open With** menu without changing your default player (`LSHandlerRank = Alternate`). When running as a standalone binary, this creates a lightweight launcher bundle at `~/Applications/nostube.app` that symlinks to the executable. You can optionally toggle Nostube as the default handler per format; turning it off restores your previous default player.
+- **Linux:** the `.deb` installs `be.nostu.native.desktop` with `Exec=nostube %F` and `MimeType=video/mp4;video/quicktime;video/x-matroska;`.
 
 ## Updating
 

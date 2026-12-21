@@ -3,6 +3,7 @@ name: Build
 on:
   push:
     branches: ['main']
+    tags: ['v*']
     paths-ignore:
       - 'docs/**'
       - '**.md'
@@ -121,6 +122,9 @@ jobs:
           }
           Write-Host "Downloading $($asset.name)..."
           Invoke-WebRequest -Uri $asset.browser_download_url -OutFile "mpv-dev.7z"
+          echo "MPV_RELEASE_TAG=$($release.tag_name)" >> $env:GITHUB_ENV
+          echo "MPV_ASSET_NAME=$($asset.name)" >> $env:GITHUB_ENV
+          echo "MPV_ASSET_URL=$($asset.browser_download_url)" >> $env:GITHUB_ENV
           New-Item -ItemType Directory -Force -Path "mpv-dev" | Out-Null
           7z x mpv-dev.7z -ompv-dev -y | Out-Null
 
@@ -167,6 +171,17 @@ jobs:
           New-Item -ItemType Directory -Force -Path $dist | Out-Null
           Copy-Item "target\release\nostube.exe" -Destination $dist
           Copy-Item (Join-Path $env:MPV_LIB_DIR "libmpv-2.dll") -Destination $dist
+          Copy-Item "LICENSE" -Destination (Join-Path $dist "LICENSE.txt")
+          Copy-Item "THIRD_PARTY_NOTICES.txt" -Destination (Join-Path $dist "THIRD_PARTY_NOTICES.txt")
+          Copy-Item "assets\icons\LICENSE.md" -Destination (Join-Path $dist "LUCIDE_LICENSE.md")
+          @"
+
+Bundled libmpv-2.dll Build Info
+-------------------------------
+Release tag: $($env:MPV_RELEASE_TAG)
+Archive:     $($env:MPV_ASSET_NAME)
+Source URL:  $($env:MPV_ASSET_URL)
+"@ | Add-Content -Path (Join-Path $dist "THIRD_PARTY_NOTICES.txt") -Encoding utf8
           Compress-Archive -Path "$dist\*" -DestinationPath "nostube-windows-x86_64.zip" -Force
 
       - uses: actions/upload-artifact@v4
@@ -185,12 +200,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Install system dependencies
-        run: brew install mpv pkg-config
+        run: brew install mpv pkg-config dylibbundler
 
       - name: Build release binary
         run: cargo build --locked --release
 
-      - name: Bundle app and create DMG
+      - name: Bundle self-contained app and create DMG
         run: |
           VERSION=$(grep -m1 '^version = ' Cargo.toml | sed -E 's/version = "(.*)"/\1/')
           APP_DIR="target/macos/nostube.app"
@@ -200,6 +215,7 @@ jobs:
           rm -rf "$APP_DIR" "$DMG_STAGE" "$DMG_PATH"
           mkdir -p \
             "$APP_DIR/Contents/MacOS" \
+            "$APP_DIR/Contents/Frameworks" \
             "$APP_DIR/Contents/Resources" \
             "$DMG_STAGE"
 
@@ -207,7 +223,32 @@ jobs:
           install -m 644 assets/Info.plist "$APP_DIR/Contents/Info.plist"
           install -m 644 assets/nostube.icns "$APP_DIR/Contents/Resources/nostube.icns"
 
-          # Ad-hoc sign so Gatekeeper treats the bundle structure as consistent locally.
+          # Bundle libmpv and all transitive non-system Homebrew dylibs into Contents/Frameworks.
+          dylibbundler -od -b \
+            -x "$APP_DIR/Contents/MacOS/nostube" \
+            -d "$APP_DIR/Contents/Frameworks/" \
+            -p @executable_path/../Frameworks/
+
+          # Verify no stray Homebrew/local dylib references remain in the main binary.
+          echo "=== Main binary dependencies ==="
+          otool -L "$APP_DIR/Contents/MacOS/nostube"
+          if otool -L "$APP_DIR/Contents/MacOS/nostube" | grep -E '(/opt/homebrew|/usr/local)'; then
+            echo "ERROR: Unbundled Homebrew/local library reference found in main binary"
+            exit 1
+          fi
+
+          # Include MIT + GPL/LGPL third-party notices for bundled libmpv/FFmpeg dylibs.
+          install -m 644 LICENSE "$APP_DIR/Contents/Resources/LICENSE.txt"
+          install -m 644 THIRD_PARTY_NOTICES.txt "$APP_DIR/Contents/Resources/THIRD_PARTY_NOTICES.txt"
+          install -m 644 assets/icons/LICENSE.md "$APP_DIR/Contents/Resources/LUCIDE_LICENSE.md"
+          {
+            echo ""
+            echo "Bundled macOS Homebrew Dependencies"
+            echo "-----------------------------------"
+            brew list --versions mpv ffmpeg 2>/dev/null || true
+          } >> "$APP_DIR/Contents/Resources/THIRD_PARTY_NOTICES.txt"
+
+          # Re-sign after rewriting Mach-O load commands (required on Apple Silicon).
           codesign --force --deep --sign - "$APP_DIR"
 
           cp -R "$APP_DIR" "$DMG_STAGE/nostube.app"
@@ -225,3 +266,28 @@ jobs:
         with:
           name: nostube-macos-dmg
           path: target/macos/*.dmg
+
+  release:
+    name: GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" \
+            artifacts/nostube-linux-deb/* \
+            artifacts/nostube-windows-zip/* \
+            artifacts/nostube-macos-dmg/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "nostube $TAG" \
+            --generate-notes

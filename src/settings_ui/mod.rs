@@ -28,12 +28,21 @@ pub(super) enum SettingsTab {
     LocalRelay,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum GeneralInputField {
+    SearchService,
+    ImageProxy,
+}
+
 pub(crate) struct SettingsWindow {
     pub(super) main_app: Entity<NosTubeApp>,
     pub(super) focus_handle: FocusHandle,
     pub(super) tab: SettingsTab,
     pub(super) advanced_expanded: bool,
     pub(super) input_active: bool,
+    pub(super) general_field: GeneralInputField,
+    pub(super) search_service_input: TextEditBuffer,
+    pub(super) image_proxy_input: TextEditBuffer,
     pub(super) relay_input: TextEditBuffer,
     pub(super) blossom_input: TextEditBuffer,
     pub(super) preset_input: TextEditBuffer,
@@ -55,14 +64,14 @@ impl SettingsWindow {
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
         let mut preset_input = TextEditBuffer::new();
-        preset_input.set_text(
-            main_app
-                .read(cx)
-                .settings
-                .preset_pubkey
-                .as_deref()
-                .unwrap_or_default(),
-        );
+        let mut search_service_input = TextEditBuffer::new();
+        let mut image_proxy_input = TextEditBuffer::new();
+        {
+            let settings = &main_app.read(cx).settings;
+            preset_input.set_text(settings.preset_pubkey.as_deref().unwrap_or_default());
+            search_service_input.set_text(&settings.search_service_url);
+            image_proxy_input.set_text(&settings.image_proxy_url);
+        }
         if main_app.read(cx).community.available_presets.is_empty() {
             main_app.update(cx, |app, cx| {
                 app.load_moderation_presets(cx);
@@ -75,6 +84,9 @@ impl SettingsWindow {
             tab: SettingsTab::General,
             advanced_expanded: false,
             input_active: false,
+            general_field: GeneralInputField::SearchService,
+            search_service_input,
+            image_proxy_input,
             relay_input: TextEditBuffer::new(),
             blossom_input: TextEditBuffer::new(),
             preset_input,
@@ -110,11 +122,65 @@ impl SettingsWindow {
     /// The text input on the current tab, if it has one.
     fn tab_input(&mut self) -> Option<&mut TextEditBuffer> {
         match self.tab {
+            SettingsTab::General => Some(match self.general_field {
+                GeneralInputField::SearchService => &mut self.search_service_input,
+                GeneralInputField::ImageProxy => &mut self.image_proxy_input,
+            }),
             SettingsTab::Relays => Some(&mut self.relay_input),
             SettingsTab::Blossom => Some(&mut self.blossom_input),
             SettingsTab::ContentFilter => Some(&mut self.preset_input),
             _ => None,
         }
+    }
+
+    pub(super) fn save_search_service_url(&mut self, cx: &mut Context<Self>) {
+        let lang = self.main_app.read(cx).settings.language;
+        let raw = self.search_service_input.text.trim().trim_end_matches('/');
+        let normalized = if raw.is_empty() {
+            crate::nostr_feed::SEARCH_SERVICE_URL.to_string()
+        } else if let Ok(parsed) = url::Url::parse(raw)
+            && matches!(parsed.scheme(), "http" | "https")
+            && parsed.has_host()
+        {
+            raw.to_string()
+        } else {
+            self.input_error = Some(tr(lang, "settings.general.invalid_url").to_string());
+            cx.notify();
+            return;
+        };
+        self.input_error = None;
+        self.search_service_input.set_text(&normalized);
+        self.main_app.update(cx, |app, cx| {
+            app.apply_settings_change(false, cx, |s, _, _| {
+                s.search_service_url = normalized.clone();
+            });
+        });
+        cx.notify();
+    }
+
+    pub(super) fn save_image_proxy_url(&mut self, cx: &mut Context<Self>) {
+        let lang = self.main_app.read(cx).settings.language;
+        let raw = self.image_proxy_input.text.trim().trim_end_matches('/');
+        let normalized = if raw.is_empty() {
+            crate::nostr_feed::IMGPROXY_BASE_URL.to_string()
+        } else if let Ok(parsed) = url::Url::parse(raw)
+            && matches!(parsed.scheme(), "http" | "https")
+            && parsed.has_host()
+        {
+            raw.to_string()
+        } else {
+            self.input_error = Some(tr(lang, "settings.general.invalid_url").to_string());
+            cx.notify();
+            return;
+        };
+        self.input_error = None;
+        self.image_proxy_input.set_text(&normalized);
+        self.main_app.update(cx, |app, cx| {
+            app.apply_settings_change(false, cx, |s, _, _| {
+                s.image_proxy_url = normalized.clone();
+            });
+        });
+        cx.notify();
     }
 
     pub(super) fn refresh_relay_stats(&mut self, cx: &mut Context<Self>) {
@@ -293,6 +359,10 @@ impl SettingsWindow {
             };
             match input.handle_key(&text_key, TextInputOptions::default()) {
                 TextKeyOutcome::Submit => match self.tab {
+                    SettingsTab::General => match self.general_field {
+                        GeneralInputField::SearchService => self.save_search_service_url(cx),
+                        GeneralInputField::ImageProxy => self.save_image_proxy_url(cx),
+                    },
                     SettingsTab::Relays => self.add_relay_from_input(cx),
                     SettingsTab::Blossom => self.add_blossom_from_input(cx),
                     SettingsTab::ContentFilter => self.save_preset_input(cx),

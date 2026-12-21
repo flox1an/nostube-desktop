@@ -16,7 +16,7 @@ use super::url_media::{
     is_hls_media, is_http_url, is_youtube_url, normalize_blossom_servers, normalize_published_at,
     page_cursor, parse_dim_height, resolve_blossom_hash_and_ext,
 };
-use super::{DEFAULT_RELAYS, NSFW_TAGS, SEARCH_AUTHOR_METADATA_TIMEOUT, SEARCH_SERVICE_URL};
+use super::{DEFAULT_RELAYS, NSFW_TAGS, SEARCH_AUTHOR_METADATA_TIMEOUT, search_service_url};
 use crate::video_ref::{
     KIND_ADDRESSABLE_SHORT, KIND_ADDRESSABLE_VIDEO, KIND_REGULAR_SHORT, KIND_REGULAR_VIDEO,
     VideoKey,
@@ -216,7 +216,7 @@ pub async fn search_videos(
     if query.is_empty() {
         return Ok(Vec::new());
     }
-    let endpoint = format!("{SEARCH_SERVICE_URL}/api/search");
+    let endpoint = format!("{}/api/search", search_service_url());
     let mut params: Vec<(&str, String)> = vec![
         ("q", query.to_string()),
         ("limit", limit.clamp(1, 100).to_string()),
@@ -242,7 +242,7 @@ pub async fn fetch_tag_videos(
     if tag.is_empty() {
         return Ok(Vec::new());
     }
-    let endpoint = format!("{SEARCH_SERVICE_URL}/api/tags");
+    let endpoint = format!("{}/api/tags", search_service_url());
     let mut params: Vec<(&str, String)> =
         vec![("t", tag), ("limit", limit.clamp(1, 100).to_string())];
     if offset > 0 {
@@ -386,7 +386,7 @@ pub async fn fetch_related_videos(
     {
         body["presetPubkey"] = serde_json::json!(preset);
     }
-    let endpoint = format!("{SEARCH_SERVICE_URL}/api/recommendations/related");
+    let endpoint = format!("{}/api/recommendations/related", search_service_url());
     let response = http_client()
         .post(&endpoint)
         .header("Content-Type", "application/json")

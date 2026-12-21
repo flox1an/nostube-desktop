@@ -493,6 +493,8 @@ fn main() {
 
     local_relay::init();
     let settings = AppSettings::load();
+    nostr_feed::set_search_service_url(&settings.search_service_url);
+    nostr_feed::set_image_proxy_url(&settings.image_proxy_url);
     let lang = settings.language;
 
     let player = match MpvPlayer::new() {

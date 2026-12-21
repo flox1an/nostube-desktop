@@ -58,10 +58,16 @@ pub struct AppSettings {
     pub language: Language,
     pub nsfw_filter: NsfwFilter,
     pub search_mode: SearchMode,
+    /// Optional custom base URL for the online search & recommendation service.
+    /// Empty or invalid falls back to `nostr_feed::SEARCH_SERVICE_URL`.
+    pub search_service_url: String,
     /// Route thumbnails through the Nostube image proxy (smaller WebP previews, author
     /// Blossom lookup, still frames for videos without a thumbnail). Off = only relays
     /// and Blossom servers are contacted for images.
     pub use_image_proxy: bool,
+    /// Optional custom base URL for the image proxy service.
+    /// Empty or invalid falls back to `nostr_feed::IMGPROXY_BASE_URL`.
+    pub image_proxy_url: String,
     /// macOS: size the main window to the playing video's aspect ratio and keep that
     /// ratio while resizing ("Lock player size to video").
     pub lock_player_size_to_video: bool,
@@ -86,7 +92,9 @@ impl Default for AppSettings {
             language: Language::En,
             nsfw_filter: NsfwFilter::Hide,
             search_mode: SearchMode::Offline,
+            search_service_url: crate::nostr_feed::SEARCH_SERVICE_URL.to_string(),
             use_image_proxy: false,
+            image_proxy_url: crate::nostr_feed::IMGPROXY_BASE_URL.to_string(),
             lock_player_size_to_video: false,
             preset_pubkey: None,
             daily_grouping: true,
@@ -378,7 +386,9 @@ mod tests {
     fn json_round_trip_preserves_all_fields() {
         let original = AppSettings {
             search_mode: SearchMode::Online,
+            search_service_url: "https://search.example.test".to_string(),
             use_image_proxy: true,
+            image_proxy_url: "https://img.example.test".to_string(),
             lock_player_size_to_video: true,
             relays: vec![
                 RelayEntry {

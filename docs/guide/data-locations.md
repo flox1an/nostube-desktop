@@ -70,6 +70,16 @@ To remove the login:
 
 Settings → Cache sets the maximum size of the cache, 2 GB by default. When the cache grows past the limit, the files used least recently are deleted first. You can turn caching off separately for videos and for thumbnails, and empty the cache there.
 
+Videos larger than **500 MiB** are not written to the disk cache: the loopback proxy redirects `libmpv` directly to the upstream URL (`302 Found`) so long videos can seek freely without evicting smaller cached files.
+
+## Troubleshooting playback & seeking
+
+To log timeline clicks, `libmpv` seek calls (`seekable`, `rc`, `time-pos`) and loopback proxy byte-range requests to stderr, start the app with:
+
+```bash
+NOSTUBE_DEBUG_SEEK=1 nostube
+```
+
 ## Backing up, moving and resetting
 
 - **Back up or move to another computer:** copy the data folder. The cache can be rebuilt and does not need to be copied. Sign in again on the new computer, because the login stays in the old computer's credential store.

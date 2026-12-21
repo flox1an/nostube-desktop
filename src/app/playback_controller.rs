@@ -385,10 +385,14 @@ impl NosTubeApp {
         f: impl FnOnce(&mut AppSettings, &MpvPlayer, &mut PlaybackState),
     ) {
         let old_proxy = self.settings.use_image_proxy;
+        let old_proxy_url = self.settings.image_proxy_url.clone();
         let old_servers = self.settings.active_blossom_servers();
         f(&mut self.settings, &self.player, &mut self.playback);
+        nostr_feed::set_search_service_url(&self.settings.search_service_url);
+        nostr_feed::set_image_proxy_url(&self.settings.image_proxy_url);
         self.images.settings_changed(
             old_proxy != self.settings.use_image_proxy
+                || old_proxy_url != self.settings.image_proxy_url
                 || old_servers != self.settings.active_blossom_servers(),
         );
         if let Err(err) = self.settings.save() {

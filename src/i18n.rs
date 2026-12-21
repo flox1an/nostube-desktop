@@ -255,6 +255,17 @@ catalogue! {
         "Lädt Vorschaubilder, Avatare, Banner und Poster über den Nostube-Bild-Proxy. Er kann auch Standbilder aus Videos erzeugen. Bei ausgeschaltetem Proxy lädt die App Bilder direkt von den Quellen und Blossom-Servern.",
         "Loads thumbnails, avatars, banners and posters through the Nostube image proxy. It can also generate still frames from videos. With the proxy off, the app loads images directly from their sources and Blossom servers.",
     ),
+    "settings.general.search_service_url" => ("Suchservice-URL", "Search service URL"),
+    "settings.general.image_proxy_url" => ("Bild-Proxy-URL", "Image proxy URL"),
+    "settings.general.service_url_desc" => (
+        "Optionaler eigener Endpunkt. Leer lassen für den Standard.",
+        "Optional custom endpoint. Leave empty to use the default.",
+    ),
+    "settings.general.save_url" => ("Speichern", "Save"),
+    "settings.general.invalid_url" => (
+        "Bitte eine gültige http://- oder https://-URL eingeben.",
+        "Please enter a valid http:// or https:// URL.",
+    ),
     "time.just_now" => ("gerade eben", "just now"),
     "settings.playback.lock_window_title" => (
         "Playergröße an Video koppeln",

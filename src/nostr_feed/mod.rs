@@ -1,3 +1,4 @@
+use std::sync::{OnceLock, RwLock};
 use std::time::Duration;
 
 mod author;
@@ -17,6 +18,60 @@ pub const DEFAULT_RELAYS: &[&str] = &[
 
 pub const SEARCH_SERVICE_URL: &str = "https://search.nostu.be";
 pub const IMGPROXY_BASE_URL: &str = "https://imgproxy.nostu.be";
+
+fn search_service_slot() -> &'static RwLock<String> {
+    static SLOT: OnceLock<RwLock<String>> = OnceLock::new();
+    SLOT.get_or_init(|| RwLock::new(SEARCH_SERVICE_URL.to_string()))
+}
+
+fn image_proxy_slot() -> &'static RwLock<String> {
+    static SLOT: OnceLock<RwLock<String>> = OnceLock::new();
+    SLOT.get_or_init(|| RwLock::new(IMGPROXY_BASE_URL.to_string()))
+}
+
+/// Normalizes a user-configured HTTP(S) base URL (trims whitespace and trailing slashes).
+/// Returns `default` if empty or invalid.
+pub fn normalize_service_url(raw: &str, default: &str) -> String {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return default.to_string();
+    }
+    if let Ok(parsed) = url::Url::parse(trimmed)
+        && matches!(parsed.scheme(), "http" | "https")
+        && parsed.has_host()
+    {
+        return trimmed.to_string();
+    }
+    default.to_string()
+}
+
+pub fn search_service_url() -> String {
+    search_service_slot()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+pub fn image_proxy_url() -> String {
+    image_proxy_slot()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+pub fn set_search_service_url(raw: &str) {
+    let normalized = normalize_service_url(raw, SEARCH_SERVICE_URL);
+    *search_service_slot()
+        .write()
+        .unwrap_or_else(|e| e.into_inner()) = normalized;
+}
+
+pub fn set_image_proxy_url(raw: &str) {
+    let normalized = normalize_service_url(raw, IMGPROXY_BASE_URL);
+    *image_proxy_slot()
+        .write()
+        .unwrap_or_else(|e| e.into_inner()) = normalized;
+}
 
 pub(super) const METADATA_RELAY: &str = "wss://purplepag.es";
 pub(super) const SEARCH_AUTHOR_METADATA_TIMEOUT: Duration = Duration::from_millis(1500);

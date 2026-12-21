@@ -28,7 +28,8 @@ async fn fetch_first_image(
         };
         let fetch = nostr_feed::fetch_image_bgra(url, max_w, max_h, cache_thumbnails, use_proxy);
         let has_fallback = idx + 1 < urls.len();
-        let fetched = if has_fallback && url.starts_with(nostr_feed::IMGPROXY_BASE_URL) {
+        let proxy_base = nostr_feed::image_proxy_url();
+        let fetched = if has_fallback && url.starts_with(&proxy_base) {
             tokio::time::timeout(PROXY_ATTEMPT_TIMEOUT, fetch)
                 .await
                 .ok()
