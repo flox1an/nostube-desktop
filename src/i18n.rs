@@ -639,6 +639,11 @@ catalogue! {
         "{} beim Doppelklick direkt mit nostube öffnen.",
         "Open {} directly with nostube on double-click.",
     ),
+    "drop.play" => ("Loslassen zum Abspielen", "Drop to play"),
+    "drop.unsupported" => (
+        "Dieses Dateiformat wird nicht unterstützt",
+        "This file format is not supported",
+    ),
     "notice.file_not_found" => (
         "Datei nicht gefunden: {}",
         "File not found: {}",

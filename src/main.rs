@@ -235,6 +235,8 @@ pub(crate) struct NosTubeApp {
     description_expanded: bool,
     info_more_menu_open: bool,
     subtitle_menu_open: bool,
+    /// Files currently dragged over the window from another application.
+    dragged_files: Option<gpui::ExternalPaths>,
     live_status_filter: LiveStatusFilter,
     live_filter_open: bool,
     error_details_open: bool,
@@ -405,6 +407,7 @@ impl NosTubeApp {
             description_expanded: false,
             info_more_menu_open: false,
             subtitle_menu_open: false,
+            dragged_files: None,
             live_status_filter: LiveStatusFilter::default(),
             live_filter_open: false,
             error_details_open: false,
