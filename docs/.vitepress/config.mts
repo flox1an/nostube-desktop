@@ -2,6 +2,8 @@ import { defineConfig } from 'vitepress'
 
 export default defineConfig({
   title: 'Nostube Desktop',
+  // Served from https://flox1an.github.io/nostube-desktop/ (GitHub Pages project site).
+  base: '/nostube-desktop/',
   description: 'The native desktop video client for Nostr',
   cleanUrls: true,
   lastUpdated: true,
@@ -23,6 +25,8 @@ export default defineConfig({
         ],
       },
     ],
+    socialLinks: [{ icon: 'github', link: 'https://github.com/flox1an/nostube-desktop' }],
+    editLink: { pattern: 'https://github.com/flox1an/nostube-desktop/edit/main/docs/:path' },
     search: { provider: 'local' },
     footer: { message: 'Released under the MIT License.' },
   },
