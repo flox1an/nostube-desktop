@@ -38,6 +38,13 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAppl
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSData", "NSGeometry"] }
 raw-window-handle = "0.6"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+khronos-egl = { version = "6", features = ["dynamic"] }
+raw-window-handle = "0.6"
+wayland-client = { version = "0.31", features = ["system"] }
+wayland-protocols = { version = "0.32", features = ["client"] }
+wayland-sys = { version = "0.31", features = ["client", "dlopen", "egl"] }
+
 [build-dependencies]
 pkg-config = "0.3"
 

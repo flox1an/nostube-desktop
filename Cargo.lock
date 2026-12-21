@@ -3654,6 +3654,7 @@ dependencies = [
  "gpui_platform",
  "image",
  "keyring",
+ "khronos-egl",
  "negentropy",
  "nostr",
  "nostr-database",
@@ -3674,6 +3675,9 @@ dependencies = [
  "tokio",
  "tokio-tungstenite 0.30.0",
  "url",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-sys",
 ]
 
 [[package]]

@@ -526,14 +526,7 @@ fn main() {
     nostr_feed::set_image_proxy_url(&settings.image_proxy_url);
     let lang = settings.language;
 
-    let player = match MpvPlayer::new() {
-        Ok(player) => player,
-        Err(err) => {
-            eprintln!("Failed to initialize libmpv: {err}");
-            std::process::exit(1);
-        }
-    };
-    player.set_volume(settings.default_volume);
+    let player = (!gpu_video::NEEDS_WINDOW).then(|| create_player(&settings, None));
 
     let pending_open_files: Arc<std::sync::Mutex<Vec<std::path::PathBuf>>> =
         Arc::new(std::sync::Mutex::new(collect_cli_video_paths()));
@@ -627,7 +620,11 @@ fn main() {
             }),
             focus: true,
             // The GPU video output sits underneath the window; see `video_layer`.
-            window_background: if cfg!(not(target_os = "macos")) && player.gpu_video().is_some() {
+            window_background: if cfg!(not(target_os = "macos"))
+                && player
+                    .as_ref()
+                    .map_or_else(gpu_video::is_expected, |p| p.gpu_video().is_some())
+            {
                 gpui::WindowBackgroundAppearance::Transparent
             } else {
                 gpui::WindowBackgroundAppearance::Opaque
@@ -637,17 +634,38 @@ fn main() {
 
         let runtime = runtime.clone();
         let pending_for_window = pending_for_app.clone();
-        cx.open_window(options, move |window, cx| {
+        let window = cx.open_window(options, move |window, cx| {
+            let player = player.unwrap_or_else(|| create_player(&settings, Some(window)));
             let app = cx.new(|cx| {
                 NosTubeApp::new(runtime, player, settings, pending_for_window, window, cx)
             });
             let layer = app.read(cx).video_layer.clone();
             cx.new(|_| app::video_layer::AppWindowRoot::new(app, layer))
+        });
+        cx.spawn(async move |_| {
+            // Without Vulkan on Linux, for example. Don't linger without a window.
+            if let Err(err) = window.await {
+                eprintln!("Failed to open the window: {err:#}");
+                std::process::exit(1);
+            }
         })
-        .detach_and_log_err(cx);
+        .detach();
 
         cx.activate(true);
     });
+}
+
+fn create_player(settings: &AppSettings, window: Option<&Window>) -> MpvPlayer {
+    match MpvPlayer::new(gpu_video::create(window)) {
+        Ok(player) => {
+            player.set_volume(settings.default_volume);
+            player
+        }
+        Err(err) => {
+            eprintln!("Failed to initialize libmpv: {err}");
+            std::process::exit(1);
+        }
+    }
 }
 
 fn collect_cli_video_paths() -> Vec<std::path::PathBuf> {

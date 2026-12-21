@@ -63,6 +63,10 @@ impl GpuRenderer {
         Self(video)
     }
 
+    pub(crate) fn needs_redraw(&self) -> bool {
+        match *self.0 {}
+    }
+
     pub(crate) fn render(&mut self, _: (u32, u32), _: impl FnOnce(u32, u32, u32) -> bool) -> bool {
         match *self.0 {}
     }

@@ -18,10 +18,9 @@ mod macos;
 pub(crate) use macos::{GpuRenderer, GpuVideo};
 
 #[cfg(target_os = "linux")]
-#[path = "gpu_video/unsupported.rs"]
 mod linux;
 #[cfg(target_os = "linux")]
-pub(crate) use linux::{GpuRenderer, GpuVideo};
+pub(crate) use linux::{GpuRenderer, GpuVideo, is_expected};
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 #[path = "gpu_video/unsupported.rs"]
@@ -29,13 +28,30 @@ mod windows;
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(crate) use windows::{GpuRenderer, GpuVideo};
 
+/// Whether the output can only be created for an existing window. The player, which needs
+/// the output, is then created along with the window instead of before it.
+pub(crate) const NEEDS_WINDOW: bool = cfg!(target_os = "linux");
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn is_expected() -> bool {
+    false
+}
+
+/// Creates the output, or `None` if frames have to be rendered in software.
+pub(crate) fn create(_window: Option<&gpui::Window>) -> Option<GpuVideo> {
+    #[cfg(target_os = "linux")]
+    return GpuVideo::new(_window?);
+    #[cfg(not(target_os = "linux"))]
+    GpuVideo::new()
+}
+
 /// Longest side of the render target. Larger videos are scaled down by mpv.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 const MAX_SIDE: u32 = 3840;
 
 /// Render target for a video of the given (already oriented) size: the native size,
 /// scaled down to fit [`MAX_SIDE`], or 1280x720 while the size is still unknown.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 fn target_size(width: u32, height: u32) -> (u32, u32) {
     if width == 0 || height == 0 {
         return (1280, 720);
@@ -52,7 +68,7 @@ fn target_size(width: u32, height: u32) -> (u32, u32) {
 /// Decides whether a finished frame may be shown. Loading is asynchronous: the previous
 /// source keeps rendering until mpv has switched, and its frames must not appear as the
 /// first picture of the new one.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 #[derive(Default)]
 struct FrameGate {
     requested_load: u64,
@@ -60,7 +76,7 @@ struct FrameGate {
     has_frame: bool,
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 impl FrameGate {
     /// Rejects frames until this load has started; returns its number.
     fn begin_load(&mut self) -> u64 {
