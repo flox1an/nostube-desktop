@@ -1,0 +1,383 @@
+use crate::*;
+
+impl NosTubeApp {
+    pub(crate) fn render_app_shell(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        self.profiles.begin_frame();
+        // Drop replaced video frames from the GPU sprite atlas before building the next tree.
+        for old in self.stale_frames.drain(..) {
+            let _ = window.drop_image(old);
+        }
+
+        let desired_title = if let Some(stream) = self
+            .community
+            .active_live_stream
+            .as_ref()
+            .filter(|_| self.is_live_mode())
+        {
+            let lang = self.settings.language;
+            let title = if stream.title.trim().is_empty() {
+                tr(lang, "live.untitled").to_string()
+            } else {
+                single_line(&stream.title)
+            };
+            format!("{} · {}", tr(lang, "live.badge"), title)
+        } else if let Some(video) = &self.selected_video {
+            format!(
+                "{} · {}",
+                single_line(&video.title),
+                self.author_label(video)
+            )
+        } else {
+            APP_NAME.to_string()
+        };
+        if self.last_window_title != desired_title {
+            window.set_window_title(&desired_title);
+            self.last_window_title = desired_title;
+        }
+
+        let is_fullscreen = window.is_fullscreen();
+        if !self.is_fullscreen && is_fullscreen {
+            // Remember sidebar layout so exiting fullscreen restores it.
+            self.saved_fullscreen_sidebars = Some((
+                self.show_feed_sidebar,
+                self.show_info_sidebar,
+                self.right_sidebar_tab,
+            ));
+            // Entering fullscreen always starts as pure cinema.
+            self.show_feed_sidebar = false;
+            self.show_info_sidebar = false;
+            self.chrome_visible = true;
+            self.last_mouse_move = Instant::now();
+        } else if self.is_fullscreen && !is_fullscreen {
+            if let Some((feed, mut info, tab)) = self.saved_fullscreen_sidebars.take() {
+                self.show_feed_sidebar = feed;
+                // Do not reopen live chat if live mode ended while in fullscreen.
+                if tab == RightSidebarTab::Chat && !self.is_live_mode() {
+                    info = false;
+                }
+                self.show_info_sidebar = info;
+                self.right_sidebar_tab = tab;
+            }
+            self.chrome_visible = true;
+        }
+        self.is_fullscreen = is_fullscreen;
+
+        let show_feed =
+            self.show_feed_sidebar && matches!(self.main_view_mode, MainViewMode::Player);
+        let show_info = self.show_info_sidebar
+            && matches!(
+                self.main_view_mode,
+                MainViewMode::Player | MainViewMode::Shorts
+            );
+        let overlay_cinema = matches!(
+            self.main_view_mode,
+            MainViewMode::Player | MainViewMode::Shorts
+        ) && (self.selected_video.is_some() || self.is_live_mode());
+        let show_chrome = !overlay_cinema || (self.chrome_visible && self.chrome_opacity > 0.001);
+        let chrome_opacity = if overlay_cinema {
+            self.chrome_opacity
+        } else {
+            1.0
+        };
+
+        let main_area: AnyElement = if overlay_cinema {
+            let stage = if matches!(self.main_view_mode, MainViewMode::Shorts) {
+                self.render_shorts_stage(window, cx)
+            } else {
+                self.render_video_canvas(cx)
+            };
+            div()
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .flex()
+                .flex_row()
+                .when(show_feed, |el| el.child(self.render_left_sidebar(cx)))
+                .child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .h_full()
+                        .flex()
+                        .child(stage)
+                        .when(show_chrome, |el| {
+                            let bottom_h = if self.is_live_mode() && self.playback.duration <= 0.0 {
+                                48.0
+                            } else {
+                                72.0
+                            };
+                            el.child(
+                                div()
+                                    .absolute()
+                                    .top(px(0.0))
+                                    .left(px(0.0))
+                                    .right(px(0.0))
+                                    .h(px(38.0))
+                                    .opacity(chrome_opacity)
+                                    .child(self.render_top_bar(
+                                        is_fullscreen || show_feed,
+                                        true,
+                                        cx,
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .absolute()
+                                    .bottom(px(0.0))
+                                    .left(px(0.0))
+                                    .right(px(0.0))
+                                    .h(px(bottom_h))
+                                    .opacity(chrome_opacity)
+                                    .child(self.render_transport_bar(true, cx)),
+                            )
+                        }),
+                )
+                .when(show_info, |el| el.child(self.render_info_sidebar(cx)))
+                .into_any_element()
+        } else {
+            match self.main_view_mode {
+                MainViewMode::BrowseGrid => div()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .child(self.render_browse_grid(window, cx))
+                    .child(self.render_transport_bar(false, cx))
+                    .into_any_element(),
+                MainViewMode::Subscriptions => div()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        self.render_subscriptions_view(window.viewport_size().width.as_f32(), cx),
+                    )
+                    .child(self.render_transport_bar(false, cx))
+                    .into_any_element(),
+                MainViewMode::Live => div()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .child(self.render_live_view(cx))
+                    .child(self.render_transport_bar(false, cx))
+                    .into_any_element(),
+                MainViewMode::Library => div()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .child(self.render_library_view(cx))
+                    .child(self.render_transport_bar(false, cx))
+                    .into_any_element(),
+                MainViewMode::History => div()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .child(self.render_history_view(cx))
+                    .child(self.render_transport_bar(false, cx))
+                    .into_any_element(),
+                MainViewMode::Notifications => div()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .child(self.render_notifications_view(cx))
+                    .child(self.render_transport_bar(false, cx))
+                    .into_any_element(),
+                MainViewMode::AuthorFull(tab) => div()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .child(self.render_author_full_view(tab, window, cx))
+                    .child(self.render_transport_bar(false, cx))
+                    .into_any_element(),
+                MainViewMode::ShortsGrid => div()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .child(self.render_shorts_grid(window, cx))
+                    .child(self.render_transport_bar(false, cx))
+                    .into_any_element(),
+                MainViewMode::Shorts => div()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h(px(0.0))
+                            .w_full()
+                            .flex()
+                            .flex_row()
+                            .child(self.render_shorts_stage(window, cx))
+                            .when(show_info, |el| el.child(self.render_info_sidebar(cx))),
+                    )
+                    .child(self.render_transport_bar(false, cx))
+                    .into_any_element(),
+                MainViewMode::Player => div()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .when(show_feed, |el| el.child(self.render_left_sidebar(cx)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_h(px(0.0))
+                                    .w_full()
+                                    .flex()
+                                    .child(self.render_video_canvas(cx)),
+                            )
+                            .child(self.render_transport_bar(false, cx)),
+                    )
+                    .when(show_info, |el| el.child(self.render_info_sidebar(cx)))
+                    .into_any_element(),
+            }
+        };
+
+        let mut root = div()
+            .id("nostube-root")
+            .relative()
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
+                this.open_settings(cx);
+            }))
+            .on_action(|_: &CloseWindow, window, _| {
+                window.remove_window();
+            })
+            .on_action(cx.listener(|this, _: &PastePlayAction, window, cx| {
+                this.paste_and_play(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &RefreshFeedAction, _, cx| {
+                this.reload_current_list(cx);
+            }))
+            .on_action(cx.listener(|this, _: &FocusSearchAction, window, cx| {
+                this.begin_search_focus(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenAccountAction, window, cx| {
+                this.open_account_panel(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &TogglePlayPauseAction, _, cx| {
+                if this.selected_video.is_some() {
+                    this.player.toggle_pause();
+                    this.playback.paused = !this.playback.paused;
+                    this.note_user_activity();
+                    cx.notify();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleMuteAction, _, cx| {
+                this.player.toggle_mute();
+                this.playback.muted = !this.playback.muted;
+                this.note_user_activity();
+                cx.notify();
+            }))
+            .on_action(
+                cx.listener(|this, _: &ToggleFeedSidebarAction, window, cx| {
+                    this.toggle_feed_sidebar(window, cx);
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &ToggleInfoSidebarAction, window, cx| {
+                    this.toggle_info_sidebar(window, cx);
+                }),
+            )
+            .on_action(cx.listener(|this, _: &ToggleBrowseGridAction, window, cx| {
+                this.toggle_browse_grid(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleFullscreenAction, window, cx| {
+                window.toggle_fullscreen();
+                this.note_user_activity();
+                cx.notify();
+            }))
+            .on_key_down(cx.listener(Self::handle_key_down))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if this.search_focused {
+                        this.search_focused = false;
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_mouse_move(cx.listener(Self::handle_mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::handle_mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::handle_mouse_up))
+            .flex()
+            .flex_col()
+            .size_full()
+            .bg(rgb(BG_CANVAS))
+            .text_color(rgb(TEXT_PRIMARY));
+
+        if overlay_cinema {
+            root = root.child(main_area);
+        } else {
+            root = root
+                .child(self.render_top_bar(is_fullscreen, false, cx))
+                .when(
+                    !matches!(
+                        self.main_view_mode,
+                        MainViewMode::Player | MainViewMode::Shorts
+                    ),
+                    |el| el.child(self.render_community_nav_bar(cx)),
+                )
+                .when(
+                    self.search_focused
+                        && !matches!(
+                            self.main_view_mode,
+                            MainViewMode::BrowseGrid | MainViewMode::Player
+                        ),
+                    |el| {
+                        el.child(
+                            div()
+                                .w_full()
+                                .flex_shrink_0()
+                                .px_4()
+                                .py_2()
+                                .bg(rgb(BG_CHROME))
+                                .border_b_1()
+                                .border_color(rgb(BORDER_SUBTLE))
+                                .child(self.render_search_box("overlay-search", cx)),
+                        )
+                    },
+                )
+                .child(main_area);
+        }
+
+        if self.login_panel_open || self.profile_panel_open {
+            root = root.child(self.render_account_overlay(cx));
+        }
+
+        for overlay in self.render_community_overlays(cx) {
+            root = root.child(overlay);
+        }
+
+        root
+    }
+}

@@ -1,0 +1,96 @@
+use std::time::Duration;
+
+mod author;
+mod event_parser;
+mod search;
+mod types;
+mod url_media;
+
+pub const DEFAULT_RELAYS: &[&str] = &[
+    "wss://relay.nostu.be",
+    "wss://relay.divine.video",
+    "wss://relay.primal.net",
+    "wss://nos.lol",
+    "wss://offchain.pub",
+    "wss://nostr.wine",
+];
+
+pub const SEARCH_SERVICE_URL: &str = "https://search.nostu.be";
+pub const IMGPROXY_BASE_URL: &str = "https://imgproxy.nostu.be";
+
+pub(super) const METADATA_RELAY: &str = "wss://purplepag.es";
+pub(super) const SEARCH_AUTHOR_METADATA_TIMEOUT: Duration = Duration::from_millis(1500);
+pub(super) const NON_BLOSSOM_THUMB_HOSTS: &[&str] = &[
+    "video.nostr.build",
+    "image.nostr.build",
+    "pfp.nostr.build",
+    "cdn.nostrcheck.me",
+];
+pub(super) const KIND_PLAYLIST: u16 = 30005;
+pub(super) const KIND_RELAY_LIST: u16 = 10002;
+
+#[allow(dead_code)]
+pub(super) const THUMB_MAX_WIDTH: u32 = 480;
+#[allow(dead_code)]
+pub(super) const THUMB_MAX_HEIGHT: u32 = 270;
+
+pub(super) const VIDEO_EXTENSIONS: &[&str] = &[".mp4", ".m4v", ".webm", ".mov", ".m3u8", ".mpd"];
+pub(super) const NSFW_TAGS: &[&str] = &["nsfw", "porn", "adult", "18+"];
+
+pub(crate) use self::author::latest_profiles;
+pub use self::author::{
+    cached_catalog, fetch_author_catalog, fetch_playlist_videos, fetch_profile_brief,
+    fetch_profiles, fetch_video_by_nip19,
+};
+pub use self::event_parser::parse_video_event_public;
+#[cfg(test)]
+use self::event_parser::resolve_video_ref;
+pub(crate) use self::search::video_page;
+pub use self::search::{
+    fetch_related_videos, fetch_shorts_page, fetch_tag_videos, fetch_videos_page, search_videos,
+};
+pub use self::types::{
+    AuthorCatalog, AuthorPlaylist, AuthorProfile, SearchDate, SearchDuration, SearchFeature,
+    SearchOptions, SearchSafety, SearchSort, SearchType, VideoItem, VideoVariant,
+};
+#[cfg(test)]
+use self::types::{PlaylistRef, VideoPage};
+#[cfg(test)]
+use self::url_media::fetch_thumbnail_bgra;
+pub use self::url_media::{
+    extract_author_from_nip19, fetch_image_bgra, format_duration, video_frame_thumbnail_url,
+};
+
+#[cfg(test)]
+use self::author::{
+    apply_metadata_to_profile, extract_metadata_name, extract_outbox_relays, pick_latest_metadata,
+    profile_from_metadata_event,
+};
+#[cfg(test)]
+use self::event_parser::{
+    insert_deduped_video, parse_playlist_event, parse_video_event, prefer_candidate,
+    sorted_videos_from_dedup,
+};
+#[cfg(test)]
+use self::search::{map_related_hit, map_search_hit, search_query_params};
+#[cfg(test)]
+use self::types::{RelatedResponse, SearchResponse};
+#[cfg(test)]
+use self::url_media::{
+    decode_image_bgra, ext_from_mime_type, extract_blossom_hash_and_ext, extract_nip19_token,
+    is_http_url, is_playable_media, is_youtube_url, normalize_archive_org_url,
+    normalize_blossom_servers, normalize_published_at, page_cursor, parse_dim_height,
+    parse_duration_secs, parse_published_at, resolve_blossom_hash_and_ext, strip_urls,
+};
+#[cfg(test)]
+use crate::video_ref::{
+    KIND_ADDRESSABLE_SHORT, KIND_ADDRESSABLE_VIDEO, KIND_REGULAR_SHORT, KIND_REGULAR_VIDEO,
+};
+#[cfg(test)]
+use nostr_sdk::prelude::{Event, Kind, Timestamp};
+#[cfg(test)]
+use std::collections::{HashMap, HashSet};
+
+#[cfg(test)]
+#[path = "../nostr_feed_tests.rs"]
+mod tests;

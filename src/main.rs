@@ -1,0 +1,543 @@
+mod app;
+mod community;
+#[cfg(test)]
+mod community_acceptance_tests;
+mod community_ui;
+mod community_views;
+mod i18n;
+mod icons;
+mod keychain;
+mod live;
+mod local_relay;
+mod media_cache;
+mod moderation;
+mod mpv_player;
+mod nip46;
+mod nostr_feed;
+mod profiles;
+mod settings;
+mod settings_ui;
+mod text_edit;
+mod ui_controls;
+mod video_proxy;
+mod video_ref;
+mod watch_history;
+
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use gpui::{
+    AnyElement, App, Bounds, ClipboardItem, Context, FocusHandle, FontWeight, KeyBinding,
+    KeyDownEvent, Menu, MenuItem, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ObjectFit, Pixels, QuitMode, RenderImage, ScrollEvent, ScrollHandle, SharedString,
+    SystemMenuType, Task, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds,
+    WindowControlArea, WindowHandle, WindowOptions, actions, canvas, div, img, point, prelude::*,
+    px, relative, rgb, rgba, size,
+};
+use gpui_platform::application;
+use smallvec::smallvec;
+use tokio::sync::{Semaphore, mpsc, oneshot};
+
+use i18n::{Language, tf, tr};
+use mpv_player::{MpvPlayer, PlaybackState};
+use nip46::{Nip46Session, PairingAttempt};
+use nostr::prelude::{PublicKey as Nip46PublicKey, ToBech32};
+use nostr_feed::{
+    AuthorCatalog, AuthorPlaylist, AuthorProfile, SearchDate, SearchDuration, SearchFeature,
+    SearchOptions, SearchSafety, SearchSort, SearchType, VideoItem, VideoVariant,
+};
+use settings::{AppSettings, NsfwFilter};
+use settings_ui::SettingsWindow;
+use watch_history::WatchHistory;
+
+pub(crate) use app::models::*;
+pub(crate) use app::video_helpers::*;
+
+actions!(
+    nostube,
+    [
+        OpenSettings,
+        CloseWindow,
+        QuitApp,
+        PastePlayAction,
+        RefreshFeedAction,
+        TogglePlayPauseAction,
+        ToggleMuteAction,
+        ToggleFeedSidebarAction,
+        ToggleInfoSidebarAction,
+        ToggleBrowseGridAction,
+        ToggleFullscreenAction,
+        FocusSearchAction,
+        OpenAccountAction,
+    ]
+);
+
+const APP_NAME: &str = "nostube";
+const FETCH_VIDEO_LIMIT: usize = 30;
+const SEARCH_RESULT_LIMIT: usize = 50;
+const SEARCH_INPUT_MAX_CHARS: usize = 256;
+const RELATED_VIDEO_LIMIT: usize = 12;
+const MAX_CONCURRENT_IMAGES: usize = 6;
+const FRAME_POLL_INTERVAL: Duration = Duration::from_millis(16);
+const FULLSCREEN_HIDE_DELAY: Duration = Duration::from_millis(1300);
+const CHROME_FADE_DURATION: Duration = Duration::from_millis(280);
+const NOTICE_DURATION: Duration = Duration::from_secs(4);
+const SPEED_STEPS: &[f64] = &[1.0, 1.25, 1.5, 2.0, 0.5];
+
+// Re-exported from `ui_controls` so the app shares a single palette source of truth.
+const BG_CANVAS: u32 = 0x000000;
+const BG_CHROME: u32 = 0x121218;
+const BG_SIDEBAR: u32 = 0x13131a;
+const BG_TRANSPORT: u32 = 0x14141b;
+const BG_ELEVATED: u32 = 0x16161e;
+pub(crate) const BG_CARD: u32 = ui_controls::CARD_BG;
+pub(crate) const BG_CARD_HOVER: u32 = 0x20202d;
+const BG_ACTIVE_ROW: u32 = 0x1e1e2b;
+const BG_BUTTON: u32 = 0x1d1d27;
+const BG_BUTTON_HOVER: u32 = 0x282836;
+const BG_STILL_PLAYING: u32 = 0x1b1829;
+const BORDER_SUBTLE: u32 = 0x23232f;
+const BORDER_VIOLET: u32 = 0x3b2f63;
+const ACCENT_VIOLET: u32 = ui_controls::ACCENT;
+const ACCENT_VIOLET_HOVER: u32 = ui_controls::ACCENT_HOVER;
+const ACCENT_VIOLET_TEXT: u32 = ui_controls::ACCENT_TEXT;
+const TEXT_PRIMARY: u32 = ui_controls::TEXT_PRIMARY;
+const TEXT_SECONDARY: u32 = ui_controls::TEXT_SECONDARY;
+const TEXT_MUTED: u32 = ui_controls::TEXT_MUTED;
+const TEXT_ERROR: u32 = 0xf87171;
+
+pub(crate) struct NosTubeApp {
+    runtime: Arc<tokio::runtime::Runtime>,
+    video_proxy: Option<video_proxy::VideoProxy>,
+    player: MpvPlayer,
+    focus_handle: FocusHandle,
+    feed_scroll_handle: ScrollHandle,
+    author_scroll_handle: ScrollHandle,
+    playlist_scroll_handle: ScrollHandle,
+    grid_scroll_handle: ScrollHandle,
+    author_full_scroll_handle: ScrollHandle,
+    info_scroll_handle: ScrollHandle,
+    // Feed & shared image cache
+    videos: Vec<VideoItem>,
+    shorts_videos: Vec<VideoItem>,
+    shorts_loading: bool,
+    shorts_error: Option<String>,
+    thumbnails: HashMap<String, Arc<RenderImage>>,
+    loading_thumbnails: HashSet<String>,
+    proxy_thumbnail_retries: HashMap<String, u8>,
+    image_result_tx: mpsc::UnboundedSender<(String, Option<(u32, u32, Vec<u8>)>)>,
+    image_semaphore: Arc<Semaphore>,
+    feed_loading: bool,
+    feed_error: Option<String>,
+    feed_cursor_until: Option<u64>,
+    feed_loading_more: bool,
+    feed_exhausted: bool,
+    browse_mode: BrowseMode,
+    search_input: String,
+    search_focused: bool,
+    search_options: SearchOptions,
+    search_filters_open: bool,
+    list_generation: u64,
+    // Related videos & local watch history
+    related_videos: Vec<VideoItem>,
+    related_loading: bool,
+    related_error: Option<String>,
+    related_for_video_id: Option<String>,
+    related_generation: u64,
+    history: WatchHistory,
+    last_history_save: Instant,
+    last_history_tick: Instant,
+    last_shorts_wheel: Instant,
+    // NIP-46 remote signer account
+    account_session: Option<Nip46Session>,
+    session_state: community::session::SessionState,
+    community: community_ui::CommunityUiState,
+    profiles: profiles::Profiles,
+    local: local_relay::LocalState,
+    account_signer_online: Option<bool>,
+    login_panel_open: bool,
+    profile_panel_open: bool,
+    delivery_panel_open: bool,
+    login_reason: Option<LoginReason>,
+    login_details_open: bool,
+    login_phase: LoginPhase,
+    login_uri: Option<String>,
+    login_qr: Option<Arc<RenderImage>>,
+    login_generation: u64,
+    login_cancel: Option<Arc<AtomicBool>>,
+    // Playback state
+    selected_video: Option<VideoItem>,
+    current_frame: Option<Arc<RenderImage>>,
+    stale_frames: Vec<Arc<RenderImage>>,
+    last_frame_seq: u64,
+    playback: PlaybackState,
+    eof_advanced: bool,
+    last_video_load: Instant,
+    // Hybrid Player-First navigation & author/playlist state
+    sidebar_mode: SidebarMode,
+    main_view_mode: MainViewMode,
+    active_queue: ActiveQueue,
+    author_catalog: Option<AuthorCatalog>,
+    active_author_pubkey: Option<String>,
+    author_loading: bool,
+    author_error: Option<String>,
+    active_playlist: Option<AuthorPlaylist>,
+    playlist_videos: Vec<VideoItem>,
+    playlist_loading: bool,
+    playlist_error: Option<String>,
+    // Layout / fullscreen state
+    show_feed_sidebar: bool,
+    show_info_sidebar: bool,
+    right_sidebar_tab: RightSidebarTab,
+    playback_details_open: bool,
+    description_expanded: bool,
+    info_more_menu_open: bool,
+    error_details_open: bool,
+    saved_fullscreen_sidebars: Option<(bool, bool, RightSidebarTab)>,
+    saved_gallery_sidebars: Option<SavedSidebarLayout>,
+    nav_back_stack: Vec<NavSnapshot>,
+    is_fullscreen: bool,
+    chrome_visible: bool,
+    chrome_opacity: f32,
+    last_window_title: String,
+    last_mouse_move: Instant,
+    notice: Option<(String, Instant)>,
+    // Bounds trackers & drag state for exact seeking & volume scrubbing
+    progress_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    volume_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    dragging_seek: bool,
+    seek_preview_secs: Option<f64>,
+    last_drag_seek: Instant,
+    dragging_volume: bool,
+    // Settings state (opened in its own native macOS window)
+    pub(crate) settings: AppSettings,
+    settings_window: Option<WindowHandle<SettingsWindow>>,
+    _open_settings_task: Option<Task<()>>,
+    // Background task handles
+    _feed_task: Option<Task<()>>,
+    _load_more_task: Option<Task<()>>,
+    _image_task: Option<Task<()>>,
+    _author_task: Option<Task<()>>,
+    _playlist_task: Option<Task<()>>,
+    _nip19_task: Option<Task<()>>,
+    _related_task: Option<Task<()>>,
+    _login_task: Option<Task<()>>,
+    _profile_task: Option<Task<()>>,
+    _ping_task: Option<Task<()>>,
+    _poll_task: Option<Task<()>>,
+}
+
+impl NosTubeApp {
+    fn new(
+        runtime: Arc<tokio::runtime::Runtime>,
+        player: MpvPlayer,
+        settings: AppSettings,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let focus_handle = cx.focus_handle();
+        focus_handle.focus(window, cx);
+        media_cache::MediaCache::global().set_max_size_bytes(settings.max_cache_size_bytes());
+        let video_proxy = match video_proxy::VideoProxy::start(
+            &runtime,
+            media_cache::MediaCache::global().clone(),
+        ) {
+            Ok(proxy) => {
+                eprintln!("[video_proxy] listening on 127.0.0.1:{}", proxy.port());
+                Some(proxy)
+            }
+            Err(err) => {
+                eprintln!("[video_proxy] failed to start loopback proxy: {err}");
+                None
+            }
+        };
+        let initial_state = player.state();
+        let (image_result_tx, image_result_rx) =
+            mpsc::unbounded_channel::<(String, Option<(u32, u32, Vec<u8>)>)>();
+
+        let mut app = Self {
+            runtime,
+            video_proxy,
+            player,
+            focus_handle,
+            feed_scroll_handle: ScrollHandle::new(),
+            author_scroll_handle: ScrollHandle::new(),
+            playlist_scroll_handle: ScrollHandle::new(),
+            grid_scroll_handle: ScrollHandle::new(),
+            author_full_scroll_handle: ScrollHandle::new(),
+            info_scroll_handle: ScrollHandle::new(),
+            videos: Vec::new(),
+            shorts_videos: Vec::new(),
+            shorts_loading: false,
+            shorts_error: None,
+            thumbnails: HashMap::new(),
+            loading_thumbnails: HashSet::new(),
+            proxy_thumbnail_retries: HashMap::new(),
+            image_result_tx,
+            image_semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_IMAGES)),
+            feed_loading: false,
+            feed_error: None,
+            feed_cursor_until: None,
+            feed_loading_more: false,
+            feed_exhausted: false,
+            browse_mode: BrowseMode::Feed,
+            search_input: String::new(),
+            search_focused: false,
+            search_options: SearchOptions::default(),
+            search_filters_open: false,
+            list_generation: 0,
+            related_videos: Vec::new(),
+            related_loading: false,
+            related_error: None,
+            related_for_video_id: None,
+            related_generation: 0,
+            history: WatchHistory::load(),
+            last_history_save: Instant::now(),
+            last_history_tick: Instant::now() - Duration::from_secs(2),
+            last_shorts_wheel: Instant::now() - Duration::from_secs(1),
+            account_session: None,
+            session_state: community::session::SessionState::guest(),
+            community: community_ui::CommunityUiState::load(),
+            profiles: Default::default(),
+            local: Default::default(),
+            account_signer_online: None,
+            login_panel_open: false,
+            profile_panel_open: false,
+            delivery_panel_open: false,
+            login_reason: None,
+            login_details_open: false,
+            login_phase: LoginPhase::Idle,
+            login_uri: None,
+            login_qr: None,
+            login_generation: 0,
+            login_cancel: None,
+            selected_video: None,
+            current_frame: None,
+            stale_frames: Vec::new(),
+            last_frame_seq: 0,
+            playback: initial_state,
+            eof_advanced: false,
+            last_video_load: Instant::now(),
+            sidebar_mode: SidebarMode::Feed,
+            main_view_mode: MainViewMode::BrowseGrid,
+            active_queue: ActiveQueue::GlobalFeed,
+            author_catalog: None,
+            active_author_pubkey: None,
+            author_loading: false,
+            author_error: None,
+            active_playlist: None,
+            playlist_videos: Vec::new(),
+            playlist_loading: false,
+            playlist_error: None,
+            show_feed_sidebar: true,
+            show_info_sidebar: false,
+            right_sidebar_tab: RightSidebarTab::Info,
+            playback_details_open: false,
+            description_expanded: false,
+            info_more_menu_open: false,
+            error_details_open: false,
+            saved_fullscreen_sidebars: None,
+            saved_gallery_sidebars: None,
+            nav_back_stack: Vec::new(),
+            is_fullscreen: window.is_fullscreen(),
+            chrome_visible: true,
+            chrome_opacity: 1.0,
+            last_window_title: APP_NAME.to_string(),
+            last_mouse_move: Instant::now(),
+            notice: None,
+            progress_bounds: Rc::new(Cell::new(None)),
+            volume_bounds: Rc::new(Cell::new(None)),
+            dragging_seek: false,
+            seek_preview_secs: None,
+            last_drag_seek: Instant::now(),
+            dragging_volume: false,
+            settings,
+            settings_window: None,
+            _open_settings_task: None,
+            _feed_task: None,
+            _load_more_task: None,
+            _image_task: None,
+            _author_task: None,
+            _playlist_task: None,
+            _nip19_task: None,
+            _related_task: None,
+            _login_task: None,
+            _profile_task: None,
+            _ping_task: None,
+            _poll_task: None,
+        };
+        app.start_image_receiver(image_result_rx, cx);
+        app.start_local(cx);
+        app.load_moderation_presets(cx);
+        app.refresh_feed(cx);
+        app.restore_account_session(cx);
+        app.start_poll_loop(cx);
+        app
+    }
+
+    pub(crate) fn set_notice(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
+        self.notice = Some((message.into(), Instant::now() + NOTICE_DURATION));
+        cx.notify();
+    }
+
+    /// Runs an async job on the Tokio runtime and applies its result on the GPUI foreground thread.
+    #[allow(dead_code)]
+    pub(crate) fn spawn_tokio_update<T, Fut, F>(&self, fut: Fut, on_done: F, cx: &mut Context<Self>)
+    where
+        T: Send + 'static,
+        Fut: std::future::Future<Output = T> + Send + 'static,
+        F: FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    {
+        let (tx, rx) = oneshot::channel();
+        self.runtime.spawn(async move {
+            let _ = tx.send(fut.await);
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(value) = rx.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                on_done(this, value, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn note_user_activity(&mut self) {
+        self.last_mouse_move = Instant::now();
+        self.chrome_visible = true;
+        self.chrome_opacity = 1.0;
+    }
+}
+
+impl Render for NosTubeApp {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.render_app_shell(window, cx)
+    }
+}
+
+#[cfg(test)]
+#[path = "main_tests.rs"]
+mod tests;
+
+fn main() {
+    let runtime = Arc::new(
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("failed to initialize Tokio runtime"),
+    );
+
+    local_relay::init();
+    let settings = AppSettings::load();
+    let lang = settings.language;
+
+    let player = match MpvPlayer::new() {
+        Ok(player) => player,
+        Err(err) => {
+            eprintln!("Failed to initialize libmpv: {err}");
+            std::process::exit(1);
+        }
+    };
+    player.set_volume(settings.default_volume);
+
+    application()
+        .with_assets(icons::EmbeddedAssets)
+        .with_quit_mode(QuitMode::LastWindowClosed)
+        .run(move |cx: &mut App| {
+            cx.on_action(|_: &QuitApp, cx| cx.quit());
+            cx.bind_keys([
+                KeyBinding::new("cmd-,", OpenSettings, None),
+                KeyBinding::new("cmd-.", OpenSettings, None),
+                KeyBinding::new("cmd-w", CloseWindow, None),
+                KeyBinding::new("cmd-q", QuitApp, None),
+                KeyBinding::new("cmd-r", RefreshFeedAction, None),
+                KeyBinding::new("cmd-f", FocusSearchAction, None),
+                KeyBinding::new("cmd-b", ToggleFeedSidebarAction, None),
+                KeyBinding::new("cmd-i", ToggleInfoSidebarAction, None),
+                KeyBinding::new("cmd-g", ToggleBrowseGridAction, None),
+                KeyBinding::new("cmd-ctrl-f", ToggleFullscreenAction, None),
+            ]);
+            cx.set_menus([
+                Menu::new(APP_NAME).items([
+                    MenuItem::action(tr(lang, "menu.account"), OpenAccountAction),
+                    MenuItem::action(tr(lang, "menu.settings"), OpenSettings),
+                    MenuItem::separator(),
+                    MenuItem::os_submenu(tr(lang, "menu.services"), SystemMenuType::Services),
+                    MenuItem::separator(),
+                    MenuItem::action(tr(lang, "menu.quit"), QuitApp),
+                ]),
+                Menu::new(tr(lang, "menu.file")).items([
+                    MenuItem::action(tr(lang, "menu.open_clipboard"), PastePlayAction),
+                    MenuItem::action(tr(lang, "menu.refresh_feed"), RefreshFeedAction),
+                ]),
+                Menu::new(tr(lang, "menu.playback")).items([
+                    MenuItem::action(tr(lang, "menu.play_pause"), TogglePlayPauseAction),
+                    MenuItem::action(tr(lang, "menu.mute_unmute"), ToggleMuteAction),
+                ]),
+                Menu::new(tr(lang, "menu.view")).items([
+                    MenuItem::action(tr(lang, "menu.search"), FocusSearchAction),
+                    MenuItem::separator(),
+                    MenuItem::action(
+                        tr(lang, "menu.toggle_feed_sidebar"),
+                        ToggleFeedSidebarAction,
+                    ),
+                    MenuItem::action(
+                        tr(lang, "menu.toggle_info_sidebar"),
+                        ToggleInfoSidebarAction,
+                    ),
+                    MenuItem::action(tr(lang, "menu.toggle_browse_grid"), ToggleBrowseGridAction),
+                    MenuItem::separator(),
+                    MenuItem::action(tr(lang, "menu.toggle_fullscreen"), ToggleFullscreenAction),
+                ]),
+            ]);
+
+            #[cfg(target_os = "macos")]
+            set_macos_dock_icon();
+
+            let bounds = Bounds::centered(None, size(px(1320.0), px(840.0)), cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions {
+                    title: Some(APP_NAME.into()),
+                    appears_transparent: true,
+                    traffic_light_position: Some(point(px(14.0), px(12.0))),
+                }),
+                focus: true,
+                ..Default::default()
+            };
+
+            let runtime = runtime.clone();
+            cx.open_window(options, move |window, cx| {
+                cx.new(|cx| NosTubeApp::new(runtime, player, settings, window, cx))
+            })
+            .detach_and_log_err(cx);
+
+            cx.activate(true);
+        });
+}
+
+#[cfg(target_os = "macos")]
+fn set_macos_dock_icon() {
+    use objc2::{AnyThread, MainThreadMarker};
+    use objc2_app_kit::{NSApplication, NSImage};
+    use objc2_foundation::NSData;
+
+    const APP_ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
+
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let data = NSData::with_bytes(APP_ICON_PNG);
+    if let Some(icon) = NSImage::initWithData(NSImage::alloc(), &data) {
+        let app = NSApplication::sharedApplication(mtm);
+        unsafe {
+            app.setApplicationIconImage(Some(&icon));
+        }
+    }
+}

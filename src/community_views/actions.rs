@@ -1,0 +1,516 @@
+use super::*;
+
+impl NosTubeApp {
+    /// Sign a community event via NIP-46, track per-relay delivery, and invoke
+    /// `on_confirmed` or `on_failed` on the GPUI thread.
+    ///
+    /// Returns `false` if `delivery.begin_signing` rejected the request (e.g., duplicate click).
+    fn dispatch_signed_action(
+        &mut self,
+        session: Nip46Session,
+        key: String,
+        req: SignRequest,
+        on_confirmed: impl FnOnce(&mut Self, nostr_sdk::prelude::Event, &mut Context<Self>) + 'static,
+        on_failed: impl FnOnce(&mut Self, Option<&SignOutcome>, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let ticket = self.session_state.current_ticket();
+        let owner = session.user_pubkey.clone();
+        if !self
+            .community
+            .delivery
+            .begin_signing(key.clone(), req.action, ticket.generation)
+        {
+            return false;
+        }
+        let write_relays = self
+            .session_state
+            .relay_plan(&self.settings.relays)
+            .write_relays;
+        let (tx, rx) = oneshot::channel();
+        self.runtime.spawn(async move {
+            let outcome = sign_event_with_session(
+                &session,
+                req,
+                &owner,
+                ticket.generation,
+                Duration::from_secs(20),
+            )
+            .await;
+            let _ = tx.send(outcome);
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(outcome) = rx.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                if !this.session_state.is_current(&ticket) {
+                    return;
+                }
+                match outcome {
+                    SignOutcome::Signed { event, .. } => {
+                        let _ = this.community.delivery.attach_signed(
+                            &key,
+                            event.clone(),
+                            &write_relays,
+                        );
+                        let (ptx, prx) = oneshot::channel();
+                        let ev_clone = event.clone();
+                        let relays = write_relays.clone();
+                        this.runtime.spawn(async move {
+                            let res = publish_event_per_relay(ev_clone, relays).await;
+                            let _ = ptx.send(res);
+                        });
+                        let key_inner = key.clone();
+                        cx.spawn(async move |this, cx| {
+                            let Ok(results) = prx.await else {
+                                return;
+                            };
+                            let _ = this.update(cx, |this, cx| {
+                                for (url, st) in results {
+                                    this.community
+                                        .delivery
+                                        .record_relay_result(&key_inner, &url, st);
+                                }
+                                if this
+                                    .community
+                                    .delivery
+                                    .get(&key_inner)
+                                    .is_some_and(|op| op.is_confirmed())
+                                {
+                                    on_confirmed(this, event, cx);
+                                } else {
+                                    on_failed(this, None, cx);
+                                }
+                                cx.notify();
+                            });
+                        })
+                        .detach();
+                    }
+                    other => {
+                        this.community
+                            .delivery
+                            .apply_sign_outcome_failure(&key, &other);
+                        on_failed(this, Some(&other), cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+        true
+    }
+
+    pub(crate) fn toggle_follow_author(&mut self, target_pubkey: String, cx: &mut Context<Self>) {
+        let Some(session) = self.account_session.clone() else {
+            self.open_login_panel_for(Some(LoginReason::Follow), cx);
+            return;
+        };
+        let ticket = self.session_state.current_ticket();
+        let owner = session.user_pubkey.clone();
+        let currently = is_following(&self.community.follows, &target_pubkey);
+        let change = if currently {
+            FollowChange::Unfollow(target_pubkey.clone())
+        } else {
+            FollowChange::Follow(target_pubkey.clone())
+        };
+        let unsigned = match build_follow_set_update(&self.community.follows, change) {
+            Ok(u) => u,
+            Err(err) => {
+                self.set_notice(format!("{err:?}"), cx);
+                return;
+            }
+        };
+        let key = format!("follow:{owner}");
+        let req = unsigned.to_sign_request(&owner, ticket.generation);
+        self.dispatch_signed_action(
+            session,
+            key,
+            req,
+            |this, event, cx| {
+                apply_confirmed_follow_event(&mut this.community.follows, &event);
+                this.load_subscriptions_feed(cx);
+            },
+            |this, outcome, cx| {
+                if let Some(other) = outcome {
+                    this.set_notice(format!("{other:?}"), cx);
+                }
+            },
+            cx,
+        );
+    }
+
+    pub(crate) fn submit_reaction(
+        &mut self,
+        video: VideoItem,
+        polarity: ReactionPolarity,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.account_session.clone() else {
+            self.open_login_panel_for(Some(LoginReason::Reaction), cx);
+            return;
+        };
+        let ticket = self.session_state.current_ticket();
+        let owner = session.user_pubkey.clone();
+        let video_ref = video.video_ref();
+        let Ok(unsigned) = build_reaction_event(&video_ref, polarity) else {
+            return;
+        };
+        let req = unsigned.to_sign_request(&owner, ticket.generation);
+        let key = format!("react:{}", video_ref.canonical_key());
+        let vr_ok = video_ref.clone();
+        let vr_err = video_ref.clone();
+        if self.dispatch_signed_action(
+            session,
+            key,
+            req,
+            move |this, event, _| {
+                this.community
+                    .reactions
+                    .confirm_event(&vr_ok, event.clone());
+                this.community.own_reactions.push(event);
+            },
+            move |this, outcome, _| {
+                let reason = match outcome {
+                    Some(other) => format!("{other:?}"),
+                    None => "relay_unconfirmed".to_string(),
+                };
+                this.community.reactions.reject_pending(&vr_err, reason);
+            },
+            cx,
+        ) {
+            self.community.reactions.begin_pending(&video_ref, polarity);
+        }
+    }
+
+    pub(crate) fn submit_comment(&mut self, cx: &mut Context<Self>) {
+        let Some(video) = self.selected_video.clone() else {
+            return;
+        };
+        let Some(session) = self.account_session.clone() else {
+            self.open_login_panel_for(Some(LoginReason::Comment), cx);
+            return;
+        };
+        let ticket = self.session_state.current_ticket();
+        let owner = session.user_pubkey.clone();
+        let video_ref = video.video_ref();
+        let parent_id = self
+            .community
+            .comment_reply_parent
+            .as_ref()
+            .map(|(id, _)| id.clone());
+        let draft_key = CommentDraftKey {
+            owner_pubkey: owner.clone(),
+            video_key: video_ref.canonical_key(),
+            parent_comment_id: parent_id.clone(),
+        };
+        let text = self
+            .community
+            .comment_drafts
+            .get_draft(&draft_key)
+            .to_string();
+        let parent_node = parent_id
+            .as_deref()
+            .and_then(|pid| find_comment_node(&self.community.comments.tree, pid));
+        let Ok(unsigned) = build_comment_event(&video_ref, parent_node, &text, false) else {
+            return;
+        };
+        let req = unsigned.to_sign_request(&owner, ticket.generation);
+        let key = format!("comment:{}", video_ref.canonical_key());
+        self.dispatch_signed_action(
+            session,
+            key,
+            req,
+            move |this, event, _| {
+                this.community
+                    .comment_drafts
+                    .clear_draft_if_unchanged(&draft_key, &text);
+                this.community.comment_reply_parent = None;
+                this.community.comment_events.push(event);
+                let blocked = this
+                    .community
+                    .moderation_policy
+                    .self_reported_illegal_pubkeys
+                    .clone();
+                let tree = build_comment_tree(
+                    &video_ref,
+                    &this.community.comment_events,
+                    &this.community.mutes,
+                    &blocked,
+                );
+                this.community.comments.tree = tree;
+            },
+            |this, outcome, cx| {
+                if let Some(other) = outcome {
+                    this.set_notice(format!("{other:?}"), cx);
+                }
+            },
+            cx,
+        );
+    }
+
+    pub(crate) fn submit_live_chat(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.account_session.clone() else {
+            self.open_login_panel_for(Some(LoginReason::LiveChat), cx);
+            return;
+        };
+        let stream_address = self.community.live_chat.stream_address.clone();
+        if stream_address.is_empty() {
+            return;
+        }
+        let ticket = self.session_state.current_ticket();
+        let owner = session.user_pubkey.clone();
+        let draft_key = crate::live::chat::LiveChatDraftKey {
+            owner_pubkey: owner.clone(),
+            stream_address: stream_address.clone(),
+        };
+        let text = self
+            .community
+            .live_chat_drafts
+            .get_draft(&draft_key)
+            .to_string();
+        let Ok(unsigned) = build_live_chat_message(&stream_address, &text) else {
+            return;
+        };
+        let req = unsigned.to_sign_request(&owner, ticket.generation);
+        let key = format!("chat:{stream_address}");
+        self.dispatch_signed_action(
+            session,
+            key,
+            req,
+            move |this, event, _| {
+                this.community
+                    .live_chat_drafts
+                    .clear_draft_if_unchanged(&draft_key, &text);
+                let sub_id = this.community.live_chat.subscription_id;
+                let blocked = this
+                    .community
+                    .moderation_policy
+                    .self_reported_illegal_pubkeys
+                    .clone();
+                this.community.live_chat.ingest_events(
+                    sub_id,
+                    &[event],
+                    now_unix_secs(),
+                    &this.community.mutes,
+                    &blocked,
+                );
+            },
+            |this, outcome, cx| {
+                if let Some(other) = outcome {
+                    this.set_notice(format!("{other:?}"), cx);
+                }
+            },
+            cx,
+        );
+    }
+
+    pub(crate) fn submit_report(&mut self, cx: &mut Context<Self>) {
+        let Some(target) = self.community.report_dialog_target.clone() else {
+            return;
+        };
+        let Some(session) = self.account_session.clone() else {
+            self.community.report_dialog_target = None;
+            self.open_login_panel_for(Some(LoginReason::Report), cx);
+            return;
+        };
+        let ticket = self.session_state.current_ticket();
+        let owner = session.user_pubkey.clone();
+        let reason = self.community.report_dialog_reason;
+        let Ok(unsigned) = build_report_event(&target, reason, "") else {
+            return;
+        };
+        let req = unsigned.to_sign_request(&owner, ticket.generation);
+        let write_relays = self
+            .session_state
+            .relay_plan(&self.settings.relays)
+            .write_relays;
+        self.community.report_dialog_target = None;
+        let (tx, rx) = oneshot::channel();
+        self.runtime.spawn(async move {
+            let outcome = sign_event_with_session(
+                &session,
+                req,
+                &owner,
+                ticket.generation,
+                Duration::from_secs(20),
+            )
+            .await;
+            let _ = tx.send(outcome);
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(outcome) = rx.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                if !this.session_state.is_current(&ticket) {
+                    return;
+                }
+                if let SignOutcome::Signed { event, .. } = outcome {
+                    let (ptx, prx) = oneshot::channel();
+                    let ev_clone = event.clone();
+                    this.runtime.spawn(async move {
+                        let res = publish_event_per_relay(ev_clone, write_relays).await;
+                        let _ = ptx.send(res);
+                    });
+                    cx.spawn(async move |this, cx| {
+                        let Ok(results) = prx.await else {
+                            return;
+                        };
+                        let _ = this.update(cx, |this, cx| {
+                            if results
+                                .iter()
+                                .any(|(_, st)| matches!(st, RelayDeliveryState::Confirmed))
+                            {
+                                this.community.reports.apply_confirmed_report(&event);
+                                this.community
+                                    .moderation_policy
+                                    .self_reported_illegal_pubkeys =
+                                    this.community.reports.self_reported_illegal_pubkeys();
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(crate) fn start_contact_import(&mut self, cx: &mut Context<Self>) {
+        let Some(owner) = self.session_state.scope.pubkey().map(str::to_string) else {
+            self.open_login_panel_for(Some(LoginReason::Subscriptions), cx);
+            return;
+        };
+        let ticket = self.session_state.current_ticket();
+        let relays = self
+            .session_state
+            .relay_plan(&self.settings.relays)
+            .read_relays;
+        let (tx, rx) = oneshot::channel();
+        self.runtime.spawn(async move {
+            let res = fetch_kind3_events(owner, relays).await;
+            let _ = tx.send(res);
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(res) = rx.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                if !this.session_state.is_current(&ticket) {
+                    return;
+                }
+                let Some(owner) = this.session_state.scope.pubkey() else {
+                    return;
+                };
+                if let Ok(events) = res {
+                    let contacts = parse_kind3_contacts(owner, &events);
+                    let mut preview = ContactImportPreview::new(&contacts, &this.community.follows);
+                    let batch: Vec<(String, bool)> =
+                        contacts.into_iter().map(|pk| (pk, true)).collect();
+                    preview.apply_video_scan_batch(&batch);
+                    this.community.contact_import = Some(preview);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn apply_contact_import(&mut self, cx: &mut Context<Self>) {
+        let Some(preview) = self.community.contact_import.take() else {
+            return;
+        };
+        let Some(session) = self.account_session.clone() else {
+            return;
+        };
+        let Ok(Some(unsigned)) = preview.build_import_update(&self.community.follows) else {
+            cx.notify();
+            return;
+        };
+        let ticket = self.session_state.current_ticket();
+        let owner = session.user_pubkey.clone();
+        let req = unsigned.to_sign_request(&owner, ticket.generation);
+        let write_relays = self
+            .session_state
+            .relay_plan(&self.settings.relays)
+            .write_relays;
+        let (tx, rx) = oneshot::channel();
+        self.runtime.spawn(async move {
+            let outcome = sign_event_with_session(
+                &session,
+                req,
+                &owner,
+                ticket.generation,
+                Duration::from_secs(20),
+            )
+            .await;
+            let _ = tx.send(outcome);
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(outcome) = rx.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                if !this.session_state.is_current(&ticket) {
+                    return;
+                }
+                if let SignOutcome::Signed { event, .. } = outcome {
+                    let (ptx, prx) = oneshot::channel();
+                    let ev_clone = event.clone();
+                    this.runtime.spawn(async move {
+                        let res = publish_event_per_relay(ev_clone, write_relays).await;
+                        let _ = ptx.send(res);
+                    });
+                    cx.spawn(async move |this, cx| {
+                        let Ok(results) = prx.await else {
+                            return;
+                        };
+                        let _ = this.update(cx, |this, cx| {
+                            if results
+                                .iter()
+                                .any(|(_, st)| matches!(st, RelayDeliveryState::Confirmed))
+                            {
+                                apply_confirmed_follow_event(&mut this.community.follows, &event);
+                                this.load_subscriptions_feed(cx);
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(crate) fn retry_delivery_operation(&mut self, key: String, cx: &mut Context<Self>) {
+        let Some((event, targets)) = self.community.delivery.prepare_retry(&key) else {
+            return;
+        };
+        let (ptx, prx) = oneshot::channel();
+        self.runtime.spawn(async move {
+            let res = publish_event_per_relay(event, targets).await;
+            let _ = ptx.send(res);
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(results) = prx.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                for (url, st) in results {
+                    this.community.delivery.record_relay_result(&key, &url, st);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+}

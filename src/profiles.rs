@@ -1,0 +1,388 @@
+use super::*;
+use std::cell::RefCell;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn profile_labels_keep_handle_and_hide_legacy_keys() {
+        let key = "abcdef01".repeat(8);
+        let mut profile = AuthorProfile {
+            name: Some(" @alice ".into()),
+            display_name: Some("Alice\nSmith".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            labels(Some(&profile), &key, None, Language::De),
+            ("Alice Smith".into(), Some("@alice".into()))
+        );
+        profile.display_name = None;
+        assert_eq!(
+            labels(Some(&profile), &key, None, Language::De),
+            ("@alice".into(), None)
+        );
+        for legacy in [&key[..8], &key, &short_pubkey(&key)] {
+            assert_eq!(
+                labels(None, &key, Some(legacy), Language::De).0,
+                "Unbekannt"
+            );
+        }
+        assert_eq!(labels(None, &key, Some("Alice"), Language::En).0, "Alice");
+    }
+
+    #[test]
+    fn begin_frame_clears_requested_without_clearing_known_or_retry_after() {
+        let key = "abcdef01".repeat(8);
+        let profile = Arc::new(AuthorProfile {
+            pubkey: key.clone(),
+            display_name: Some("Alice".into()),
+            ..Default::default()
+        });
+        let mut profiles = Profiles::default();
+        profiles.known.insert(key.clone(), profile);
+        profiles
+            .retry_after
+            .insert(key.clone(), Instant::now() + Duration::from_secs(60));
+        profiles.requested.borrow_mut().push(key.clone());
+
+        profiles.begin_frame();
+
+        assert!(profiles.requested.borrow().is_empty());
+        assert!(profiles.known.contains_key(&key));
+        assert!(profiles.retry_after.contains_key(&key));
+    }
+
+    #[test]
+    fn labels_fall_back_across_display_handle_hint_and_unknown() {
+        let key = "abcdef01".repeat(8);
+        let unknown_en = tr(Language::En, "profile.unknown").to_string();
+        let unknown_de = tr(Language::De, "profile.unknown").to_string();
+
+        // Missing profile and hint -> localized unknown.
+        assert_eq!(
+            labels(None, &key, None, Language::En),
+            (unknown_en.clone(), None)
+        );
+        assert_eq!(labels(None, &key, None, Language::De), (unknown_de, None));
+
+        // Blank/whitespace-only fields fall back to hint.
+        let blank_profile = AuthorProfile {
+            name: Some("   \n\t ".into()),
+            display_name: Some("  ".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            labels(
+                Some(&blank_profile),
+                &key,
+                Some("  Hint\nName "),
+                Language::En
+            ),
+            ("Hint Name".into(), None)
+        );
+
+        // Bare "@" handle is ignored because formatted handle has length 1.
+        let bare_at = AuthorProfile {
+            name: Some("@@@".into()),
+            display_name: None,
+            ..Default::default()
+        };
+        assert_eq!(
+            labels(Some(&bare_at), &key, None, Language::En),
+            (unknown_en, None)
+        );
+    }
+
+    #[test]
+    fn labels_deduplicate_matching_display_name_and_handle() {
+        let key = "abcdef01".repeat(8);
+        let profile = AuthorProfile {
+            name: Some("alice".into()),
+            display_name: Some("@alice".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            labels(Some(&profile), &key, None, Language::En),
+            ("@alice".into(), None)
+        );
+
+        // Multiple leading '@' are normalized to one.
+        let normalized = AuthorProfile {
+            name: Some("@@bob".into()),
+            display_name: Some("Bob".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            labels(Some(&normalized), &key, None, Language::En),
+            ("Bob".into(), Some("@bob".into()))
+        );
+    }
+
+    #[test]
+    fn labels_reject_hex_event_id_and_npub_values() {
+        let key = "abcdef01".repeat(8);
+        let other_hex = "12345678".repeat(8);
+        let fake_npub = format!("npub1{}", "a".repeat(58));
+        let unknown_en = tr(Language::En, "profile.unknown").to_string();
+
+        for rejected in [other_hex.as_str(), fake_npub.as_str()] {
+            let profile = AuthorProfile {
+                name: Some(rejected.into()),
+                display_name: Some(rejected.into()),
+                ..Default::default()
+            };
+            assert_eq!(
+                labels(Some(&profile), &key, Some(rejected), Language::En),
+                (unknown_en.clone(), None)
+            );
+        }
+    }
+
+    #[test]
+    fn labels_handle_empty_and_invalid_pubkeys() {
+        let unknown_en = tr(Language::En, "profile.unknown").to_string();
+
+        assert_eq!(
+            labels(None, "", None, Language::En),
+            (unknown_en.clone(), None)
+        );
+        assert_eq!(
+            labels(None, "not-a-pubkey", Some("not-a-pubkey"), Language::En),
+            (unknown_en, None)
+        );
+
+        let profile = AuthorProfile {
+            display_name: Some("Valid Name".into()),
+            name: Some("valid".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            labels(Some(&profile), "", None, Language::En),
+            ("Valid Name".into(), Some("@valid".into()))
+        );
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Profiles {
+    known: HashMap<String, Arc<AuthorProfile>>,
+    requested: RefCell<Vec<String>>,
+    retry_after: HashMap<String, Instant>,
+    loading: bool,
+}
+
+impl Profiles {
+    pub(super) fn begin_frame(&mut self) {
+        self.requested.get_mut().clear();
+    }
+}
+
+fn labels(
+    profile: Option<&AuthorProfile>,
+    key: &str,
+    hint: Option<&str>,
+    lang: Language,
+) -> (String, Option<String>) {
+    let clean = |s: &str| {
+        let s = single_line(s);
+        (!s.is_empty()
+            && s != key
+            && Some(s.as_str()) != key.get(..8)
+            && s != short_pubkey(key)
+            && !is_hex_event_id(&s)
+            && !(s.starts_with("npub1") && s.len() >= 63))
+            .then_some(s)
+    };
+    let handle = profile
+        .and_then(|p| p.name.as_deref())
+        .and_then(clean)
+        .map(|name| format!("@{}", name.trim_start_matches('@')))
+        .filter(|s| s.len() > 1);
+    let display = profile
+        .and_then(|p| p.display_name.as_deref())
+        .and_then(clean);
+    if let Some(name) = display {
+        let secondary = handle.filter(|h| h != &name);
+        return (name, secondary);
+    }
+    (
+        handle
+            .or_else(|| hint.and_then(clean))
+            .unwrap_or_else(|| tr(lang, "profile.unknown").into()),
+        None,
+    )
+}
+
+impl NosTubeApp {
+    pub(super) fn remember_profile(&mut self, profile: Arc<AuthorProfile>) {
+        if profile.picture.is_none() && profile.name.is_none() && profile.display_name.is_none() {
+            return;
+        }
+        if let Some(url) = &profile.picture {
+            self.enqueue_image(url, 128, 128);
+        }
+        self.profiles.known.insert(profile.pubkey.clone(), profile);
+    }
+
+    // Rendering records demand only. The app loop dispatches one bounded batch at a time.
+    pub(super) fn resolve_profiles(&mut self, cx: &mut Context<Self>) {
+        if self.profiles.loading || self.profiles.requested.get_mut().is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        let mut keys = Vec::new();
+        for key in self.profiles.requested.get_mut().drain(..) {
+            if self.profiles.known.contains_key(&key)
+                || self
+                    .profiles
+                    .retry_after
+                    .get(&key)
+                    .is_some_and(|t| *t > now)
+            {
+                continue;
+            }
+            self.profiles
+                .retry_after
+                .insert(key.clone(), now + Duration::from_secs(120));
+            keys.push(key);
+            if keys.len() == 100 {
+                break;
+            }
+        }
+        if keys.is_empty() {
+            return;
+        }
+        self.profiles.loading = true;
+        let relays = self
+            .session_state
+            .relay_plan(&self.settings.relays)
+            .read_relays;
+        let ticket = self.session_state.current_ticket();
+        let local_keys = keys.clone();
+        let local = self.runtime.spawn(async move {
+            use nostr::prelude::{Filter, Kind, PublicKey};
+            let authors = local_keys
+                .iter()
+                .filter_map(|k| PublicKey::from_hex(k).ok());
+            let events =
+                crate::local_relay::cached(Filter::new().kind(Kind::Metadata).authors(authors))
+                    .await;
+            nostr_feed::latest_profiles(events.iter())
+        });
+        let task = self
+            .runtime
+            .spawn(async move { nostr_feed::fetch_profiles(&keys, relays).await });
+        cx.spawn(async move |this, cx| {
+            if let Ok(found) = local.await
+                && !found.is_empty()
+            {
+                let _ = this.update(cx, |app, cx| {
+                    if app.session_state.is_current(&ticket) {
+                        for profile in found.into_values() {
+                            app.remember_profile(profile);
+                        }
+                        cx.notify();
+                    }
+                });
+            }
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.profiles.loading = false;
+                if this.session_state.is_current(&ticket)
+                    && let Ok(found) = result
+                {
+                    for (key, profile) in found {
+                        if !this.profiles.known.contains_key(&key) {
+                            this.remember_profile(profile);
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn profile_labels(&self, key: &str, hint: Option<&str>) -> (String, Option<String>) {
+        let profile = self.profiles.known.get(key);
+        if profile.is_none()
+            && is_hex_event_id(key)
+            && self
+                .profiles
+                .retry_after
+                .get(key)
+                .is_none_or(|t| Instant::now() >= *t)
+        {
+            self.profiles.requested.borrow_mut().push(key.to_owned());
+        }
+        labels(profile.map(Arc::as_ref), key, hint, self.settings.language)
+    }
+
+    pub(super) fn author_label(&self, video: &VideoItem) -> String {
+        self.profile_labels(&video.pubkey, video.author_name.as_deref())
+            .0
+    }
+
+    pub(super) fn video_identity(&self, video: &VideoItem) -> AnyElement {
+        self.profile_identity(&video.pubkey, video.author_name.as_deref(), 20.)
+    }
+
+    pub(super) fn profile_identity(&self, key: &str, hint: Option<&str>, size: f32) -> AnyElement {
+        let (name, handle) = self.profile_labels(key, hint);
+        let image = self
+            .profiles
+            .known
+            .get(key)
+            .and_then(|p| p.picture.as_deref())
+            .and_then(|url| self.thumbnails.get(url.trim()))
+            .cloned();
+        let stacked = size >= 32.;
+        div()
+            .flex()
+            .items_center()
+            .min_w_0()
+            .gap_1p5()
+            .when(is_real_author_pubkey(key), |el| {
+                el.child(render_avatar(
+                    key,
+                    image,
+                    if name == tr(self.settings.language, "profile.unknown") {
+                        "?"
+                    } else {
+                        &name
+                    },
+                    size,
+                    size >= 48.,
+                ))
+            })
+            .child(
+                div()
+                    .min_w_0()
+                    .flex()
+                    .when(stacked, |el| el.flex_col())
+                    .when(!stacked, |el| el.items_center().gap_1())
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_xs()
+                            .when(stacked, |el| el.text_sm().text_color(rgb(TEXT_PRIMARY)))
+                            .when(size >= 48., |el| el.text_lg())
+                            .child(name),
+                    )
+                    .when_some(handle, |el, h| {
+                        el.child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .when(!stacked, |el| el.flex_shrink_0().max_w(px(88.)))
+                                .text_color(rgb(0x9595aa))
+                                .child(h),
+                        )
+                    }),
+            )
+            .into_any_element()
+    }
+}

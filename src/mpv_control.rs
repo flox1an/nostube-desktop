@@ -1,0 +1,500 @@
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
+
+use super::ffi::{
+    MPV_END_FILE_REASON_EOF, MPV_END_FILE_REASON_ERROR, MPV_END_FILE_REASON_STOP,
+    MPV_EVENT_END_FILE, MPV_EVENT_FILE_LOADED, MPV_EVENT_NONE, MPV_EVENT_SHUTDOWN,
+    MPV_EVENT_START_FILE, MPV_EVENT_VIDEO_RECONFIG, MpvEvent, MpvEventEndFile, MpvHandle,
+    error_string, get_double_property, get_flag_property, get_i64_property, mpv_wait_event,
+    run_command, set_double_property, set_flag_property,
+};
+use super::{
+    PlaybackState, PlayerCommand, SendMpvHandle, lock_unpoisoned, normalize_rotation_deg,
+    oriented_dimensions,
+};
+
+// ---------------------------------------------------------------------------
+// Dedicated Control & Event Thread (ONLY thread calling normal mpv_* functions)
+// ---------------------------------------------------------------------------
+
+struct ControlContext {
+    mpv: *mut MpvHandle,
+    state: Arc<Mutex<PlaybackState>>,
+    video_w: Arc<AtomicU32>,
+    video_h: Arc<AtomicU32>,
+    video_rotate: Arc<AtomicU32>,
+    fallback_urls: Vec<String>,
+    fallback_index: usize,
+    pending_subtitles: Vec<String>,
+    pending_start_secs: Option<f64>,
+    subtitles_loaded: bool,
+    file_loaded: bool,
+    switching_file: bool,
+}
+
+pub(super) fn sanitize_start_secs(start_secs: f64) -> Option<f64> {
+    if start_secs.is_finite() && start_secs > 0.0 {
+        Some(start_secs)
+    } else {
+        None
+    }
+}
+
+impl ControlContext {
+    fn load_current_fallback(&mut self, status_prefix: Option<&str>) {
+        let Some(url) = self.fallback_urls.get(self.fallback_index).cloned() else {
+            return;
+        };
+
+        self.file_loaded = false;
+        self.subtitles_loaded = false;
+        let start_position = if self.fallback_index == 0 {
+            self.pending_start_secs.unwrap_or(0.0)
+        } else {
+            self.pending_start_secs = None;
+            0.0
+        };
+
+        eprintln!(
+            "[mpv] loading ({}/{}): {}",
+            self.fallback_index + 1,
+            self.fallback_urls.len(),
+            url
+        );
+
+        let rc = run_command(self.mpv, &["loadfile", &url, "replace"]);
+        self.switching_file = rc >= 0;
+        if rc >= 0 {
+            let _ = set_flag_property(self.mpv, c"pause", false);
+        }
+
+        let mut st = lock_unpoisoned(&self.state);
+        st.position = start_position;
+        st.duration = 0.0;
+        st.paused = false;
+        st.eof = false;
+        st.current_url = Some(url);
+        if rc < 0 {
+            st.buffering = false;
+            st.status_text = format!("Load error: {}", error_string(rc));
+        } else {
+            st.buffering = true;
+            st.status_text = match status_prefix {
+                Some(prefix) => prefix.to_string(),
+                None => "Loading...".to_string(),
+            };
+        }
+    }
+
+    fn handle_command(&mut self, cmd: PlayerCommand) -> bool {
+        match cmd {
+            PlayerCommand::LoadUrls {
+                urls,
+                subtitles,
+                start_secs,
+            } => {
+                let urls: Vec<String> = urls
+                    .into_iter()
+                    .map(|u| u.trim().to_string())
+                    .filter(|u| !u.is_empty())
+                    .collect();
+                let subtitles: Vec<String> = subtitles
+                    .into_iter()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+
+                if urls.is_empty() {
+                    self.fallback_urls.clear();
+                    self.fallback_index = 0;
+                    self.pending_subtitles.clear();
+                    self.pending_start_secs = None;
+                    self.subtitles_loaded = false;
+                    self.file_loaded = false;
+                    self.switching_file = false;
+                    let _ = run_command(self.mpv, &["stop"]);
+                    self.video_w.store(0, Ordering::Relaxed);
+                    self.video_h.store(0, Ordering::Relaxed);
+                    self.video_rotate.store(0, Ordering::Relaxed);
+                    let mut st = lock_unpoisoned(&self.state);
+                    st.position = 0.0;
+                    st.duration = 0.0;
+                    st.paused = false;
+                    st.buffering = false;
+                    st.eof = false;
+                    st.current_url = None;
+                    st.video_width = 0;
+                    st.video_height = 0;
+                    st.has_subtitles = false;
+                    st.status_text = "No playable URL".to_string();
+                    return true;
+                }
+
+                self.fallback_urls = urls;
+                self.fallback_index = 0;
+                self.pending_subtitles = subtitles;
+                self.pending_start_secs = sanitize_start_secs(start_secs);
+                self.video_w.store(0, Ordering::Relaxed);
+                self.video_h.store(0, Ordering::Relaxed);
+                {
+                    let mut st = lock_unpoisoned(&self.state);
+                    st.video_width = 0;
+                    st.video_height = 0;
+                    st.has_subtitles = !self.pending_subtitles.is_empty();
+                }
+                self.load_current_fallback(None);
+            }
+            PlayerCommand::Stop => {
+                self.fallback_urls.clear();
+                self.fallback_index = 0;
+                self.pending_subtitles.clear();
+                self.pending_start_secs = None;
+                self.subtitles_loaded = false;
+                self.file_loaded = false;
+                self.switching_file = false;
+                let _ = run_command(self.mpv, &["stop"]);
+                self.video_w.store(0, Ordering::Relaxed);
+                self.video_h.store(0, Ordering::Relaxed);
+                let mut st = lock_unpoisoned(&self.state);
+                st.position = 0.0;
+                st.duration = 0.0;
+                st.paused = false;
+                st.buffering = false;
+                st.eof = false;
+                st.current_url = None;
+                st.video_width = 0;
+                st.video_height = 0;
+                st.has_subtitles = false;
+                st.status_text = "Stopped".to_string();
+            }
+            PlayerCommand::TogglePause => {
+                let _ = run_command(self.mpv, &["cycle", "pause"]);
+                self.poll_properties();
+            }
+            PlayerCommand::SetPause(paused) => {
+                let _ = set_flag_property(self.mpv, c"pause", paused);
+                self.poll_properties();
+            }
+            PlayerCommand::SeekAbsolute(secs) => {
+                let target = format!("{:.3}", secs.max(0.0));
+                let _ = run_command(self.mpv, &["seek", &target, "absolute"]);
+                self.poll_properties();
+            }
+            PlayerCommand::SeekRelative(delta_secs) => {
+                let target = format!("{delta_secs:.3}");
+                let _ = run_command(self.mpv, &["seek", &target, "relative"]);
+                self.poll_properties();
+            }
+            PlayerCommand::SeekLiveEdge => {
+                let _ = run_command(self.mpv, &["seek", "100", "absolute-percent"]);
+                let _ = set_flag_property(self.mpv, c"pause", false);
+                self.poll_properties();
+            }
+            PlayerCommand::SetVolume(vol) => {
+                let clamped = vol.clamp(0.0, 100.0);
+                let _ = set_double_property(self.mpv, c"volume", clamped);
+                lock_unpoisoned(&self.state).volume = clamped;
+            }
+            PlayerCommand::SetSpeed(speed) => {
+                let clamped = speed.clamp(0.25, 4.0);
+                let _ = set_double_property(self.mpv, c"speed", clamped);
+                lock_unpoisoned(&self.state).speed = clamped;
+            }
+            PlayerCommand::ToggleMute => {
+                let _ = run_command(self.mpv, &["cycle", "mute"]);
+                self.poll_properties();
+            }
+            PlayerCommand::ToggleSubtitles => {
+                let _ = run_command(self.mpv, &["cycle", "sub-visibility"]);
+                self.poll_properties();
+            }
+            PlayerCommand::SelectUrl(url) => {
+                let url = url.trim().to_string();
+                if !url.is_empty() {
+                    self.fallback_urls = vec![url];
+                    self.fallback_index = 0;
+                    self.pending_start_secs = None;
+                    self.load_current_fallback(None);
+                }
+            }
+            PlayerCommand::Shutdown => {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn handle_event(&mut self, ev: &MpvEvent) -> bool {
+        match ev.event_id {
+            MPV_EVENT_SHUTDOWN => {
+                return false;
+            }
+            MPV_EVENT_START_FILE => {
+                self.file_loaded = false;
+                self.switching_file = false;
+                let mut st = lock_unpoisoned(&self.state);
+                st.buffering = true;
+                st.eof = false;
+                if self.fallback_index > 0 && !self.fallback_urls.is_empty() {
+                    st.status_text = format!(
+                        "Loading fallback {}/{}...",
+                        self.fallback_index + 1,
+                        self.fallback_urls.len()
+                    );
+                } else {
+                    st.status_text = "Loading...".to_string();
+                }
+            }
+            MPV_EVENT_FILE_LOADED => {
+                self.file_loaded = true;
+                self.switching_file = false;
+                let current_url = lock_unpoisoned(&self.state).current_url.clone();
+                eprintln!("[mpv] loaded: {:?}", current_url);
+                if !self.subtitles_loaded && !self.pending_subtitles.is_empty() {
+                    let sub_url = self.pending_subtitles[0].clone();
+                    let _ = run_command(self.mpv, &["sub-add", &sub_url]);
+                    self.subtitles_loaded = true;
+                }
+                if self.fallback_index == 0 {
+                    if let Some(secs) = self.pending_start_secs.take() {
+                        let target = format!("{secs:.3}");
+                        let _ = run_command(self.mpv, &["seek", &target, "absolute"]);
+                        lock_unpoisoned(&self.state).position = secs;
+                    }
+                } else {
+                    self.pending_start_secs = None;
+                }
+                self.poll_properties();
+            }
+            MPV_EVENT_VIDEO_RECONFIG => {
+                self.refresh_video_dimensions();
+            }
+            MPV_EVENT_END_FILE => {
+                if ev.data.is_null() {
+                    return true;
+                }
+                // SAFETY: For MPV_EVENT_END_FILE, `ev.data` points to `mpv_event_end_file`.
+                let end = unsafe { &*(ev.data as *const MpvEventEndFile) };
+                match end.reason {
+                    MPV_END_FILE_REASON_ERROR => {
+                        self.file_loaded = false;
+                        eprintln!(
+                            "[mpv] playback error ({}): {:?}",
+                            error_string(end.error),
+                            self.fallback_urls.get(self.fallback_index)
+                        );
+                        if self.fallback_index + 1 < self.fallback_urls.len() {
+                            self.fallback_index += 1;
+                            let status = format!(
+                                "Trying fallback {}/{}...",
+                                self.fallback_index + 1,
+                                self.fallback_urls.len()
+                            );
+                            self.load_current_fallback(Some(&status));
+                        } else {
+                            self.pending_start_secs = None;
+                            let msg = error_string(end.error);
+                            let mut st = lock_unpoisoned(&self.state);
+                            st.buffering = false;
+                            st.status_text = format!("Playback error: {msg}");
+                        }
+                    }
+                    MPV_END_FILE_REASON_EOF => {
+                        self.pending_start_secs = None;
+                        let mut st = lock_unpoisoned(&self.state);
+                        st.eof = true;
+                        st.buffering = false;
+                        st.status_text = "Ended".to_string();
+                    }
+                    MPV_END_FILE_REASON_STOP => {
+                        // Ignore STOP emitted for the replaced item during loadfile so the
+                        // pending resume seek for the new file survives until FILE_LOADED.
+                        if !self.switching_file {
+                            self.pending_start_secs = None;
+                            self.file_loaded = false;
+                            let mut st = lock_unpoisoned(&self.state);
+                            if st.current_url.is_none() {
+                                st.buffering = false;
+                                st.status_text = "Stopped".to_string();
+                            }
+                        }
+                    }
+                    _ => {
+                        self.pending_start_secs = None;
+                    }
+                }
+            }
+            _ => {}
+        }
+        true
+    }
+
+    fn refresh_video_dimensions(&mut self) {
+        let w = get_i64_property(self.mpv, c"video-params/w")
+            .unwrap_or(0)
+            .max(0) as u32;
+        let h = get_i64_property(self.mpv, c"video-params/h")
+            .unwrap_or(0)
+            .max(0) as u32;
+        let rot =
+            normalize_rotation_deg(get_i64_property(self.mpv, c"video-params/rotate").unwrap_or(0));
+        self.video_rotate.store(rot, Ordering::Relaxed);
+        if w > 0 && h > 0 {
+            self.video_w.store(w, Ordering::Relaxed);
+            self.video_h.store(h, Ordering::Relaxed);
+            let (disp_w, disp_h) = oriented_dimensions(w, h, rot);
+            let mut st = lock_unpoisoned(&self.state);
+            st.video_width = disp_w;
+            st.video_height = disp_h;
+        }
+    }
+
+    fn poll_properties(&mut self) {
+        let time_pos = get_double_property(self.mpv, c"time-pos");
+        let duration = get_double_property(self.mpv, c"duration");
+        let paused = get_flag_property(self.mpv, c"pause");
+        let paused_for_cache = get_flag_property(self.mpv, c"paused-for-cache");
+        let eof_reached = get_flag_property(self.mpv, c"eof-reached");
+        let volume = get_double_property(self.mpv, c"volume");
+        let speed = get_double_property(self.mpv, c"speed");
+        let muted = get_flag_property(self.mpv, c"mute");
+        let sub_visible = get_flag_property(self.mpv, c"sub-visibility");
+        let vid_w = get_i64_property(self.mpv, c"video-params/w")
+            .unwrap_or(0)
+            .max(0) as u32;
+        let vid_h = get_i64_property(self.mpv, c"video-params/h")
+            .unwrap_or(0)
+            .max(0) as u32;
+        let vid_rot =
+            normalize_rotation_deg(get_i64_property(self.mpv, c"video-params/rotate").unwrap_or(0));
+        self.video_rotate.store(vid_rot, Ordering::Relaxed);
+
+        if vid_w > 0 && vid_h > 0 {
+            self.video_w.store(vid_w, Ordering::Relaxed);
+            self.video_h.store(vid_h, Ordering::Relaxed);
+        }
+
+        let mut st = lock_unpoisoned(&self.state);
+        if vid_w > 0 && vid_h > 0 {
+            let (disp_w, disp_h) = oriented_dimensions(vid_w, vid_h, vid_rot);
+            st.video_width = disp_w;
+            st.video_height = disp_h;
+        }
+        if let Some(v) = volume {
+            st.volume = v;
+        }
+        if let Some(s) = speed {
+            st.speed = s;
+        }
+        if let Some(m) = muted {
+            st.muted = m;
+        }
+        if let Some(sv) = sub_visible {
+            st.sub_visible = sv;
+        }
+        st.has_subtitles = !self.pending_subtitles.is_empty();
+        if st.current_url.is_none() {
+            return;
+        }
+        if let Some(pos) = time_pos {
+            st.position = pos.max(0.0);
+        }
+        if let Some(dur) = duration {
+            st.duration = dur.max(0.0);
+        }
+        if let Some(p) = paused {
+            st.paused = p;
+        }
+        if let Some(buf) = paused_for_cache {
+            st.buffering = buf;
+        }
+        if let Some(eof) = eof_reached {
+            st.eof = eof;
+        }
+        if vid_w > 0 && vid_h > 0 {
+            st.video_width = vid_w;
+            st.video_height = vid_h;
+        }
+
+        if st.eof {
+            st.status_text = "Ended".to_string();
+        } else if st.buffering && self.file_loaded {
+            st.status_text = "Buffering...".to_string();
+        } else if self.file_loaded {
+            st.status_text = if st.paused {
+                "Paused".to_string()
+            } else {
+                "Playing".to_string()
+            };
+        }
+    }
+}
+
+pub(super) fn control_loop(
+    mpv_send: SendMpvHandle,
+    cmd_rx: mpsc::Receiver<PlayerCommand>,
+    shutdown: Arc<AtomicBool>,
+    state: Arc<Mutex<PlaybackState>>,
+    video_w: Arc<AtomicU32>,
+    video_h: Arc<AtomicU32>,
+    video_rotate: Arc<AtomicU32>,
+) {
+    let mut ctx = ControlContext {
+        mpv: mpv_send.0,
+        state,
+        video_w,
+        video_h,
+        video_rotate,
+        fallback_urls: Vec::new(),
+        fallback_index: 0,
+        pending_subtitles: Vec::new(),
+        pending_start_secs: None,
+        subtitles_loaded: false,
+        file_loaded: false,
+        switching_file: false,
+    };
+
+    let poll_interval = Duration::from_millis(100);
+    let mut last_poll = Instant::now() - poll_interval;
+
+    while !shutdown.load(Ordering::Acquire) {
+        // 1. Drain pending player commands.
+        loop {
+            match cmd_rx.try_recv() {
+                Ok(cmd) => {
+                    if !ctx.handle_command(cmd) {
+                        return;
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => return,
+            }
+        }
+
+        // 2. Wait up to 50ms for the next mpv event, then drain any additional queued events.
+        // SAFETY: Only the control thread calls `mpv_wait_event` on `ctx.mpv`.
+        let mut timeout = 0.05;
+        loop {
+            let ev_ptr = unsafe { mpv_wait_event(ctx.mpv, timeout) };
+            timeout = 0.0;
+            if ev_ptr.is_null() {
+                break;
+            }
+            // SAFETY: Returned pointer is valid until the next `mpv_wait_event` call.
+            let ev = unsafe { &*ev_ptr };
+            if ev.event_id == MPV_EVENT_NONE {
+                break;
+            }
+            if !ctx.handle_event(ev) {
+                return;
+            }
+        }
+
+        // 3. Periodically refresh playback properties (~10x/sec).
+        if last_poll.elapsed() >= poll_interval {
+            ctx.poll_properties();
+            last_poll = Instant::now();
+        }
+    }
+}

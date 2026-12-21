@@ -1,0 +1,560 @@
+const MAX_UNDO_ENTRIES: usize = 64;
+
+/// Minimal UTF-8 safe text editor buffer with cursor movement, selection,
+/// mid-string editing, paste support, and bounded undo history.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TextEditBuffer {
+    pub text: String,
+    pub cursor: usize,
+    pub anchor: Option<usize>,
+    undo_stack: Vec<(String, usize, Option<usize>)>,
+}
+
+impl TextEditBuffer {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Synchronizes the buffer with an external draft value.
+    /// If the text matches, cursor, selection, and undo history are preserved.
+    pub fn sync_text(&mut self, next: &str) {
+        if self.text == next {
+            self.cursor = self.clamp_boundary(self.cursor);
+            if let Some(a) = self.anchor {
+                self.anchor = Some(self.clamp_boundary(a));
+            }
+            return;
+        }
+        self.text = next.to_string();
+        self.cursor = self.text.len();
+        self.anchor = None;
+        self.undo_stack.clear();
+    }
+
+    pub fn selection_range(&self) -> Option<(usize, usize)> {
+        let anchor = self.anchor?;
+        if anchor == self.cursor {
+            None
+        } else {
+            Some((anchor.min(self.cursor), anchor.max(self.cursor)))
+        }
+    }
+
+    pub fn select_all(&mut self) {
+        self.anchor = Some(0);
+        self.cursor = self.text.len();
+    }
+
+    pub fn move_left(&mut self, extend: bool) {
+        if !extend && let Some((start, _)) = self.selection_range() {
+            self.cursor = start;
+            self.anchor = None;
+            return;
+        }
+        let prev = self.prev_char_boundary(self.cursor);
+        self.move_to(prev, extend);
+    }
+
+    pub fn move_right(&mut self, extend: bool) {
+        if !extend && let Some((_, end)) = self.selection_range() {
+            self.cursor = end;
+            self.anchor = None;
+            return;
+        }
+        let next = self.next_char_boundary(self.cursor);
+        self.move_to(next, extend);
+    }
+
+    pub fn move_home(&mut self, extend: bool) {
+        let start = self.text[..self.cursor]
+            .rfind('\n')
+            .map(|idx| idx + 1)
+            .unwrap_or(0);
+        self.move_to(start, extend);
+    }
+
+    pub fn move_end(&mut self, extend: bool) {
+        let end = self.text[self.cursor..]
+            .find('\n')
+            .map(|idx| self.cursor + idx)
+            .unwrap_or(self.text.len());
+        self.move_to(end, extend);
+    }
+
+    pub fn move_word_left(&mut self, extend: bool) {
+        let mut idx = self.cursor;
+        while idx > 0 {
+            let prev = self.prev_char_boundary(idx);
+            if self.text[prev..idx]
+                .chars()
+                .next()
+                .is_some_and(char::is_whitespace)
+            {
+                idx = prev;
+            } else {
+                break;
+            }
+        }
+        while idx > 0 {
+            let prev = self.prev_char_boundary(idx);
+            if self.text[prev..idx]
+                .chars()
+                .next()
+                .is_some_and(|c| !c.is_whitespace())
+            {
+                idx = prev;
+            } else {
+                break;
+            }
+        }
+        self.move_to(idx, extend);
+    }
+
+    pub fn move_word_right(&mut self, extend: bool) {
+        let len = self.text.len();
+        let mut idx = self.cursor;
+        while idx < len {
+            let next = self.next_char_boundary(idx);
+            if self.text[idx..next]
+                .chars()
+                .next()
+                .is_some_and(char::is_whitespace)
+            {
+                idx = next;
+            } else {
+                break;
+            }
+        }
+        while idx < len {
+            let next = self.next_char_boundary(idx);
+            if self.text[idx..next]
+                .chars()
+                .next()
+                .is_some_and(|c| !c.is_whitespace())
+            {
+                idx = next;
+            } else {
+                break;
+            }
+        }
+        self.move_to(idx, extend);
+    }
+
+    pub fn insert_str(&mut self, s: &str) {
+        if s.is_empty() {
+            return;
+        }
+        self.push_undo();
+        self.delete_selection_inner();
+        let pos = self.clamp_boundary(self.cursor);
+        self.text.insert_str(pos, s);
+        self.cursor = pos + s.len();
+        self.anchor = None;
+    }
+
+    pub fn backspace(&mut self) {
+        if self.selection_range().is_some() {
+            self.push_undo();
+            self.delete_selection_inner();
+            return;
+        }
+        if self.cursor == 0 {
+            return;
+        }
+        self.push_undo();
+        let prev = self.prev_char_boundary(self.cursor);
+        self.text.replace_range(prev..self.cursor, "");
+        self.cursor = prev;
+        self.anchor = None;
+    }
+
+    pub fn delete(&mut self) {
+        if self.selection_range().is_some() {
+            self.push_undo();
+            self.delete_selection_inner();
+            return;
+        }
+        if self.cursor >= self.text.len() {
+            return;
+        }
+        self.push_undo();
+        let next = self.next_char_boundary(self.cursor);
+        self.text.replace_range(self.cursor..next, "");
+        self.anchor = None;
+    }
+
+    pub fn undo(&mut self) -> bool {
+        let Some((text, cursor, anchor)) = self.undo_stack.pop() else {
+            return false;
+        };
+        self.text = text;
+        self.cursor = self.clamp_boundary(cursor);
+        self.anchor = anchor.map(|a| self.clamp_boundary(a));
+        true
+    }
+
+    /// Returns `(before, selected, after)` slices around the selection or caret.
+    pub fn render_parts(&self) -> (&str, &str, &str) {
+        if let Some((start, end)) = self.selection_range() {
+            (
+                &self.text[..start],
+                &self.text[start..end],
+                &self.text[end..],
+            )
+        } else {
+            let pos = self.clamp_boundary(self.cursor);
+            (&self.text[..pos], "", &self.text[pos..])
+        }
+    }
+
+    fn move_to(&mut self, target: usize, extend: bool) {
+        let target = self.clamp_boundary(target);
+        if extend {
+            if self.anchor.is_none() {
+                self.anchor = Some(self.cursor);
+            }
+        } else {
+            self.anchor = None;
+        }
+        self.cursor = target;
+    }
+
+    fn delete_selection_inner(&mut self) {
+        if let Some((start, end)) = self.selection_range() {
+            self.text.replace_range(start..end, "");
+            self.cursor = start;
+            self.anchor = None;
+        }
+    }
+
+    fn push_undo(&mut self) {
+        if self.undo_stack.len() >= MAX_UNDO_ENTRIES {
+            self.undo_stack.remove(0);
+        }
+        self.undo_stack
+            .push((self.text.clone(), self.cursor, self.anchor));
+    }
+
+    fn clamp_boundary(&self, idx: usize) -> usize {
+        let mut i = idx.min(self.text.len());
+        while i > 0 && !self.text.is_char_boundary(i) {
+            i -= 1;
+        }
+        i
+    }
+
+    fn prev_char_boundary(&self, idx: usize) -> usize {
+        let mut i = self.clamp_boundary(idx);
+        if i == 0 {
+            return 0;
+        }
+        i -= 1;
+        while i > 0 && !self.text.is_char_boundary(i) {
+            i -= 1;
+        }
+        i
+    }
+
+    fn next_char_boundary(&self, idx: usize) -> usize {
+        let mut i = self.clamp_boundary(idx);
+        if i >= self.text.len() {
+            return self.text.len();
+        }
+        i += 1;
+        while i < self.text.len() && !self.text.is_char_boundary(i) {
+            i += 1;
+        }
+        i
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mid_string_edit_selection_replace_and_undo() {
+        let mut buf = TextEditBuffer::new();
+        buf.insert_str("hallo welt heute");
+        assert_eq!(buf.text, "hallo welt heute");
+
+        // Move back one word ("heute"), then space, then select "welt" and replace it.
+        buf.move_word_left(false);
+        buf.move_left(false);
+        buf.move_word_left(true);
+        assert_eq!(buf.render_parts(), ("hallo ", "welt", " heute"));
+
+        buf.insert_str("Nostr");
+        assert_eq!(buf.text, "hallo Nostr heute");
+
+        assert!(buf.undo());
+        assert_eq!(buf.text, "hallo welt heute");
+    }
+
+    #[test]
+    fn select_all_and_paste_video_url_keeps_plain_text() {
+        let mut buf = TextEditBuffer::new();
+        buf.insert_str("old");
+        buf.select_all();
+        assert_eq!(buf.render_parts(), ("", "old", ""));
+
+        buf.insert_str("https://nostu.be/v/abc123");
+        assert_eq!(buf.text, "https://nostu.be/v/abc123");
+        assert_eq!(buf.cursor, buf.text.len());
+    }
+
+    #[test]
+    fn utf8_cursor_and_backspace_and_delete() {
+        let mut buf = TextEditBuffer::new();
+        buf.insert_str("äöü");
+        buf.move_home(false);
+        buf.move_right(false);
+        buf.backspace();
+        assert_eq!(buf.text, "öü");
+        buf.delete();
+        assert_eq!(buf.text, "ü");
+        assert!(buf.undo());
+        assert_eq!(buf.text, "öü");
+    }
+
+    #[test]
+    fn sync_text_preserves_matching_and_resets_changed() {
+        let mut buf = TextEditBuffer::new();
+        buf.insert_str("héllo");
+        buf.anchor = Some(1); // inside multi-byte 'é' (bytes 1..3)
+        buf.cursor = 99; // past end
+
+        buf.sync_text("héllo");
+        assert_eq!(buf.text, "héllo");
+        assert_eq!(buf.cursor, buf.text.len());
+        assert_eq!(buf.anchor, Some(1));
+        assert!(
+            buf.undo(),
+            "undo history should be preserved when text matches"
+        );
+
+        // Changing text replaces content, resets cursor/selection, and clears undo.
+        buf.sync_text("world");
+        assert_eq!(buf.text, "world");
+        assert_eq!(buf.cursor, 5);
+        assert_eq!(buf.anchor, None);
+        assert!(!buf.undo());
+    }
+
+    #[test]
+    fn sync_text_clamps_mid_codepoint_cursor_and_anchor() {
+        let mut buf = TextEditBuffer::new();
+        buf.insert_str("äö");
+        buf.cursor = 1; // mid 'ä' (bytes 0..2)
+        buf.anchor = Some(3); // mid 'ö' (bytes 2..4)
+
+        buf.sync_text("äö");
+        assert_eq!(buf.cursor, 0);
+        assert_eq!(buf.anchor, Some(2));
+        assert_eq!(buf.render_parts(), ("", "ä", "ö"));
+    }
+
+    #[test]
+    fn word_movement_across_spaces_punctuation_and_utf8() {
+        let mut buf = TextEditBuffer::new();
+        buf.insert_str("  héllo,   wörld!  日本語 ");
+
+        // Move left across trailing space and "日本語".
+        buf.move_word_left(false);
+        assert_eq!(buf.render_parts(), ("  héllo,   wörld!  ", "", "日本語 "));
+
+        // Move left across two spaces and "wörld!".
+        buf.move_word_left(false);
+        assert_eq!(buf.render_parts(), ("  héllo,   ", "", "wörld!  日本語 "));
+
+        // Extend left across three spaces and "héllo,".
+        buf.move_word_left(true);
+        assert_eq!(buf.render_parts(), ("  ", "héllo,   ", "wörld!  日本語 "));
+
+        // At start, move_word_left stops at 0.
+        buf.move_word_left(false);
+        assert_eq!(buf.cursor, 0);
+        buf.move_word_left(false);
+        assert_eq!(buf.cursor, 0);
+
+        // Move right from 0 skips leading spaces and "héllo,".
+        buf.move_word_right(false);
+        assert_eq!(buf.render_parts(), ("  héllo,", "", "   wörld!  日本語 "));
+
+        // Extend right across spaces and "wörld!".
+        buf.move_word_right(true);
+        assert_eq!(buf.render_parts(), ("  héllo,", "   wörld!", "  日本語 "));
+
+        // Move right to end and ensure staying at end is safe.
+        buf.move_word_right(false);
+        assert_eq!(buf.render_parts(), ("  héllo,   wörld!  日本語", "", " "));
+        buf.move_word_right(false);
+        assert_eq!(buf.cursor, buf.text.len());
+    }
+
+    #[test]
+    fn word_movement_tabs_and_newlines() {
+        let mut buf = TextEditBuffer::new();
+        buf.insert_str("one\t\ttwo\nthree");
+
+        buf.move_home(false);
+        assert_eq!(buf.render_parts(), ("one\t\ttwo\n", "", "three"));
+
+        buf.move_word_left(false);
+        assert_eq!(buf.render_parts(), ("one\t\t", "", "two\nthree"));
+
+        buf.move_word_right(false);
+        assert_eq!(buf.render_parts(), ("one\t\ttwo", "", "\nthree"));
+
+        buf.move_word_right(false);
+        assert_eq!(buf.cursor, buf.text.len());
+    }
+
+    #[test]
+    fn selection_replace_delete_and_select_all() {
+        let mut buf = TextEditBuffer::new();
+        buf.select_all();
+        assert_eq!(buf.selection_range(), None);
+        assert_eq!(buf.render_parts(), ("", "", ""));
+
+        buf.insert_str("alpha beta gamma");
+        buf.move_home(false);
+        buf.move_word_right(false); // after "alpha"
+        buf.move_right(false); // before "beta"
+        buf.move_word_right(true); // selects "beta"
+        assert_eq!(buf.render_parts(), ("alpha ", "beta", " gamma"));
+
+        // Empty insert is a no-op and preserves selection.
+        buf.insert_str("");
+        assert_eq!(buf.render_parts(), ("alpha ", "beta", " gamma"));
+
+        // Backspace deletes selection.
+        buf.backspace();
+        assert_eq!(buf.text, "alpha  gamma");
+        assert_eq!(buf.anchor, None);
+
+        assert!(buf.undo());
+        assert_eq!(buf.text, "alpha beta gamma");
+        assert_eq!(buf.render_parts(), ("alpha ", "beta", " gamma"));
+
+        // Delete also removes backward selection.
+        buf.move_end(false);
+        buf.move_word_left(true); // backward select "gamma"
+        assert_eq!(buf.selection_range(), Some((11, 16)));
+        buf.delete();
+        assert_eq!(buf.text, "alpha beta ");
+
+        assert!(buf.undo());
+        assert_eq!(buf.text, "alpha beta gamma");
+        assert_eq!(buf.cursor, 11);
+        assert_eq!(buf.anchor, Some(16));
+
+        // select_all followed by insert_str replaces everything.
+        buf.select_all();
+        buf.insert_str("replaced");
+        assert_eq!(buf.text, "replaced");
+        assert_eq!(buf.cursor, 8);
+        assert_eq!(buf.anchor, None);
+    }
+
+    #[test]
+    fn undo_restores_multiple_edits_and_noop_when_empty() {
+        let mut buf = TextEditBuffer::new();
+        assert!(!buf.undo());
+
+        buf.insert_str("abc");
+        buf.move_left(true); // select "c" (anchor=3, cursor=2)
+        buf.insert_str("X"); // text="abX", cursor=3
+        buf.move_home(false);
+        buf.insert_str("!"); // text="!abX", cursor=1
+        buf.move_end(false);
+        buf.backspace(); // text="!ab", cursor=3
+
+        assert!(buf.undo());
+        assert_eq!(buf.text, "!abX");
+        assert_eq!(buf.cursor, 4);
+        assert_eq!(buf.anchor, None);
+
+        assert!(buf.undo());
+        assert_eq!(buf.text, "abX");
+        assert_eq!(buf.cursor, 0);
+        assert_eq!(buf.anchor, None);
+
+        assert!(buf.undo());
+        assert_eq!(buf.text, "abc");
+        assert_eq!(buf.cursor, 2);
+        assert_eq!(buf.anchor, Some(3));
+        assert_eq!(buf.render_parts(), ("ab", "c", ""));
+
+        assert!(buf.undo());
+        assert_eq!(buf.text, "");
+        assert_eq!(buf.cursor, 0);
+        assert_eq!(buf.anchor, None);
+
+        assert!(!buf.undo());
+    }
+
+    #[test]
+    fn undo_stack_is_bounded() {
+        let mut buf = TextEditBuffer::new();
+        for _ in 0..(MAX_UNDO_ENTRIES + 5) {
+            buf.insert_str("a");
+        }
+        let mut count = 0;
+        while buf.undo() {
+            count += 1;
+        }
+        assert_eq!(count, MAX_UNDO_ENTRIES);
+        assert_eq!(buf.text.len(), 5);
+    }
+
+    #[test]
+    fn noop_backspace_and_delete_do_not_push_undo() {
+        let mut buf = TextEditBuffer::new();
+        buf.backspace();
+        buf.delete();
+        assert!(!buf.undo());
+
+        buf.insert_str("hi");
+        buf.move_home(false);
+        buf.backspace(); // at start
+        buf.move_end(false);
+        buf.delete(); // at end
+        assert!(buf.undo());
+        assert_eq!(buf.text, "");
+        assert!(!buf.undo());
+    }
+
+    #[test]
+    fn render_parts_with_and_without_selection() {
+        let mut buf = TextEditBuffer::new();
+        assert_eq!(buf.render_parts(), ("", "", ""));
+
+        buf.insert_str("a🚀b");
+        assert_eq!(buf.render_parts(), ("a🚀b", "", ""));
+
+        buf.move_home(false);
+        assert_eq!(buf.render_parts(), ("", "", "a🚀b"));
+
+        buf.move_right(false);
+        assert_eq!(buf.render_parts(), ("a", "", "🚀b"));
+
+        // Collapsed anchor behaves like no selection.
+        buf.anchor = Some(buf.cursor);
+        assert_eq!(buf.selection_range(), None);
+        assert_eq!(buf.render_parts(), ("a", "", "🚀b"));
+
+        // Forward selection over multi-byte emoji.
+        buf.move_right(true);
+        assert_eq!(buf.render_parts(), ("a", "🚀", "b"));
+
+        // Non-extending move_left collapses to start of selection.
+        buf.move_left(false);
+        assert_eq!(buf.render_parts(), ("a", "", "🚀b"));
+
+        // Forward select again, non-extending move_right collapses to end.
+        buf.move_right(true);
+        buf.move_right(false);
+        assert_eq!(buf.render_parts(), ("a🚀", "", "b"));
+    }
+}

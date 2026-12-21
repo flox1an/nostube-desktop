@@ -1,0 +1,642 @@
+use crate::i18n::Language;
+use nostr_sdk::prelude::PublicKey;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::PathBuf;
+
+const DEFAULT_VOLUME: f64 = 80.0;
+const DEFAULT_MAX_CACHE_SIZE_MB: u64 = 2048;
+pub const MIN_CACHE_SIZE_MB: u64 = 128;
+pub const MAX_CACHE_SIZE_MB: u64 = 102_400;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NsfwFilter {
+    Hide,
+    Warning,
+    Show,
+}
+
+impl NsfwFilter {
+    pub fn search_param(self) -> &'static str {
+        match self {
+            NsfwFilter::Hide => "hide",
+            NsfwFilter::Warning => "warning",
+            NsfwFilter::Show => "show",
+        }
+    }
+
+    pub fn hides(self) -> bool {
+        matches!(self, NsfwFilter::Hide)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RelayEntry {
+    pub url: String,
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlossomEntry {
+    pub url: String,
+    pub enabled: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SearchMode {
+    #[default]
+    Online,
+    Offline,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppSettings {
+    pub relays: Vec<RelayEntry>,
+    pub blossom_servers: Vec<BlossomEntry>,
+    pub language: Language,
+    pub nsfw_filter: NsfwFilter,
+    pub search_mode: SearchMode,
+    pub preset_pubkey: Option<String>,
+    pub daily_grouping: bool,
+    pub auto_advance_playlists: bool,
+    pub auto_advance_related: bool,
+    pub default_volume: f64,
+    pub cache_thumbnails: bool,
+    pub cache_videos: bool,
+    pub max_cache_size_mb: u64,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            relays: Self::default_relays(),
+            blossom_servers: Self::default_blossom_servers(),
+            language: Language::De,
+            nsfw_filter: NsfwFilter::Hide,
+            search_mode: SearchMode::Online,
+            preset_pubkey: None,
+            daily_grouping: true,
+            auto_advance_playlists: true,
+            auto_advance_related: true,
+            default_volume: DEFAULT_VOLUME,
+            cache_thumbnails: true,
+            cache_videos: true,
+            max_cache_size_mb: DEFAULT_MAX_CACHE_SIZE_MB,
+        }
+    }
+}
+
+impl AppSettings {
+    pub fn default_relays() -> Vec<RelayEntry> {
+        [
+            "wss://relay.nostu.be",
+            "wss://relay.divine.video",
+            "wss://relay.primal.net",
+            "wss://nos.lol",
+            "wss://offchain.pub",
+            "wss://nostr.wine",
+        ]
+        .into_iter()
+        .map(|url| RelayEntry {
+            url: url.to_string(),
+            enabled: true,
+        })
+        .collect()
+    }
+
+    pub fn default_blossom_servers() -> Vec<BlossomEntry> {
+        [
+            "https://blossom.primal.net",
+            "https://cdn.satellite.earth",
+            "https://blossom.band",
+            "https://nostr.download",
+        ]
+        .into_iter()
+        .map(|url| BlossomEntry {
+            url: url.to_string(),
+            enabled: true,
+        })
+        .collect()
+    }
+
+    pub fn config_path() -> PathBuf {
+        if let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) {
+            let base = PathBuf::from(home);
+            #[cfg(target_os = "macos")]
+            {
+                return base
+                    .join("Library")
+                    .join("Application Support")
+                    .join("nostube-native")
+                    .join("settings.json");
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                return base
+                    .join(".config")
+                    .join("nostube-native")
+                    .join("settings.json");
+            }
+        }
+        PathBuf::from(".nostube-native-settings.json")
+    }
+
+    pub fn load() -> Self {
+        let path = Self::config_path();
+        let mut settings = fs::read_to_string(&path)
+            .ok()
+            .and_then(|contents| serde_json::from_str::<Self>(&contents).ok())
+            .unwrap_or_default();
+        if settings.default_volume.is_finite() {
+            settings.default_volume = settings.default_volume.clamp(0.0, 100.0);
+        } else {
+            settings.default_volume = DEFAULT_VOLUME;
+        }
+        settings.max_cache_size_mb = settings
+            .max_cache_size_mb
+            .clamp(MIN_CACHE_SIZE_MB, MAX_CACHE_SIZE_MB);
+        settings
+    }
+
+    pub fn save(&self) -> anyhow::Result<()> {
+        let path = Self::config_path();
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)?;
+            }
+        }
+        let json = serde_json::to_string_pretty(self)?;
+        fs::write(&path, json)?;
+        Ok(())
+    }
+
+    pub fn active_relays(&self) -> Vec<String> {
+        self.relays
+            .iter()
+            .filter(|entry| entry.enabled)
+            .map(|entry| entry.url.trim())
+            .filter(|url| !url.is_empty())
+            .map(str::to_owned)
+            .collect()
+    }
+
+    pub fn max_cache_size_bytes(&self) -> u64 {
+        self.max_cache_size_mb
+            .clamp(MIN_CACHE_SIZE_MB, MAX_CACHE_SIZE_MB)
+            .saturating_mul(1024 * 1024)
+    }
+
+    pub fn active_blossom_servers(&self) -> Vec<String> {
+        self.blossom_servers
+            .iter()
+            .filter(|entry| entry.enabled)
+            .map(|entry| entry.url.trim().trim_end_matches('/'))
+            .filter(|url| !url.is_empty())
+            .map(str::to_owned)
+            .collect()
+    }
+
+    pub fn active_preset_pubkey(&self) -> Option<String> {
+        Some(crate::moderation::preset::effective_preset_pubkey(
+            self.preset_pubkey.as_deref(),
+        ))
+    }
+
+    pub fn parse_preset_pubkey(raw: &str, lang: Language) -> Result<Option<String>, String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Ok(None);
+        }
+        PublicKey::parse(trimmed)
+            .map(|pk| Some(pk.to_hex()))
+            .map_err(|_| crate::i18n::tr(lang, "settings.filter.invalid_preset").to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_settings_values() {
+        let s = AppSettings::default();
+        assert_eq!(s.relays, AppSettings::default_relays());
+        assert_eq!(s.blossom_servers, AppSettings::default_blossom_servers());
+        assert_eq!(s.language, Language::De);
+        assert_eq!(s.nsfw_filter, NsfwFilter::Hide);
+        assert_eq!(s.preset_pubkey, None);
+        assert!(s.daily_grouping);
+        assert!(s.auto_advance_playlists);
+        assert!(s.auto_advance_related);
+        assert_eq!(s.default_volume, DEFAULT_VOLUME);
+        assert!(s.cache_thumbnails);
+        assert!(s.cache_videos);
+        assert_eq!(s.max_cache_size_mb, 2048);
+    }
+
+    #[test]
+    fn default_relays_and_blossom_servers() {
+        let relays = AppSettings::default_relays();
+        assert_eq!(relays.len(), 6);
+        assert!(
+            relays
+                .iter()
+                .all(|r| r.enabled && r.url.starts_with("wss://"))
+        );
+        assert!(relays.iter().any(|r| r.url == "wss://relay.nostu.be"));
+
+        let servers = AppSettings::default_blossom_servers();
+        assert_eq!(servers.len(), 4);
+        assert!(
+            servers
+                .iter()
+                .all(|b| b.enabled && b.url.starts_with("https://"))
+        );
+        assert!(
+            servers
+                .iter()
+                .any(|b| b.url == "https://blossom.primal.net")
+        );
+    }
+
+    #[test]
+    fn active_relays_filters_and_trims() {
+        let s = AppSettings {
+            relays: vec![
+                RelayEntry {
+                    url: "  wss://relay.one  ".to_string(),
+                    enabled: true,
+                },
+                RelayEntry {
+                    url: "wss://relay.disabled".to_string(),
+                    enabled: false,
+                },
+                RelayEntry {
+                    url: "   \t  ".to_string(),
+                    enabled: true,
+                },
+                RelayEntry {
+                    url: "".to_string(),
+                    enabled: true,
+                },
+                RelayEntry {
+                    url: "wss://relay.two".to_string(),
+                    enabled: true,
+                },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            s.active_relays(),
+            vec!["wss://relay.one".to_string(), "wss://relay.two".to_string(),]
+        );
+    }
+
+    #[test]
+    fn active_blossom_servers_filters_trims_and_strips_trailing_slashes() {
+        let s = AppSettings {
+            blossom_servers: vec![
+                BlossomEntry {
+                    url: "  https://blossom.one///  ".to_string(),
+                    enabled: true,
+                },
+                BlossomEntry {
+                    url: "https://blossom.disabled/".to_string(),
+                    enabled: false,
+                },
+                BlossomEntry {
+                    url: "   ".to_string(),
+                    enabled: true,
+                },
+                BlossomEntry {
+                    url: "///".to_string(),
+                    enabled: true,
+                },
+                BlossomEntry {
+                    url: "https://blossom.two".to_string(),
+                    enabled: true,
+                },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            s.active_blossom_servers(),
+            vec![
+                "https://blossom.one".to_string(),
+                "https://blossom.two".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn max_cache_size_bytes_clamps_bounds() {
+        let mib = 1024 * 1024;
+
+        let normal = AppSettings {
+            max_cache_size_mb: 2048,
+            ..Default::default()
+        };
+        assert_eq!(normal.max_cache_size_bytes(), 2048 * mib);
+
+        let below_min = AppSettings {
+            max_cache_size_mb: 0,
+            ..Default::default()
+        };
+        assert_eq!(below_min.max_cache_size_bytes(), MIN_CACHE_SIZE_MB * mib);
+
+        let just_below_min = AppSettings {
+            max_cache_size_mb: MIN_CACHE_SIZE_MB - 1,
+            ..Default::default()
+        };
+        assert_eq!(
+            just_below_min.max_cache_size_bytes(),
+            MIN_CACHE_SIZE_MB * mib
+        );
+
+        let above_max = AppSettings {
+            max_cache_size_mb: MAX_CACHE_SIZE_MB + 500,
+            ..Default::default()
+        };
+        assert_eq!(above_max.max_cache_size_bytes(), MAX_CACHE_SIZE_MB * mib);
+
+        let overflow = AppSettings {
+            max_cache_size_mb: u64::MAX,
+            ..Default::default()
+        };
+        assert_eq!(overflow.max_cache_size_bytes(), MAX_CACHE_SIZE_MB * mib);
+    }
+
+    #[test]
+    fn config_path_ends_with_settings_json() {
+        let path = AppSettings::config_path();
+        assert_eq!(
+            path.file_name().and_then(|n| n.to_str()),
+            Some("settings.json")
+        );
+    }
+
+    #[test]
+    fn json_round_trip_preserves_all_fields() {
+        let original = AppSettings {
+            search_mode: SearchMode::Offline,
+            relays: vec![
+                RelayEntry {
+                    url: "wss://custom.relay".to_string(),
+                    enabled: false,
+                },
+                RelayEntry {
+                    url: "wss://active.relay".to_string(),
+                    enabled: true,
+                },
+            ],
+            blossom_servers: vec![BlossomEntry {
+                url: "https://custom.blossom".to_string(),
+                enabled: true,
+            }],
+            language: Language::En,
+            nsfw_filter: NsfwFilter::Show,
+            preset_pubkey: Some("abcdef".to_string()),
+            daily_grouping: false,
+            auto_advance_playlists: false,
+            auto_advance_related: false,
+            default_volume: 42.5,
+            cache_thumbnails: false,
+            cache_videos: false,
+            max_cache_size_mb: 4096,
+        };
+
+        let json = serde_json::to_string_pretty(&original).expect("serialize");
+        let decoded: AppSettings = serde_json::from_str(&json).expect("deserialize");
+
+        assert_eq!(decoded.relays, original.relays);
+        assert_eq!(decoded.blossom_servers, original.blossom_servers);
+        assert_eq!(decoded.language, original.language);
+        assert_eq!(decoded.nsfw_filter, original.nsfw_filter);
+        assert_eq!(decoded.search_mode, original.search_mode);
+        assert_eq!(decoded.preset_pubkey, original.preset_pubkey);
+        assert_eq!(decoded.daily_grouping, original.daily_grouping);
+        assert_eq!(
+            decoded.auto_advance_playlists,
+            original.auto_advance_playlists
+        );
+        assert_eq!(decoded.auto_advance_related, original.auto_advance_related);
+        assert_eq!(decoded.default_volume, original.default_volume);
+        assert_eq!(decoded.cache_thumbnails, original.cache_thumbnails);
+        assert_eq!(decoded.cache_videos, original.cache_videos);
+        assert_eq!(decoded.max_cache_size_mb, original.max_cache_size_mb);
+    }
+
+    #[test]
+    fn partial_json_uses_serde_defaults() {
+        let empty: AppSettings = serde_json::from_str("{}").expect("empty object");
+        assert_eq!(empty.relays, AppSettings::default_relays());
+        assert_eq!(
+            empty.blossom_servers,
+            AppSettings::default_blossom_servers()
+        );
+        assert_eq!(empty.language, Language::De);
+        assert_eq!(empty.nsfw_filter, NsfwFilter::Hide);
+        assert_eq!(empty.preset_pubkey, None);
+        assert!(empty.daily_grouping);
+        assert!(empty.auto_advance_playlists);
+        assert!(empty.auto_advance_related);
+        assert_eq!(empty.default_volume, DEFAULT_VOLUME);
+        assert!(empty.cache_thumbnails);
+        assert!(empty.cache_videos);
+        assert_eq!(empty.max_cache_size_mb, 2048);
+
+        let legacy_json = r#"{
+            "nsfw_filter": "Show",
+            "daily_grouping": false,
+            "default_volume": 55.0
+        }"#;
+        let legacy: AppSettings = serde_json::from_str(legacy_json).expect("legacy json");
+        assert_eq!(legacy.language, Language::De);
+        assert_eq!(legacy.nsfw_filter, NsfwFilter::Show);
+        assert!(!legacy.daily_grouping);
+        assert!(legacy.auto_advance_playlists);
+        assert!(legacy.auto_advance_related);
+        assert_eq!(legacy.default_volume, 55.0);
+        assert!(legacy.cache_thumbnails);
+        assert!(legacy.cache_videos);
+        assert_eq!(legacy.max_cache_size_mb, 2048);
+    }
+
+    #[test]
+    fn nsfw_filter_maps_to_search_params() {
+        assert_eq!(NsfwFilter::Hide.search_param(), "hide");
+        assert_eq!(NsfwFilter::Warning.search_param(), "warning");
+        assert_eq!(NsfwFilter::Show.search_param(), "show");
+        assert!(NsfwFilter::Hide.hides());
+        assert!(!NsfwFilter::Warning.hides());
+        assert!(!NsfwFilter::Show.hides());
+    }
+
+    #[test]
+    fn preset_pubkey_parses_hex_npub_and_rejects_garbage() {
+        use nostr_sdk::prelude::ToBech32;
+        let keys = nostr_sdk::prelude::Keys::generate();
+        let hex = keys.public_key().to_hex();
+        let npub = keys.public_key().to_bech32().expect("npub");
+        assert_eq!(
+            AppSettings::parse_preset_pubkey("  ", Language::De),
+            Ok(None)
+        );
+        assert_eq!(
+            AppSettings::parse_preset_pubkey(&hex, Language::De),
+            Ok(Some(hex.clone()))
+        );
+        assert_eq!(
+            AppSettings::parse_preset_pubkey(&npub, Language::En),
+            Ok(Some(hex))
+        );
+        assert_eq!(
+            AppSettings::parse_preset_pubkey("not-a-key", Language::De),
+            Err("Ungültiger npub oder Hex-Pubkey".to_string())
+        );
+        assert_eq!(
+            AppSettings::parse_preset_pubkey("not-a-key", Language::En),
+            Err("Invalid npub or hex pubkey".to_string())
+        );
+    }
+
+    #[test]
+    fn search_mode_default_and_serde_round_trip() {
+        assert_eq!(SearchMode::default(), SearchMode::Online);
+        assert_eq!(AppSettings::default().search_mode, SearchMode::Online);
+
+        let online_json = serde_json::to_string(&SearchMode::Online).expect("serialize online");
+        assert_eq!(online_json, "\"online\"");
+        let online: SearchMode = serde_json::from_str(&online_json).expect("deserialize online");
+        assert_eq!(online, SearchMode::Online);
+
+        let offline_json = serde_json::to_string(&SearchMode::Offline).expect("serialize offline");
+        assert_eq!(offline_json, "\"offline\"");
+        let offline: SearchMode = serde_json::from_str(&offline_json).expect("deserialize offline");
+        assert_eq!(offline, SearchMode::Offline);
+
+        assert!(serde_json::from_str::<SearchMode>("\"Online\"").is_err());
+    }
+
+    #[test]
+    fn effective_preset_pubkey_handles_default_legacy_custom_and_blank() {
+        use crate::moderation::preset::{DEFAULT_PRESET_PUBKEY, effective_preset_pubkey};
+
+        let legacy_hex = "b7c6f6915cfa9a62fff6a1f02604de88c23c6c6c6d1b8f62c7cc10749f307e81";
+
+        // Unset / empty / whitespace fall back to official default
+        assert_eq!(effective_preset_pubkey(None), DEFAULT_PRESET_PUBKEY);
+        assert_eq!(effective_preset_pubkey(Some("")), DEFAULT_PRESET_PUBKEY);
+        assert_eq!(
+            effective_preset_pubkey(Some("   \t\n  ")),
+            DEFAULT_PRESET_PUBKEY
+        );
+
+        // Legacy default migrates to official default (case-insensitive & trimmed)
+        assert_eq!(
+            effective_preset_pubkey(Some(legacy_hex)),
+            DEFAULT_PRESET_PUBKEY
+        );
+        assert_eq!(
+            effective_preset_pubkey(Some(&format!("  {}  ", legacy_hex.to_ascii_uppercase()))),
+            DEFAULT_PRESET_PUBKEY
+        );
+
+        // Custom pubkey is trimmed and lowercased
+        let custom = "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF";
+        assert_eq!(
+            effective_preset_pubkey(Some(&format!("  {custom}  "))),
+            custom.to_ascii_lowercase()
+        );
+
+        // AppSettings::active_preset_pubkey delegates to effective_preset_pubkey
+        let default_settings = AppSettings::default();
+        assert_eq!(
+            default_settings.active_preset_pubkey(),
+            Some(DEFAULT_PRESET_PUBKEY.to_string())
+        );
+        let legacy_settings = AppSettings {
+            preset_pubkey: Some(legacy_hex.to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            legacy_settings.active_preset_pubkey(),
+            Some(DEFAULT_PRESET_PUBKEY.to_string())
+        );
+        let blank_settings = AppSettings {
+            preset_pubkey: Some("   ".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            blank_settings.active_preset_pubkey(),
+            Some(DEFAULT_PRESET_PUBKEY.to_string())
+        );
+        let custom_settings = AppSettings {
+            preset_pubkey: Some(custom.to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            custom_settings.active_preset_pubkey(),
+            Some(custom.to_ascii_lowercase())
+        );
+    }
+
+    #[test]
+    fn deserialization_minimal_and_unknown_fields() {
+        let minimal: AppSettings = serde_json::from_str("{}").expect("minimal json");
+        assert_eq!(minimal.search_mode, SearchMode::Online);
+        assert_eq!(minimal.language, Language::De);
+        assert_eq!(minimal.nsfw_filter, NsfwFilter::Hide);
+        assert_eq!(minimal.preset_pubkey, None);
+        assert_eq!(minimal.default_volume, DEFAULT_VOLUME);
+        assert_eq!(minimal.max_cache_size_mb, DEFAULT_MAX_CACHE_SIZE_MB);
+
+        let with_unknown = r#"{
+            "search_mode": "offline",
+            "unknown_future_field": "hello",
+            "legacy_flag": true,
+            "nested_extra": { "a": [1, 2, 3] }
+        }"#;
+        let parsed: AppSettings =
+            serde_json::from_str(with_unknown).expect("json with unknown fields");
+        assert_eq!(parsed.search_mode, SearchMode::Offline);
+        assert_eq!(parsed.language, Language::De);
+        assert_eq!(parsed.nsfw_filter, NsfwFilter::Hide);
+        assert_eq!(parsed.relays, AppSettings::default_relays());
+        assert_eq!(
+            parsed.blossom_servers,
+            AppSettings::default_blossom_servers()
+        );
+    }
+
+    #[test]
+    fn parse_preset_pubkey_trims_and_normalizes_case() {
+        let keys = nostr_sdk::prelude::Keys::generate();
+        let hex_lower = keys.public_key().to_hex();
+        let hex_upper = hex_lower.to_ascii_uppercase();
+
+        assert_eq!(AppSettings::parse_preset_pubkey("", Language::De), Ok(None));
+        assert_eq!(
+            AppSettings::parse_preset_pubkey(&format!("  {hex_upper}  "), Language::En),
+            Ok(Some(hex_lower))
+        );
+    }
+
+    #[test]
+    fn max_cache_size_bytes_exact_boundaries() {
+        let mib = 1024 * 1024;
+        let at_min = AppSettings {
+            max_cache_size_mb: MIN_CACHE_SIZE_MB,
+            ..Default::default()
+        };
+        assert_eq!(at_min.max_cache_size_bytes(), MIN_CACHE_SIZE_MB * mib);
+
+        let at_max = AppSettings {
+            max_cache_size_mb: MAX_CACHE_SIZE_MB,
+            ..Default::default()
+        };
+        assert_eq!(at_max.max_cache_size_bytes(), MAX_CACHE_SIZE_MB * mib);
+    }
+}

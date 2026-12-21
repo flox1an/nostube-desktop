@@ -1,0 +1,898 @@
+//! UI translation catalogue (German + English).
+//!
+//! Keys are stable, dot-separated identifiers. `tr` resolves a key with a
+//! single `match`, and `tf` fills `{}` placeholders in order.
+
+use serde::{Deserialize, Serialize};
+
+/// Interface language.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Language {
+    #[default]
+    De,
+    En,
+}
+
+impl Language {
+    /// Human-readable name used in the language selector.
+    #[allow(dead_code)]
+    pub fn label(self) -> &'static str {
+        match self {
+            Language::De => "Deutsch",
+            Language::En => "English",
+        }
+    }
+
+    /// Short language code (e.g. for persistence).
+    #[allow(dead_code)]
+    pub fn code(self) -> &'static str {
+        match self {
+            Language::De => "de",
+            Language::En => "en",
+        }
+    }
+}
+
+macro_rules! catalogue {
+    ($($key:literal => ($de:literal, $en:literal $(,)?)),* $(,)?) => {
+        /// Look up a translation. `key` is a stable dot-separated key
+        /// (e.g. `"feed.title"`). Falls back to the key itself if unknown.
+        ///
+        /// The returned lifetime follows `key` so unknown keys can be returned
+        /// without leaking memory; known keys are `'static` literals.
+        pub fn tr<'a>(lang: Language, key: &'a str) -> &'a str {
+            match key {
+                $(
+                    $key => match lang {
+                        Language::De => $de,
+                        Language::En => $en,
+                    },
+                )*
+                _ => key,
+            }
+        }
+
+        /// All known keys (for tests).
+        #[allow(dead_code)]
+        pub fn keys() -> &'static [&'static str] {
+            &[$($key),*]
+        }
+    };
+}
+
+catalogue! {
+    "profile.unknown" => ("Unbekannt", "Unknown"),
+    "live.untitled" => ("Livestream", "Live stream"),
+    "shorts.loading" => ("Shorts werden geladen…", "Loading Shorts…"),
+    "shorts.empty" => ("Noch keine Shorts gefunden.", "No Shorts yet."),
+    "shorts.error" => (
+        "Shorts konnten nicht geladen werden.",
+        "Could not load Shorts.",
+    ),
+    "shorts.stale_notice" => (
+        "Aktualisierung fehlgeschlagen — gespeicherter Stand wird angezeigt.",
+        "Refresh failed — showing saved Shorts.",
+    ),
+    "relay.cached" => ("Lokaler Bestand","Local results"),
+    "relay.title" => ("Lokales Nostr-Relay","Local Nostr relay"),
+    "relay.description" => ("Die Sitzungs-URL erlaubt lokalen Apps Lese- und Schreibzugriff auf öffentliche Events. Nur mit vertrauten Apps teilen. Kein automatischer Versand.","The session URL grants local apps read and write access to public events. Share only with trusted apps. No automatic publishing."),
+    "relay.copy" => ("Relay-URL kopieren","Copy relay URL"),
+    "relay.copied" => ("Lokale Relay-URL kopiert","Local relay URL copied"),
+    "relay.unavailable" => ("Lokales Relay nicht verfügbar","Local relay unavailable"),
+    "relay.archive" => ("Eigene Videos sichern","Archive my videos"),
+    "relay.archive_desc" => ("Exportiert lokal bekannte Video-Events und vorhandene Mediendateien in einen neuen Ordner. Fehlende Videos werden im Manifest markiert.","Exports known local video events and available media into a new folder. Missing videos are marked in the manifest."),
+    "relay.export" => ("Exportieren","Export"),
+    "relay.exporting" => ("Archiv wird erstellt…","Creating archive…"),
+    "relay.exported" => ("Archiv erstellt. Videodateien für {} von {} Events vorhanden.","Archive created. Video files available for {} of {} events."),
+    // App / generic
+    "app.name" => ("nostube", "nostube"),
+    "common.cancel" => ("Abbrechen", "Cancel"),
+    "common.close" => ("Schließen", "Close"),
+    "common.loading" => ("Lade…", "Loading…"),
+    "common.error" => ("Fehler", "Error"),
+    "common.error_detail" => ("Fehler: {}", "Error: {}"),
+    "common.try_again" => ("Erneut versuchen", "Try Again"),
+    "common.paste" => ("Einfügen", "Paste"),
+    "common.on" => ("Ein", "On"),
+    "common.off" => ("Aus", "Off"),
+    "common.active" => ("Aktiv", "Active"),
+    "common.nsfw" => ("NSFW", "NSFW"),
+    "common.videos" => ("Videos", "Videos"),
+    "common.shorts" => ("Shorts", "Shorts"),
+    "common.videos_count" => ("{} Videos", "{} videos"),
+    "common.section_count" => ("{} ({})", "{} ({})"),
+
+    // Kind / format labels
+    "kind.video" => ("Video", "Video"),
+    "kind.short" => ("Short", "Short"),
+    "kind.nostr" => ("Nostr", "Nostr"),
+    "format.stream" => ("Stream", "Stream"),
+    "format.hls" => ("HLS", "HLS"),
+    "format.mp4" => ("MP4", "MP4"),
+    "format.webm" => ("WEBM", "WEBM"),
+    "format.mirror" => ("Mirror", "Mirror"),
+    "format.cached" => ("{} · Gecacht", "{} · Cached"),
+
+    // Top bar
+    "topbar.sign_in" => ("Anmelden", "Sign in"),
+
+    // Login overlay
+    "login.title" => ("Mit Nostr anmelden", "Sign in with Nostr"),
+    "login.qr_help" => (
+        "Scanne den Code mit einer kompatiblen Nostr-App und bestätige dort die Verbindung.",
+        "Scan the code with a compatible Nostr app and confirm the connection there.",
+    ),
+    "login.compatible_apps" => (
+        "Zum Beispiel: Amber, Primal, nsec.app",
+        "For example: Amber, Primal, nsec.app",
+    ),
+    "login.key_safe" => (
+        "Dein privater Schlüssel bleibt in deiner App.",
+        "Your private key stays in your app.",
+    ),
+    "login.details_toggle" => ("Wie funktioniert das?", "How does this work?"),
+    "login.details_body" => (
+        "Die Verbindung nutzt Nostr Connect (NIP-46). Dein privater Schlüssel (nsec) bleibt auf dem anderen Gerät in deiner Signer-App. Diese App speichert nur ihre eigene Verbindungssitzung geschützt im OS-Keychain.",
+        "This connection uses Nostr Connect (NIP-46). Your private key (nsec) stays on the other device in your signer app. This app only stores its own connection session securely in the OS keychain.",
+    ),
+    "login.qr_missing" => ("Kein QR-Code verfügbar", "No QR code available"),
+    "login.qr_generating" => ("Code wird erstellt…", "Creating code…"),
+    "login.waiting" => (
+        "Warte auf Bestätigung in deiner App…",
+        "Waiting for confirmation in your app…",
+    ),
+    "login.expired" => (
+        "Der Code ist abgelaufen. Erstelle einen neuen QR-Code, um fortzufahren.",
+        "The code has expired. Create a new QR code to continue.",
+    ),
+    "login.error_prefix" => (
+        "Verbindung fehlgeschlagen: {}",
+        "Connection failed: {}",
+    ),
+    "login.new_qr" => ("Neuer QR-Code", "New QR code"),
+    "login.copy_link" => ("Link kopieren", "Copy link"),
+    "login.no_link" => ("Kein Link", "No link"),
+
+    // Profile / account overlay
+    "profile.title" => ("Konto", "Account"),
+    "profile.body" => (
+        "Anmeldung über NIP-46 Remote-Signer. Dein nsec verlässt den Signer nicht; lokal speichert die App nur ihren eigenen Client-Key im OS-Keychain.",
+        "Signed in via NIP-46 remote signer. Your nsec never leaves the signer; locally the app only stores its own client key in the OS keychain.",
+    ),
+    "profile.signer_connected" => ("Signer verbunden", "Signer connected"),
+    "profile.signer_unreachable" => ("Signer nicht erreichbar", "Signer unreachable"),
+    "profile.signer_checking" => ("Prüfe Signer…", "Checking signer…"),
+    "profile.copy_npub" => ("npub kopieren", "Copy npub"),
+    "profile.check_signer" => ("Signer prüfen", "Check signer"),
+    "profile.logout" => ("Abmelden", "Sign out"),
+
+    // Transient notices
+    "notice.feed_error" => ("Feed-Fehler: {}", "Feed error: {}"),
+    "notice.error_detail" => ("{}: {}", "{}: {}"),
+    "notice.load_more_error" => (
+        "Mehr laden fehlgeschlagen: {}",
+        "Failed to load more: {}",
+    ),
+    "notice.session_invalid" => (
+        "Gespeicherte Session ungültig: {}",
+        "Saved session invalid: {}",
+    ),
+    "notice.keychain_error" => ("Keychain-Fehler: {}", "Keychain error: {}"),
+    "notice.signed_in" => ("Angemeldet", "Signed in"),
+    "notice.signed_in_not_saved" => (
+        "Angemeldet – Session nicht gespeichert: {}",
+        "Signed in – session not saved: {}",
+    ),
+    "notice.login_link_copied" => ("Login-Link kopiert", "Login link copied"),
+    "notice.npub_copied" => ("npub kopiert", "npub copied"),
+    "notice.keychain_delete_failed" => (
+        "Keychain-Löschen fehlgeschlagen: {}",
+        "Failed to delete from keychain: {}",
+    ),
+    "notice.signed_out" => ("Abgemeldet", "Signed out"),
+    "notice.loading_profile" => ("Lade Profil…", "Loading profile…"),
+    "notice.loading_clipboard" => (
+        "Lade aus Zwischenablage…",
+        "Loading from clipboard…",
+    ),
+    "notice.nip19_error" => ("NIP-19-Fehler: {}", "NIP-19 error: {}"),
+    "notice.playing" => ("Wiedergabe: {}", "Playing {}"),
+    "notice.clipboard_empty" => ("Zwischenablage ist leer", "Clipboard is empty"),
+    "notice.clipboard_no_video" => (
+        "Keine Video-URL, nevent oder npub in Zwischenablage",
+        "No video URL, nevent or npub in clipboard",
+    ),
+    "notice.resume_at" => ("Weiter bei {}", "Resuming at {}"),
+    "notice.save_error" => ("Speicherfehler: {}", "Save error: {}"),
+    "notice.auto_play_playlist" => ("Auto-Play {}/{}: {}", "Auto-play {}/{}: {}"),
+    "notice.auto_play_related" => ("Empfehlung {}/{}: {}", "Related {}/{}: {}"),
+    "notice.auto_play_short" => ("Short {}/{}", "Short {}/{}"),
+    "notice.cache_cleaned" => (
+        "{} alte Cache-Dateien bereinigt ({})",
+        "Removed {} old cache files ({})",
+    ),
+    "notice.cache_cleared" => ("Media-Cache geleert", "Media cache cleared"),
+    "notice.cache_error" => ("Cache-Fehler: {}", "Cache error: {}"),
+
+    // Error labels
+    "error.feed" => ("Feed-Fehler", "Feed error"),
+    "error.search" => ("Suchfehler", "Search error"),
+    "error.tag" => ("Tag-Fehler", "Tag error"),
+    "error.feed_load" => (
+        "Nostr-Feed konnte nicht geladen werden",
+        "Failed to load Nostr feed",
+    ),
+    "error.search_load" => ("Suche fehlgeschlagen", "Search failed"),
+    "error.tag_load" => (
+        "Tag konnte nicht geladen werden",
+        "Failed to load tag",
+    ),
+
+    // Feed sidebar / list
+    "feed.title" => ("Nostr-Feed", "Nostr Feed"),
+    "feed.count_results" => ("{} Treffer", "{} results"),
+    "feed.fetching" => (
+        "Lade Videos von Nostr-Relays…",
+        "Fetching videos from Nostr relays…",
+    ),
+    "feed.load_failed_detail" => ("Laden fehlgeschlagen: {}", "Failed to load: {}"),
+    "feed.empty" => ("Noch keine Videos.", "No videos yet."),
+    "feed.loading_more" => ("Lade weitere Videos…", "Loading more videos…"),
+    "feed.no_more" => ("Keine weiteren Videos", "No more videos"),
+    "feed.load_more" => ("Mehr laden", "Load more"),
+
+    // Search
+    "search.placeholder" => ("Videos oder #Tag suchen", "Search videos or #tag"),
+    "search.mode_online" => ("Online", "Online"),
+    "search.mode_offline" => ("Offline", "Offline"),
+    "settings.general.search_mode" => ("Suche & Empfehlungen", "Search & recommendations"),
+    "settings.general.search_mode_desc" => (
+        "Online nutzt den Such- und Empfehlungsdienst. Offline sucht nur lokal (FTS5) und deaktiviert Empfehlungen.",
+        "Online uses the search and recommendation service. Offline searches only locally (FTS5) and disables recommendations.",
+    ),
+    "search.title" => ("Suche", "Search"),
+    "search.heading_query" => ("Suche „{}“", "Search “{}”"),
+    "search.heading_tag" => ("Tag #{}", "Tag #{}"),
+    "search.searching" => ("Suche läuft…", "Searching…"),
+    "search.loading_tag" => ("Lade #{}…", "Loading #{}…"),
+    "search.loading_tagged" => (
+        "Lade getaggte Videos…",
+        "Loading tagged videos…",
+    ),
+    "search.no_results" => ("Keine Treffer für „{}“.", "No results for “{}”."),
+    "search.no_tag_results" => ("Keine Videos mit #{}.", "No videos tagged #{}."),
+
+    // Search filters
+    "filters.type.all" => ("Alle", "All"),
+    "filters.type.audio" => ("Audio", "Audio"),
+    "filters.any" => ("Beliebig", "Any"),
+    "filters.duration.short" => ("Kurz", "Short"),
+    "filters.duration.medium" => ("Mittel", "Medium"),
+    "filters.duration.long" => ("Lang", "Long"),
+    "filters.date.today" => ("Heute", "Today"),
+    "filters.date.week" => ("Woche", "Week"),
+    "filters.date.month" => ("Monat", "Month"),
+    "filters.date.year" => ("Jahr", "Year"),
+    "filters.sort.relevance" => ("Relevanz", "Relevance"),
+    "filters.sort.newest" => ("Neueste", "Newest"),
+    "filters.sort.oldest" => ("Älteste", "Oldest"),
+    "filters.sort.duration" => ("Dauer", "Duration"),
+    "filters.feature.captions" => ("Untertitel", "Captions"),
+    "filters.feature.hd" => ("HD", "HD"),
+    "filters.feature.nostr_native" => ("Nostr-nativ", "Nostr-native"),
+    "filters.row.type" => ("Typ", "Type"),
+    "filters.row.duration" => ("Dauer", "Duration"),
+    "filters.row.date" => ("Datum", "Date"),
+    "filters.row.sort" => ("Sortierung", "Sort"),
+    "filters.row.features" => ("Funktionen", "Features"),
+    "filters.reset" => ("Filter zurücksetzen", "Reset filters"),
+    "filters.button" => ("Filter", "Filter"),
+    "filters.button_count" => ("Filter ({})", "Filter ({})"),
+
+    // Browse grid / history
+    "grid.section.videos" => ("VIDEOS", "VIDEOS"),
+    "grid.section.shorts" => ("SHORTS", "SHORTS"),
+    "history.continue_watching" => ("WEITERSCHAUEN", "CONTINUE WATCHING"),
+
+    // Shorts
+    "shorts.position" => ("{} / {}", "{} / {}"),
+
+    // Info sidebar
+    "info.title_video" => ("Video-Info", "Video Info"),
+    "info.title_shorts" => ("Short-Info", "Short Info"),
+    "info.empty" => (
+        "Wähle ein Video aus, um Stream-Details und Mirrors zu sehen.",
+        "Select a video to inspect stream details and mirrors.",
+    ),
+    "info.profile_link" => ("Profil →", "Profile →"),
+    "info.meta" => ("{} (kind {}) · {}{}", "{} (kind {}) · {}{}"),
+    "info.warning_suffix" => (" · ⚠ {}", " · ⚠ {}"),
+    "info.tags" => ("TAGS", "TAGS"),
+    "info.up_next" => ("ALS NÄCHSTES", "UP NEXT"),
+    "info.related_loading" => ("Lade Empfehlungen…", "Loading recommendations…"),
+    "info.related_unavailable" => (
+        "Empfehlungen nicht verfügbar: {}",
+        "Recommendations unavailable: {}",
+    ),
+    "info.related_empty" => ("Keine Empfehlungen.", "No recommendations."),
+    "info.stream" => ("STREAM", "STREAM"),
+    "info.resolution" => ("Auflösung", "Resolution"),
+    "info.format" => ("Format", "Format"),
+    "info.status" => ("Status", "Status"),
+    "info.streams_mirrors" => (
+        "STREAMS / MIRRORS ({})",
+        "STREAMS / MIRRORS ({})",
+    ),
+    "info.description" => ("BESCHREIBUNG", "DESCRIPTION"),
+    "info.tab_info" => ("Info", "Info"),
+    "info.tab_comments" => ("Kommentare ({})", "Comments ({})"),
+    "info.tab_related" => ("Empfehlungen", "Up next"),
+    "info.playback_details" => ("Wiedergabedetails", "Playback details"),
+    "info.more" => ("Mehr", "More"),
+    "info.share" => ("Teilen", "Share"),
+    "info.show_more" => ("Mehr anzeigen", "Show more"),
+    "info.show_less" => ("Weniger anzeigen", "Show less"),
+    "notice.link_copied" => ("Link kopiert", "Link copied"),
+    "player.retry_same" => ("Erneut versuchen", "Try again"),
+    "player.other_source" => ("Andere Quelle", "Other source"),
+    "player.technical_details" => ("Technische Details", "Technical details"),
+
+    // Transport bar
+    "transport.playlist_badge" => ("Playlist {}/{} · Auto", "Playlist {}/{} · Auto"),
+    "transport.mute" => ("Stumm", "Mute"),
+    "transport.unmute" => ("Ton an", "Unmute"),
+    "transport.cc" => ("CC", "CC"),
+
+    // Player canvas
+    "player.empty_hint" => (
+        "Wähle ein Video aus dem Feed links – oder drücke ⌘V, um eine Video-URL, nevent oder npub abzuspielen.",
+        "Pick a video from the feed on the left — or press ⌘V to play a video URL, nevent or npub",
+    ),
+    "player.open_grid" => ("Raster öffnen (⌘G)", "Open Browse Grid (⌘G)"),
+    "player.connecting" => ("Verbinde…", "Connecting…"),
+    "player.buffering" => ("Puffert…", "Buffering…"),
+    "player.unable_to_play" => (
+        "Stream kann nicht abgespielt werden",
+        "Unable to play stream",
+    ),
+    "player.try_next" => ("Nächstes Video versuchen", "Try Next Video"),
+    "player.switching_stream" => ("Wechsle Stream…", "Switching stream…"),
+    "player.status_ready" => ("Bereit", "Ready"),
+
+    // Author overview / full view
+    "author.loading_overview" => (
+        "Lade Creator-Profil…",
+        "Loading creator profile…",
+    ),
+    "author.loading_overview_desc" => (
+        "Videos, Playlists und Shorts werden von Relays abgerufen.",
+        "Fetching videos, playlists and shorts from relays.",
+    ),
+    "author.overview_load_failed" => (
+        "Profil konnte nicht geladen werden",
+        "Could not load profile",
+    ),
+    "author.section.latest_videos" => ("NEUESTE VIDEOS", "LATEST VIDEOS"),
+    "author.section.playlists" => ("PLAYLISTS", "PLAYLISTS"),
+    "author.section.latest_shorts" => ("NEUESTE SHORTS", "LATEST SHORTS"),
+    "author.see_all" => ("Alle ({}) →", "All ({}) →"),
+    "author.empty" => (
+        "Keine Videos, Playlists oder Shorts gefunden.",
+        "No videos, playlists or shorts found.",
+    ),
+    "author.none_selected" => ("Kein Profil ausgewählt.", "No profile selected."),
+    "author.back_to_feed" => ("← Feed", "← Feed"),
+    "author.full_view" => ("Vollansicht", "Full view"),
+    "author.still_playing" => ("Läuft weiter: {}", "Still playing: {}"),
+    "author.to_player" => ("Zum Player →", "Go to player →"),
+    "author.loading_full" => ("Lade Creator-Kanal…", "Loading creator channel…"),
+    "author.load_failed" => (
+        "Fehler beim Laden des Profils",
+        "Failed to load profile",
+    ),
+    "author.no_videos" => ("Keine Videos gefunden.", "No videos found."),
+    "author.no_playlists" => ("Keine Playlists gefunden.", "No playlists found."),
+    "author.no_shorts" => ("Keine Shorts gefunden.", "No shorts found."),
+    "author.back" => ("← Zurück", "← Back"),
+    "author.tab.videos" => ("Videos ({})", "Videos ({})"),
+    "author.tab.playlists" => ("Playlists ({})", "Playlists ({})"),
+    "author.tab.shorts" => ("Shorts ({})", "Shorts ({})"),
+    "author.no_profile" => (
+        "Kein Creator-Profil geladen.",
+        "No creator profile loaded.",
+    ),
+
+    // Playlist queue
+    "playlist.title" => ("Playlist", "Playlist"),
+    "playlist.back_to_profile" => ("← Profil", "← Profile"),
+    "playlist.play_all" => ("Alle abspielen", "Play all"),
+    "playlist.loading_tracks" => ("Lade Tracks…", "Loading tracks…"),
+    "playlist.count_auto_play" => (
+        "{} Videos · Auto-Play",
+        "{} videos · Auto-play",
+    ),
+    "playlist.loading" => (
+        "Lade Playlist-Videos von Relays…",
+        "Loading playlist videos from relays…",
+    ),
+    "playlist.empty" => (
+        "Keine abspielbaren Videos in dieser Playlist.",
+        "No playable videos in this playlist.",
+    ),
+    "playlist.open" => ("Playlist öffnen", "Open playlist"),
+
+    // Settings window
+    "settings.window_title" => ("Einstellungen", "Settings"),
+    "settings.tab.general" => ("Allgemein", "General"),
+    "settings.tab.playback" => ("Wiedergabe", "Playback"),
+    "settings.tab.content_filter" => ("Inhalte & Moderation", "Content & Moderation"),
+    "settings.tab.cache" => ("Speicher", "Storage"),
+    "settings.tab.account" => ("Konto", "Account"),
+    "settings.tab.advanced" => ("Erweitert", "Advanced"),
+    "settings.tab.relays" => ("Netzwerk & Relays", "Network & Relays"),
+    "settings.tab.blossom" => ("Medienserver (Blossom)", "Media Servers (Blossom)"),
+    "settings.tab.local_relay" => ("Lokales Relay", "Local Relay"),
+    "settings.account.guest_title" => ("Als Gast unterwegs", "Browsing as guest"),
+    "settings.account.guest_desc" => (
+        "Melde dich an, um Abos, Kommentare und dein Profil über Nostr zu nutzen. Deine gespeicherten Server bleiben unverändert.",
+        "Sign in to use subscriptions, comments, and your profile on Nostr. Your saved servers remain unchanged.",
+    ),
+    "settings.account.signed_in_title" => ("Angemeldetes Konto", "Signed-in account"),
+    "settings.account.signed_in_desc" => (
+        "Öffne dein Profil, um Sitzungsdetails, Signer-Status oder Abmeldung zu verwalten.",
+        "Open your profile to manage session details, signer status, or sign out.",
+    ),
+    "settings.account.sign_in_btn" => ("Anmelden…", "Sign in…"),
+    "settings.account.open_profile_btn" => ("Profil öffnen…", "Open profile…"),
+    "settings.general.language" => ("Sprache", "Language"),
+    "settings.general.language_desc" => (
+        "Sprache für alle Oberflächen-Texte.",
+        "Language for interface labels.",
+    ),
+    "language.de" => ("Deutsch", "Deutsch"),
+    "language.en" => ("English", "English"),
+    "settings.reset_defaults" => ("Standard wiederherstellen", "Reset Defaults"),
+    "settings.add" => ("+ Hinzufügen", "+ Add"),
+    "settings.relays.purpose" => (
+        "Relays sind die Server, über die nostube Videos, Profile und Kommentare im Nostr-Netzwerk lädt.",
+        "Relays are the servers nostube uses to load videos, profiles, and comments on the Nostr network.",
+    ),
+    "settings.relays.heading" => (
+        "Nostr Relays ({} aktiv)",
+        "Nostr relays ({} active)",
+    ),
+    "settings.relays.placeholder" => (
+        "wss://relay.example.com",
+        "wss://relay.example.com",
+    ),
+    "settings.relays.invalid_url" => (
+        "Relay-URL muss mit wss:// oder ws:// beginnen.",
+        "Relay URL must start with wss:// or ws://.",
+    ),
+    "settings.relays.duplicate" => (
+        "Dieser Relay ist bereits in der Liste.",
+        "This relay is already in the list.",
+    ),
+    "settings.blossom.purpose" => (
+        "Medienserver (Blossom) speichern die eigentlichen Video- und Bilddateien, die beim Abspielen geladen werden.",
+        "Media servers (Blossom) host the actual video and image files loaded during playback.",
+    ),
+    "settings.local_relay.purpose" => (
+        "Das lokale Relay stellt gespeicherte Daten auf diesem Gerät anderen vertrauten Apps und dem Export bereit.",
+        "The local relay makes data cached on this device available to trusted local apps and video export.",
+    ),
+    "settings.blossom.heading" => (
+        "Blossom Server ({} aktiv)",
+        "Blossom servers ({} active)",
+    ),
+    "settings.blossom.placeholder" => (
+        "https://blossom.example.com",
+        "https://blossom.example.com",
+    ),
+    "settings.blossom.invalid_url" => (
+        "Blossom-URL muss mit https:// oder http:// beginnen.",
+        "Blossom URL must start with https:// or http://.",
+    ),
+    "settings.blossom.duplicate" => (
+        "Dieser Blossom-Server ist bereits in der Liste.",
+        "This Blossom server is already in the list.",
+    ),
+    "settings.filter.nsfw_title" => ("NSFW-Filter", "NSFW Filter"),
+    "settings.filter.nsfw_desc" => (
+        "Steuert, ob als NSFW / sensitive markierte Videos im Feed angezeigt werden.",
+        "Controls whether videos marked NSFW / sensitive are shown in the feed.",
+    ),
+    "settings.filter.hide" => ("Verstecken (Standard)", "Hide (default)"),
+    "settings.filter.warn" => ("Warnen", "Warn"),
+    "settings.filter.show" => ("Anzeigen", "Show"),
+    "settings.filter.preset_title" => (
+        "Moderations-Preset",
+        "Moderation preset",
+    ),
+    "settings.filter.preset_desc" => (
+        "Wähle ein verfügbares NIP-78 Preset (nostube-presets) oder gib einen eigenen npub / Hex-Pubkey ein.",
+        "Choose an available NIP-78 preset (nostube-presets) or enter a custom npub / hex pubkey.",
+    ),
+    "settings.filter.presets_loading" => (
+        "Presets werden von Relays geladen…",
+        "Loading presets from relays…",
+    ),
+    "settings.filter.presets_empty" => (
+        "Keine Presets gefunden. Du kannst unten einen eigenen Pubkey eingeben oder neu laden.",
+        "No presets found. You can enter a custom pubkey below or refresh.",
+    ),
+    "settings.filter.preset_default_badge" => (
+        "Standard",
+        "Default",
+    ),
+    "settings.filter.preset_stats" => (
+        "{} Relays · {} blockiert · {} NSFW",
+        "{} relays · {} blocked · {} NSFW",
+    ),
+    "settings.filter.preset_placeholder" => (
+        "npub1… oder Hex-Pubkey",
+        "npub1… or hex pubkey",
+    ),
+    "settings.filter.invalid_preset" => (
+        "Ungültiger npub oder Hex-Pubkey",
+        "Invalid npub or hex pubkey",
+    ),
+    "settings.filter.apply" => ("Übernehmen", "Apply"),
+    "settings.filter.remove_preset" => ("Entfernen", "Remove"),
+    "settings.filter.daily_title" => (
+        "Max. 1 Video pro Autor & Tag",
+        "Max. 1 video per author & tag",
+    ),
+    "settings.filter.daily_desc" => (
+        "Gruppiert Uploads desselben Autors pro Tag für einen ruhigeren Feed.",
+        "Groups uploads by the same author per day for a calmer feed.",
+    ),
+    "settings.filter.trust_title" => ("Vertrauensfilter", "Trust filter"),
+    "settings.filter.trust_desc" => (
+        "Zeigt beim Entdecken vor allem bekannte, abonnierte und als vertrauenswürdig eingestufte Kanäle. Harte Sperren und eigene Meldungen bleiben immer aktiv.",
+        "When discovering videos, shows mostly known, followed, and trusted channels. Hard blocks and your own reports always stay active.",
+    ),
+    "settings.playback.playlist_auto_title" => (
+        "Playlist-Autowiedergabe",
+        "Playlist Auto-Advance",
+    ),
+    "settings.playback.playlist_auto_desc" => (
+        "Startet am Ende eines Tracks automatisch den nächsten in der Playlist.",
+        "Automatically starts the next track in the playlist when one ends.",
+    ),
+    "settings.playback.related_auto_title" => (
+        "Empfehlungs-Autowiedergabe",
+        "Related Auto-Advance",
+    ),
+    "settings.playback.related_auto_desc" => (
+        "Startet am Ende automatisch die nächste Empfehlung aus „Up Next“.",
+        "Automatically starts the next recommendation from “Up Next” when playback ends.",
+    ),
+    "settings.playback.start_volume" => ("Start-Lautstärke", "Start volume"),
+    "settings.playback.start_volume_desc" => (
+        "Wird beim Start und sofort live übernommen.",
+        "Applied at startup and immediately live.",
+    ),
+    "settings.playback.system_status" => ("SYSTEM & STATUS", "SYSTEM & STATUS"),
+    "settings.playback.hardware_decoding" => (
+        "Hardware-Dekodierung",
+        "Hardware decoding",
+    ),
+    "settings.playback.videotoolbox" => (
+        "VideoToolbox · auto-copy",
+        "VideoToolbox · auto-copy",
+    ),
+    "settings.playback.config_file" => ("Konfigurationsdatei", "Configuration file"),
+    "settings.cache.media_cache" => (
+        "Speicher (Zwischenspeicher / Cache)",
+        "Storage (Local Cache)",
+    ),
+    "settings.cache.subtitle" => (
+        "Hier steuerst du den lokalen Zwischenspeicher (Cache) für Bilder und Videos auf deinem Gerät.",
+        "Manage the local cache for images and videos stored on this device.",
+    ),
+    "settings.cache.thumbnails_title" => (
+        "Vorschaubilder und Avatare cachen",
+        "Cache thumbnails and avatars",
+    ),
+    "settings.cache.thumbnails_desc" => (
+        "Speichert Vorschaubilder und Avatare lokal, getrennt nach Blossom und externen Quellen.",
+        "Stores thumbnails and avatars locally, separating Blossom images from external sources.",
+    ),
+    "settings.cache.videos_title" => ("Videos cachen", "Cache videos"),
+    "settings.cache.videos_desc" => (
+        "Speichert abgespielte Videos im Hintergrund lokal (Blossom & extern getrennt) für sofortigen erneuten Start.",
+        "Stores played videos locally in the background (Blossom & external separated) for instant replay.",
+    ),
+    "settings.cache.max_size" => ("Maximale Cache-Größe", "Maximum cache size"),
+    "settings.cache.max_size_desc" => (
+        "Wenn das Limit erreicht ist, werden die ältesten (am längsten ungenutzten) Dateien automatisch gelöscht.",
+        "When the limit is reached, the oldest (least recently used) files are deleted automatically.",
+    ),
+    "settings.cache.storage_heading" => (
+        "SPEICHERPLATZ ({} Dateien · {} / {})",
+        "STORAGE ({} files · {} / {})",
+    ),
+    "settings.cache.clear" => ("Cache leeren", "Clear cache"),
+    "settings.cache.blossom_blobs" => (
+        "Blossom Blobs (SHA-256)",
+        "Blossom blobs (SHA-256)",
+    ),
+    "settings.cache.external_media" => (
+        "Externe Medien (URL-Hash)",
+        "External media (URL hash)",
+    ),
+    "settings.cache.files_bytes" => ("{} Dateien · {}", "{} files · {}"),
+
+    // App menus
+    "menu.file" => ("Datei", "File"),
+    "menu.playback" => ("Wiedergabe", "Playback"),
+    "menu.view" => ("Ansicht", "View"),
+    "menu.account" => ("Konto…", "Account…"),
+    "menu.settings" => ("Einstellungen…", "Settings…"),
+    "menu.services" => ("Dienste", "Services"),
+    "menu.quit" => ("nostube beenden", "Quit nostube"),
+    "menu.open_clipboard" => (
+        "URL / nevent / npub aus Zwischenablage öffnen",
+        "Open URL / nevent / npub from Clipboard",
+    ),
+    "menu.refresh_feed" => ("Feed aktualisieren", "Refresh Feed"),
+    "menu.play_pause" => ("Abspielen / Pause", "Play / Pause"),
+    "menu.mute_unmute" => ("Stumm / Ton an", "Mute / Unmute"),
+    "menu.search" => ("Suchen…", "Search…"),
+    "menu.toggle_feed_sidebar" => (
+        "Feed-Seitenleiste umschalten",
+        "Toggle Feed Sidebar",
+    ),
+    "menu.toggle_info_sidebar" => (
+        "Info-Seitenleiste umschalten",
+        "Toggle Info Sidebar",
+    ),
+    "menu.toggle_browse_grid" => (
+        "Rasteransicht umschalten",
+        "Toggle Browse Grid",
+    ),
+    "menu.toggle_fullscreen" => ("Vollbild umschalten", "Toggle Fullscreen"),
+
+    // Community v1 navigation
+    "nav.feed" => ("Start", "Home"),
+    "nav.subscriptions" => ("Abos", "Subscriptions"),
+    "nav.channel" => ("Kanal", "Channel"),
+    "nav.expand" => ("Vergrößern", "Expand"),
+    "nav.shrink" => ("Verkleinern", "Shrink"),
+    "nav.open_gallery" => ("Galerie öffnen", "Open gallery"),
+    "nav.back_to_playback" => ("Zur Wiedergabe", "Back to playback"),
+    "nav.back_to" => ("Zurück zu {}", "Back to {}"),
+    "nav.back_to_search" => ("Zurück zur Suche", "Back to search"),
+    "nav.live" => ("Live", "Live"),
+    "nav.shorts" => ("Shorts", "Shorts"),
+    "nav.library" => ("Playlists", "Playlists"),
+    "nav.notifications" => ("Mitteilungen", "Notifications"),
+    "nav.notifications_count" => ("Mitteilungen ({})", "Notifications ({})"),
+
+    // Trust filter
+    "trust.on" => ("Trust: An", "Trust: On"),
+    "trust.off" => ("Trust: Aus", "Trust: Off"),
+    "trust.warning_title" => (
+        "Vertrauensfilter deaktivieren?",
+        "Disable trust filter?",
+    ),
+    "trust.warning_body" => (
+        "Ohne Vertrauensfilter werden in Entdeckungsfeeds auch unbekannte Autoren angezeigt. Harte Sperren und eigene Meldungen bleiben weiterhin aktiv.",
+        "Without the trust filter, discovery feeds also show unknown authors. Hard blocks and your own illegal reports remain active.",
+    ),
+    "trust.keep_on" => ("Beibehalten", "Keep enabled"),
+    "trust.disable_confirm" => ("Trotzdem ausschalten", "Disable anyway"),
+    "trust.filtered_info" => (
+        "{} Einträge durch Vertrauensfilter ausgeblendet",
+        "{} items hidden by trust filter",
+    ),
+    "trust.unavailable" => (
+        "Vertrauenswerte aktuell nicht verfügbar – bekannte & abonnierte Kanäle bleiben sichtbar.",
+        "Trust scores currently unavailable – known and followed channels stay visible.",
+    ),
+
+    // Subscriptions & follows
+    "subs.title" => ("Medienabos", "Media subscriptions"),
+    "subs.guest_hint" => (
+        "Melde dich an, um deine Medienabos (NIP-51 / Kind 10020) anzuzeigen.",
+        "Sign in to view your media subscriptions (NIP-51 / kind 10020).",
+    ),
+    "subs.empty" => ("Noch keine Medienabos vorhanden.", "No media subscriptions yet."),
+    "subs.unknown" => (
+        "Aboliste (Kind 10020) noch nicht geladen.",
+        "Follow list (kind 10020) not loaded yet.",
+    ),
+    "subs.loading" => ("Aboliste wird geladen…", "Loading follow list…"),
+    "subs.error" => ("Aboliste konnte nicht geladen werden.", "Failed to load follow list."),
+    "subs.channels_heading" => ("Abonnierte Kanäle ({})", "Followed channels ({})"),
+    "subs.feed_heading" => ("Videos aus deinen Abos", "Videos from your subscriptions"),
+    "subs.feed_empty" => (
+        "Keine Videos von deinen abonnierten Kanälen gefunden.",
+        "No videos found from your followed channels.",
+    ),
+    "subs.import_contacts" => ("Kontakte importieren", "Import contacts"),
+    "subs.import_title" => ("Kontakte in Medienabos übernehmen", "Import contacts into media follows"),
+    "subs.import_incomplete" => (
+        "Suche noch unvollständig ({}/{})",
+        "Scan incomplete ({}/{})",
+    ),
+    "subs.import_apply" => ("Auswahl übernehmen ({})", "Apply selection ({})"),
+    "subs.follow" => ("Folgen", "Follow"),
+    "subs.following" => ("Gefolgt", "Following"),
+    "subs.unfollow" => ("Entfolgen", "Unfollow"),
+
+    // Delivery status
+    "delivery.signing" => ("Signiere…", "Signing…"),
+    "delivery.sending" => ("Sende…", "Sending…"),
+    "delivery.confirmed" => ("Bestätigt", "Confirmed"),
+    "delivery.partial" => ("Teilweise bestätigt", "Partially confirmed"),
+    "delivery.failed" => ("Fehlgeschlagen", "Failed"),
+    "delivery.rejected" => ("Abgelehnt", "Rejected"),
+    "delivery.timeout" => ("Zeitüberschreitung", "Timed out"),
+    "delivery.retry" => ("Wiederholen", "Retry"),
+    "delivery.queue_title" => ("Aktivitäten", "Activity"),
+    "delivery.clear_done" => ("Erledigte löschen", "Clear done"),
+    "delivery.relays_confirmed" => ("{}/{} Relays bestätigt", "{}/{} relays confirmed"),
+    "delivery.action.follow" => ("Folgen", "Follow"),
+    "delivery.action.reaction" => ("Reaktion", "Reaction"),
+    "delivery.action.comment" => ("Kommentar", "Comment"),
+    "delivery.action.live_chat" => ("Live-Chat", "Live chat"),
+    "delivery.action.report" => ("Meldung", "Report"),
+    "delivery.action.other" => ("Aktion", "Action"),
+
+    // Moderation, mutes & reports
+    "mod.mute" => ("Stummschalten", "Mute"),
+    "mod.unmute" => ("Freigeben", "Unmute"),
+    "mod.muted" => ("Stummgeschaltet", "Muted"),
+    "mod.mutes_heading" => ("Stummgeschaltete Autoren ({})", "Muted authors ({})"),
+    "mod.report" => ("Melden", "Report"),
+    "mod.report_title" => ("Inhalt melden (NIP-56)", "Report content (NIP-56)"),
+    "mod.report_confirm" => ("Öffentlich melden", "Submit public report"),
+    "mod.report_illegal_hint" => (
+        "Hinweis: Eigene bestätigte Illegal-Meldungen sperren den Autor dauerhaft in allen Ansichten.",
+        "Note: Confirmed illegal reports permanently block the author across all views.",
+    ),
+    "mod.reveal_warning" => ("Trotz Warnung anzeigen", "Show despite warning"),
+    "mod.blocked_author" => (
+        "Dieser Autor ist gesperrt.",
+        "This author is blocked.",
+    ),
+
+    // Comments & reactions
+    "comments.title" => ("Kommentare ({})", "Comments ({})"),
+    "comments.empty" => ("Noch keine Kommentare.", "No comments yet."),
+    "comments.loading" => ("Kommentare werden geladen…", "Loading comments…"),
+    "comments.reply" => ("Antworten", "Reply"),
+    "comments.replying_to" => ("Antwort an {}", "Replying to {}"),
+    "comments.cancel_reply" => ("Abbrechen", "Cancel"),
+    "comments.placeholder" => ("Kommentar schreiben…", "Write a comment…"),
+    "comments.send" => ("Senden", "Send"),
+    "comments.guest_hint" => (
+        "Zum Kommentieren oder Reagieren bitte anmelden.",
+        "Sign in to comment or react.",
+    ),
+    "reactions.like" => ("Like", "Like"),
+    "reactions.dislike" => ("Dislike", "Dislike"),
+
+    // Live & chat
+    "live.title" => ("Livestreams", "Live streams"),
+    "live.now" => ("Jetzt live ({})", "Live now ({})"),
+    "live.planned" => ("Geplant ({})", "Planned ({})"),
+    "live.ended" => ("Beendet ({})", "Ended ({})"),
+    "live.empty" => ("Aktuell keine Livestreams gefunden.", "No live streams found right now."),
+    "live.loading" => ("Livestreams werden geladen…", "Loading live streams…"),
+    "live.badge" => ("LIVE", "LIVE"),
+    "live.stale" => ("VERALTET", "STALE"),
+    "live.reconnect" => ("Neu verbinden", "Reconnect"),
+    "live.jump_live_edge" => ("Zum Live-Rand springen", "Jump to live edge"),
+    "login.reason.comment" => ("Zum Kommentieren anmelden", "Sign in to comment"),
+    "login.reason.reaction" => ("Zum Reagieren anmelden", "Sign in to react"),
+    "login.reason.live_chat" => ("Für den Live-Chat anmelden", "Sign in to chat"),
+    "login.reason.follow" => ("Zum Folgen anmelden", "Sign in to follow"),
+    "login.reason.report" => ("Zum Melden anmelden", "Sign in to report"),
+    "login.reason.subscriptions" => ("Für deine Abos anmelden", "Sign in for subscriptions"),
+    "notif.back" => ("← Mitteilungen", "← Notifications"),
+    "notif.missing_video_detail" => (
+        "Das zugehörige Video ist lokal nicht vorhanden.",
+        "The referenced video is not available locally.",
+    ),
+    "notif.jump_target_label" => ("Antwort aus Mitteilung", "Reply from notification"),
+    "live.no_recording" => (
+        "Stream beendet – keine Aufzeichnung verfügbar.",
+        "Stream ended – no recording available.",
+    ),
+    "live.chat_title" => ("Live-Chat", "Live chat"),
+    "live.chat_empty" => ("Noch keine Chatnachrichten.", "No chat messages yet."),
+    "live.chat_load_older" => ("Ältere laden", "Load older"),
+    "live.chat_jump_latest" => ("Zu den neuesten", "Jump to latest"),
+    "live.chat_placeholder" => (
+        "Nachricht schreiben… (Cmd/Strg+Enter sendet)",
+        "Write a message… (Cmd/Ctrl+Enter sends)",
+    ),
+    "live.chat_send" => ("Senden", "Send"),
+    "live.chat_guest" => (
+        "Zum Chatten bitte anmelden.",
+        "Sign in to chat.",
+    ),
+
+    // Library & history
+    "library.title" => ("Bibliothek", "Library"),
+    "library.continue" => ("Weiterschauen ({})", "Continue watching ({})"),
+    "library.history" => ("Verlauf ({})", "History ({})"),
+    "library.history_empty" => ("Noch kein lokaler Verlauf.", "No local watch history yet."),
+    "library.clear_history" => ("Verlauf leeren", "Clear history"),
+    "library.clear_confirm_title" => (
+        "Lokalen Verlauf wirklich leeren?",
+        "Clear local watch history?",
+    ),
+    "library.clear_confirm_body" => (
+        "Alle gespeicherten Einträge und Abspielpositionen werden lokal gelöscht.",
+        "All saved entries and playback positions will be removed locally.",
+    ),
+    "library.likes" => ("Likes ({})", "Likes ({})"),
+    "library.playlists" => ("Playlists ({})", "Playlists ({})"),
+    "library.guest_hint" => (
+        "Melde dich an, um deine Likes und Playlists anzuzeigen.",
+        "Sign in to view your likes and playlists.",
+    ),
+    "playlists.title" => ("Playlists", "Playlists"),
+    "playlists.liked" => ("Gefällt mir ({})", "Liked ({})"),
+    "playlists.liked_empty" => ("Noch keine gelikten Videos.", "No liked videos yet."),
+    "playlists.own" => ("Eigene Playlists ({})", "Your playlists ({})"),
+    "playlists.own_empty" => ("Noch keine eigenen Playlists.", "No playlists yet."),
+    "playlists.unresolved" => ("{} nicht verfügbar", "{} unavailable"),
+    "history.title" => ("Verlauf", "History"),
+    "history.today" => ("Heute", "Today"),
+    "history.yesterday" => ("Gestern", "Yesterday"),
+    "history.this_week" => ("Diese Woche", "This week"),
+    "history.older" => ("Älter", "Older"),
+    "profile.history" => ("Verlauf", "History"),
+    "home.live_now" => ("Gerade live", "Live now"),
+    "home.from_subs" => ("Neu aus deinen Abos", "New from subscriptions"),
+    "home.discover" => ("Entdecken", "Discover"),
+    "home.see_all" => ("Alle ansehen", "See all"),
+
+    // Notifications
+    "notif.title" => ("Antworten & Mitteilungen", "Replies & notifications"),
+    "notif.empty" => ("Keine neuen Mitteilungen.", "No new notifications."),
+    "notif.guest_hint" => (
+        "Melde dich an, um Antworten auf deine Kommentare zu sehen.",
+        "Sign in to view replies to your comments.",
+    ),
+    "notif.mark_all_read" => ("Alle gelesen", "Mark all read"),
+    "notif.missing_target" => (
+        "Zielvideo oder Kommentar nicht mehr verfügbar.",
+        "Target video or comment is no longer available.",
+    ),
+
+    // Common dialogs
+    "common.confirm" => ("Bestätigen", "Confirm"),
+    "common.sign_in" => ("Anmelden", "Sign in"),
+    "common.remove" => ("Entfernen", "Remove"),
+    "common.refresh" => ("Aktualisieren", "Refresh"),
+}
+
+/// Template translation: replaces each `{}` placeholder in order with `args`.
+/// Extra args are ignored; missing args leave remaining placeholders as-is.
+pub fn tf(lang: Language, key: &str, args: &[&str]) -> String {
+    let template = tr(lang, key);
+    let mut out = String::with_capacity(template.len());
+    let mut args = args.iter();
+    let mut rest = template;
+
+    while let Some(idx) = rest.find("{}") {
+        out.push_str(&rest[..idx]);
+        match args.next() {
+            Some(arg) => out.push_str(arg),
+            None => out.push_str("{}"),
+        }
+        rest = &rest[idx + 2..];
+    }
+    out.push_str(rest);
+    out
+}
+
+#[cfg(test)]
+#[path = "i18n_tests.rs"]
+mod tests;
