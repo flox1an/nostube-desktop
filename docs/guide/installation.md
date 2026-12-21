@@ -30,7 +30,7 @@ The `Build` workflow publishes three artifacts on every push to `main`:
   ```
 
 - The app needs a **Vulkan** driver (`mesa-vulkan-drivers` for AMD and Intel).
-- On **Wayland** the video is rendered on the GPU. X11 and systems without a suitable OpenGL driver use the software renderer. If the picture is missing or wrong, start the app with `NOSTUBE_VIDEO_RENDERER=software`.
+- On **Wayland** the video is rendered on the GPU. X11 and systems without a suitable OpenGL driver use the software renderer. If the picture is missing or wrong, start the app with `NOSTUBE_VIDEO_RENDERER=software`. Started from a terminal, it prints `[mpv] video output: GPU` or `software`, and `[mpv] hardware decoding: …` for each video.
 - Includes a desktop entry (`be.nostu.native.desktop`) so `.mp4`, `.mov` and `.mkv` files appear under **Open With**.
 - Older Debian/Ubuntu releases may fail on `glibc` or `libmpv2` versions.
 - For login credentials, a Secret Service daemon (GNOME Keyring or KWallet) must be running.
@@ -100,8 +100,9 @@ The build finds libmpv through pkg-config. If that fails, it also looks in the H
    **Arch Linux:** do **not** install the `.deb` package on Arch — `pacman` does not understand Debian package names and rolling-release library SONAMEs differ from Ubuntu 24.04. Build natively instead:
 
    ```bash
-   sudo pacman -S rust mpv pkgconf fontconfig vulkan-icd-loader \
-     libxkbcommon libxkbcommon-x11 dbus libsecret
+   sudo pacman -S --needed base-devel rust mpv pkgconf fontconfig freetype2 \
+     vulkan-icd-loader wayland libglvnd libxcb libxkbcommon libxkbcommon-x11 \
+     alsa-lib dbus libsecret
    ```
 
    On Fedora the mpv package is `mpv-libs-devel`. The [Zed Linux build guide](https://zed.dev/docs/development/linux) also lists distribution-specific GPUI dependencies.

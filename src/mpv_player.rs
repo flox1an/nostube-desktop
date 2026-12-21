@@ -379,6 +379,11 @@ impl MpvPlayer {
             }
         };
 
+        eprintln!(
+            "[mpv] video output: {}",
+            if gpu.is_some() { "GPU" } else { "software" }
+        );
+
         let render_wakeup: Arc<WakeupSignal> = Arc::new((Mutex::new(false), Condvar::new()));
         #[cfg(target_os = "linux")]
         if let Some(gpu) = &gpu {

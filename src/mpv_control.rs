@@ -7,8 +7,8 @@ use super::ffi::{
     MPV_END_FILE_REASON_EOF, MPV_END_FILE_REASON_ERROR, MPV_END_FILE_REASON_STOP,
     MPV_EVENT_END_FILE, MPV_EVENT_FILE_LOADED, MPV_EVENT_NONE, MPV_EVENT_SHUTDOWN,
     MPV_EVENT_START_FILE, MPV_EVENT_VIDEO_RECONFIG, MpvEvent, MpvEventEndFile, MpvHandle,
-    error_string, get_double_property, get_flag_property, get_i64_property, mpv_wait_event,
-    run_command, set_double_property, set_flag_property,
+    error_string, get_double_property, get_flag_property, get_i64_property, get_string_property,
+    mpv_wait_event, run_command, set_double_property, set_flag_property,
 };
 use super::{
     PlaybackState, PlayerCommand, SendMpvHandle, lock_unpoisoned, normalize_rotation_deg,
@@ -38,6 +38,8 @@ struct ControlContext {
     loaded_sub_sids: HashMap<usize, i64>,
     file_loaded: bool,
     switching_file: bool,
+    /// Last value reported by `log_decoder`.
+    decoder: String,
 }
 
 pub(super) fn sanitize_start_secs(start_secs: f64) -> Option<f64> {
@@ -341,6 +343,7 @@ impl ControlContext {
             }
             MPV_EVENT_VIDEO_RECONFIG => {
                 self.refresh_video_dimensions();
+                self.log_decoder();
             }
             MPV_EVENT_END_FILE => {
                 if ev.data.is_null() {
@@ -400,6 +403,17 @@ impl ControlContext {
             _ => {}
         }
         true
+    }
+
+    /// Reports which decoder mpv picked, whenever that changes.
+    fn log_decoder(&mut self) {
+        let Some(decoder) = get_string_property(self.mpv, c"hwdec-current") else {
+            return;
+        };
+        if !decoder.is_empty() && decoder != self.decoder {
+            eprintln!("[mpv] hardware decoding: {decoder}");
+            self.decoder = decoder;
+        }
     }
 
     fn refresh_video_dimensions(&mut self) {
@@ -529,6 +543,7 @@ pub(super) fn control_loop(
         loaded_sub_sids: HashMap::new(),
         file_loaded: false,
         switching_file: false,
+        decoder: String::new(),
     };
 
     let poll_interval = Duration::from_millis(100);

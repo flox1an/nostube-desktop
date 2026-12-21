@@ -629,6 +629,8 @@ fn main() {
             } else {
                 gpui::WindowBackgroundAppearance::Opaque
             },
+            // Same name as the desktop entry; Linux window rules match on it.
+            app_id: Some("be.nostu.native".into()),
             ..Default::default()
         };
 

@@ -302,6 +302,7 @@ impl GpuVideo {
         video.gl.gl.fill(&[[0, 0, 1, 1]], gpui::rgb(0));
         video.gl.swap()?;
         video.gl.release_current();
+        eprintln!("gpu_video: drawing below the Wayland window with {renderer}");
         Ok(video)
     }
 

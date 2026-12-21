@@ -123,6 +123,8 @@ unsafe extern "C" {
         format: c_int,
         data: *mut c_void,
     ) -> c_int;
+    pub(super) fn mpv_get_property_string(ctx: *mut MpvHandle, name: *const c_char) -> *mut c_char;
+    pub(super) fn mpv_free(data: *mut c_void);
     pub(super) fn mpv_wait_event(ctx: *mut MpvHandle, timeout: c_double) -> *mut MpvEvent;
 
     // render.h
@@ -199,6 +201,19 @@ pub(super) fn set_double_property(mpv: *mut MpvHandle, name: &CStr, value: f64) 
             MPV_FORMAT_DOUBLE,
             (&mut v as *mut c_double) as *mut c_void,
         )
+    }
+}
+
+pub(super) fn get_string_property(mpv: *mut MpvHandle, name: &CStr) -> Option<String> {
+    // SAFETY: mpv returns null or a NUL-terminated string that has to go back to `mpv_free`.
+    unsafe {
+        let value = mpv_get_property_string(mpv, name.as_ptr());
+        if value.is_null() {
+            return None;
+        }
+        let text = CStr::from_ptr(value).to_string_lossy().into_owned();
+        mpv_free(value.cast());
+        Some(text)
     }
 }
 
