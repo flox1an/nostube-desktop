@@ -3,7 +3,7 @@
 use std::ffi::c_void;
 use std::sync::Arc;
 
-use gpui::{App, NativeView, Window};
+use gpui::Window;
 
 use crate::app::video_layer::VideoViewport;
 
@@ -44,11 +44,14 @@ impl GpuVideo {
         match *self {}
     }
 
-    pub(crate) fn attach(&self, _: &mut Window, _: &mut App) -> Option<NativeView> {
+    /// Puts the output underneath the window. Returns whether it can be shown there.
+    pub(crate) fn attach(&self, _: &Window) -> bool {
         match *self {}
     }
 
-    pub(crate) fn place(&self, _: Option<VideoViewport>, _: f32) {
+    /// Moves the picture to `viewport` (window coordinates from the top left), or hides it.
+    /// Called on every repaint of the video layer.
+    pub(crate) fn place(&self, _: Option<VideoViewport>, _: &Window) {
         match *self {}
     }
 }

@@ -5,18 +5,29 @@
 //! of a `CALayer` directly on the render thread. That layer sits in a GPUI [`NativeView`]
 //! beneath the app, so a new video frame needs neither the main thread nor a GPUI redraw.
 //!
-//! `NOSTUBE_VIDEO_RENDERER=software` selects the software renderer instead. Other
-//! platforms always use it: there `GpuVideo` is uninhabited.
+//! On Linux and Windows the output sits underneath the whole window instead (an
+//! "underlay"): GPUI has no native views there, so the window is transparent and
+//! `video_layer` leaves a hole in the backdrop where the picture shows through.
+//!
+//! `NOSTUBE_VIDEO_RENDERER=software` selects the software renderer instead. Platforms
+//! without GPU output always use it: there `GpuVideo` is uninhabited.
 
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{GpuRenderer, GpuVideo};
 
-#[cfg(not(target_os = "macos"))]
-mod unsupported;
-#[cfg(not(target_os = "macos"))]
-pub(crate) use unsupported::{GpuRenderer, GpuVideo};
+#[cfg(target_os = "linux")]
+#[path = "gpu_video/unsupported.rs"]
+mod linux;
+#[cfg(target_os = "linux")]
+pub(crate) use linux::{GpuRenderer, GpuVideo};
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[path = "gpu_video/unsupported.rs"]
+mod windows;
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub(crate) use windows::{GpuRenderer, GpuVideo};
 
 /// Longest side of the render target. Larger videos are scaled down by mpv.
 #[cfg(any(target_os = "macos", test))]

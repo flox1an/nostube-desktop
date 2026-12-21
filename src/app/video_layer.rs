@@ -12,7 +12,11 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui::{Corners, Entity, NativeView, Rgba, StyleRefinement, fill};
+#[cfg(target_os = "macos")]
+use gpui::NativeView;
+#[cfg(any(not(target_os = "macos"), test))]
+use gpui::Point;
+use gpui::{Corners, Entity, Rgba, StyleRefinement, fill};
 
 use crate::gpu_video::GpuVideo;
 use crate::*;
@@ -36,10 +40,15 @@ pub(crate) struct VideoLayer {
     gpu: Option<GpuLayer>,
 }
 
-/// GPU output (see `gpu_video`): the frames live in a native view that fills the window.
+/// GPU output (see `gpu_video`): on macOS the frames live in a native view that fills the
+/// window, elsewhere they sit underneath the window.
 struct GpuLayer {
     video: Arc<GpuVideo>,
+    #[cfg(target_os = "macos")]
     view: Option<NativeView>,
+    /// Whether the output was put underneath the window; `None` before the first attempt.
+    #[cfg(not(target_os = "macos"))]
+    attached: Option<bool>,
     visible: bool,
 }
 
@@ -51,7 +60,10 @@ impl VideoLayer {
             stale: Vec::new(),
             gpu: gpu.map(|video| GpuLayer {
                 video,
+                #[cfg(target_os = "macos")]
                 view: None,
+                #[cfg(not(target_os = "macos"))]
+                attached: None,
                 visible: false,
             }),
         }
@@ -80,8 +92,37 @@ impl VideoLayer {
         }
     }
 
+    /// Whether this layer paints the window background itself, to leave a hole for the video
+    /// underneath the window.
+    fn paints_backdrop(&self) -> bool {
+        cfg!(not(target_os = "macos")) && self.gpu.is_some()
+    }
+
+    /// The window background, with a hole through which the video underneath shows.
+    #[cfg(not(target_os = "macos"))]
+    fn render_gpu(&mut self, window: &mut Window, _: &mut Context<Self>) -> Option<AnyElement> {
+        let gpu = self.gpu.as_mut()?;
+        let attached = *gpu.attached.get_or_insert_with(|| gpu.video.attach(window));
+        let shown = attached && gpu.visible;
+        let video = gpu.video.clone();
+        let viewport = self.viewport.clone();
+        Some(
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    let hole = viewport.get().filter(|_| shown);
+                    video.place(hole, window);
+                    paint_backdrop(bounds, hole, window);
+                },
+            )
+            .size_full()
+            .into_any_element(),
+        )
+    }
+
     /// The native view, and a canvas that keeps the picture on the viewport. Placing it
     /// during paint uses the bounds the app published in this frame's prepaint.
+    #[cfg(target_os = "macos")]
     fn render_gpu(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let gpu = self.gpu.as_mut().filter(|gpu| gpu.visible)?;
         if gpu.view.is_none() {
@@ -142,6 +183,64 @@ impl Render for VideoLayer {
     }
 }
 
+/// Fills the window except for the video viewport, whose corners stay rounded.
+#[cfg(not(target_os = "macos"))]
+fn paint_backdrop(window_bounds: Bounds<Pixels>, hole: Option<VideoViewport>, window: &mut Window) {
+    let Some(hole) = hole else {
+        window.paint_quad(fill(window_bounds, rgb(BG_CANVAS)));
+        return;
+    };
+    for strip in strips_around(window_bounds, hole.bounds) {
+        window.paint_quad(fill(strip, rgb(BG_CANVAS)));
+    }
+    if hole.corner_radius <= px(0.0) {
+        return;
+    }
+    for [corner, start, end] in corner_masks(hole.bounds, hole.corner_radius) {
+        let mut path = gpui::PathBuilder::fill();
+        path.move_to(corner);
+        path.line_to(start);
+        // Control points at 0.5523 of the radius approximate a quarter circle.
+        let toward = |from: Point<Pixels>| from + (corner - from) * 0.5523;
+        path.cubic_bezier_to(end, toward(start), toward(end));
+        path.close();
+        if let Ok(path) = path.build() {
+            window.paint_path(path, rgb(BG_CANVAS));
+        }
+    }
+}
+
+/// The parts of `outer` above, below, left and right of `hole`.
+#[cfg(any(not(target_os = "macos"), test))]
+fn strips_around(outer: Bounds<Pixels>, hole: Bounds<Pixels>) -> [Bounds<Pixels>; 4] {
+    let hole = hole.intersect(&outer);
+    let strip =
+        |left, top, right, bottom| Bounds::from_corners(point(left, top), point(right, bottom));
+    [
+        strip(outer.left(), outer.top(), outer.right(), hole.top()),
+        strip(outer.left(), hole.bottom(), outer.right(), outer.bottom()),
+        strip(outer.left(), hole.top(), hole.left(), hole.bottom()),
+        strip(hole.right(), hole.top(), outer.right(), hole.bottom()),
+    ]
+}
+
+/// For each corner of `bounds`: the corner itself and the two ends of its rounding.
+#[cfg(any(not(target_os = "macos"), test))]
+fn corner_masks(bounds: Bounds<Pixels>, radius: Pixels) -> [[Point<Pixels>; 3]; 4] {
+    let r = radius
+        .min(bounds.size.width / 2.0)
+        .min(bounds.size.height / 2.0);
+    let mask = |x: Pixels, y: Pixels, dx: Pixels, dy: Pixels| {
+        [point(x, y), point(x + dx, y), point(x, y + dy)]
+    };
+    [
+        mask(bounds.left(), bounds.top(), r, r),
+        mask(bounds.right(), bounds.top(), -r, r),
+        mask(bounds.right(), bounds.bottom(), -r, -r),
+        mask(bounds.left(), bounds.bottom(), r, -r),
+    ]
+}
+
 /// Window root: the video layer behind the (cached) app view.
 pub(crate) struct AppWindowRoot {
     app: Entity<NosTubeApp>,
@@ -165,7 +264,9 @@ impl Render for AppWindowRoot {
         div()
             .relative()
             .size_full()
-            .bg(rgb(BG_CANVAS))
+            .when(!self.layer.read(cx).paints_backdrop(), |el| {
+                el.bg(rgb(BG_CANVAS))
+            })
             .child(div().absolute().inset_0().child(self.layer.clone()))
             .child(
                 self.app
@@ -204,6 +305,36 @@ mod tests {
             origin: point(px(x), px(y)),
             size: size(px(w), px(h)),
         }
+    }
+
+    #[test]
+    fn strips_cover_everything_but_the_hole() {
+        let outer = rect(0.0, 0.0, 100.0, 80.0);
+        assert_eq!(
+            strips_around(outer, rect(10.0, 20.0, 50.0, 30.0)),
+            [
+                rect(0.0, 0.0, 100.0, 20.0),
+                rect(0.0, 50.0, 100.0, 30.0),
+                rect(0.0, 20.0, 10.0, 30.0),
+                rect(60.0, 20.0, 40.0, 30.0),
+            ]
+        );
+        // A hole that fills the window leaves nothing to paint.
+        assert!(strips_around(outer, outer).iter().all(Bounds::is_empty));
+    }
+
+    #[test]
+    fn corner_masks_stay_inside_small_bounds() {
+        let masks = corner_masks(rect(0.0, 0.0, 10.0, 40.0), px(8.0));
+        assert_eq!(
+            masks[0],
+            [
+                point(px(0.0), px(0.0)),
+                point(px(5.0), px(0.0)),
+                point(px(0.0), px(5.0))
+            ]
+        );
+        assert_eq!(masks[2][1], point(px(5.0), px(40.0)));
     }
 
     #[test]

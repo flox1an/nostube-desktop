@@ -626,6 +626,12 @@ fn main() {
                 traffic_light_position: Some(point(px(14.0), px(12.0))),
             }),
             focus: true,
+            // The GPU video output sits underneath the window; see `video_layer`.
+            window_background: if cfg!(not(target_os = "macos")) && player.gpu_video().is_some() {
+                gpui::WindowBackgroundAppearance::Transparent
+            } else {
+                gpui::WindowBackgroundAppearance::Opaque
+            },
             ..Default::default()
         };
 
