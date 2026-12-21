@@ -403,7 +403,7 @@ impl ControlContext {
             }
             #[cfg(target_os = "windows")]
             MPV_EVENT_PLAYBACK_RESTART => {
-                if let Some(output) = &self.window_output {
+                if let Some(output) = &mut self.window_output {
                     output.first_frame_shown(self.mpv);
                 }
             }

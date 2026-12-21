@@ -12,6 +12,7 @@ public static class Win {
   delegate bool EnumProc(IntPtr h, IntPtr p);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e);
@@ -69,7 +70,7 @@ Get-CimInstance Win32_VideoController | ForEach-Object { Say "adapter: $($_.Name
 $clips = Join-Path $env:RUNNER_TEMP "clips"
 New-Item -ItemType Directory -Force -Path $clips | Out-Null
 $x264 = "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-movflags", "+faststart"
-ffmpeg -v error -y -f lavfi -i "testsrc2=s=1280x720:r=30" -f lavfi -i "sine=f=220" -t 120 @x264 -c:a aac "$clips\pattern.mp4"
+ffmpeg -v error -y -f lavfi -i "testsrc2=s=1280x720:r=30,scroll=h=0.004" -f lavfi -i "sine=f=220" -t 120 @x264 -c:a aac "$clips\pattern.mp4"
 ffmpeg -v error -y -f lavfi -i "smptebars=s=640x480:r=30" -t 120 @x264 "$clips\bars.mp4"
 $server = Start-Process python -ArgumentList "-m", "http.server", "8123", "--bind", "127.0.0.1" -WorkingDirectory $clips -PassThru -WindowStyle Hidden
 
@@ -156,6 +157,18 @@ Check (Moving) "gpu: space key resumes"
 Key 0x46; Start-Sleep 2; Move-To 0.5 0.6; Shot "gpu-05-fullscreen"
 Key 0x46; Start-Sleep 2
 
+Key 0x49; Start-Sleep 2; Shot "gpu-05b-info-sidebar"
+Key 0x49; Start-Sleep 1
+
+foreach ($i in 0..7) {
+  [void][Win]::MoveWindow($script:hwnd, 100, 60, 1320 - 60 * $i, 840 - 40 * $i, $true); Start-Sleep -Milliseconds 30
+  $bmp = Grab; $bmp.Save("$Out\gpu-05c-resizing-$i.jpg", [System.Drawing.Imaging.ImageFormat]::Jpeg); $bmp.Dispose()
+}
+[void][Win]::MoveWindow($script:hwnd, 100, 60, 1320, 840, $true)
+[void][Win]::ShowWindow($script:hwnd, 6); Start-Sleep 2; Shot "gpu-05d-minimized"
+[void][Win]::ShowWindow($script:hwnd, 9); Start-Sleep 2; Shot "gpu-05e-restored"
+Check (Moving) "gpu: picture moves after minimizing and restoring"
+
 Set-Clipboard "http://127.0.0.1:8123/bars.mp4"
 Key 0x56 -Ctrl
 foreach ($i in 0..11) { $bmp = Grab; $bmp.Save("$Out\gpu-06-switch-$('{0:d2}' -f $i).jpg", [System.Drawing.Imaging.ImageFormat]::Jpeg); $bmp.Dispose(); Start-Sleep -Milliseconds 40 }
@@ -163,6 +176,14 @@ Start-Sleep 3; Shot "gpu-07-second-video"
 
 Key 0x47; Start-Sleep 2; Shot "gpu-08-left-player"
 Key 0x47; Start-Sleep 2; Shot "gpu-09-back-in-player"
+
+# Several loads in quick succession: only the last one may stay.
+foreach ($clip in "pattern", "bars", "pattern") { Set-Clipboard "http://127.0.0.1:8123/$clip.mp4"; Key 0x56 -Ctrl; Start-Sleep -Milliseconds 80 }
+Start-Sleep 4; Shot "gpu-10-after-quick-switches"
+Check (Moving) "gpu: the last of several quick loads is shown"
+
+# Rounded viewport. Needs relays, so this is only for looking at.
+Key 0x47; Start-Sleep 1; Click 0.1135 0.065; Start-Sleep 8; Shot "gpu-11-shorts"
 Stop-App "gpu"
 
 # Closing in the middle of playback, too.
@@ -180,15 +201,12 @@ Shot "nodcomp-01-playing"
 Check (Moving) "nodcomp: picture moves"
 Stop-App "nodcomp"
 
-# Without a working shader compiler neither GPU output of mpv can start.
-$bad = Join-Path (Split-Path $Exe) "d3dcompiler_47.dll"
-Set-Content $bad "not a library"
-Start-App "novo" "$clips\pattern.mp4" @{}
+# mpv cannot open any GPU output: there is no Vulkan driver here.
+Start-App "novo" "$clips\pattern.mp4" @{ NOSTUBE_MPV_GPU_CONTEXT = "winvk" }
 Shot "novo-01-playing"
 Check (Moving) "novo: picture moves"
 Check ((Log "novo") -match "rendering in software") "novo: mpv fell back to software"
 Stop-App "novo"
-Remove-Item $bad
 
 Stop-Process $server
 if ($failures.Count) { throw "Failed: $($failures -join '; ')" }

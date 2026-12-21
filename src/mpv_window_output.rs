@@ -1,4 +1,7 @@
 //! Switches mpv to its own Direct3D output in the window provided by `gpu_video::windows`.
+//!
+//! `NOSTUBE_MPV_GPU_CONTEXT` selects another `--gpu-context` of mpv, to track down driver
+//! problems and to test the fallback.
 
 use std::sync::Arc;
 
@@ -12,6 +15,7 @@ const VIDEO_OUTPUTS: &str = "gpu-next,gpu,libmpv";
 pub(super) struct WindowOutput {
     video: Arc<GpuVideo>,
     applied: Option<Output>,
+    fallback_reported: bool,
 }
 
 impl WindowOutput {
@@ -19,6 +23,7 @@ impl WindowOutput {
         Self {
             video,
             applied: None,
+            fallback_reported: false,
         }
     }
 
@@ -52,7 +57,8 @@ impl WindowOutput {
             ] {
                 set(name, "no");
             }
-            set("gpu-context", "d3d11");
+            let context = std::env::var("NOSTUBE_MPV_GPU_CONTEXT");
+            set("gpu-context", context.as_deref().unwrap_or("d3d11"));
             set("wid", &output.window.to_string());
             // Decoders without zero-copy output are used as well, so this suits the
             // software output, too.
@@ -63,10 +69,14 @@ impl WindowOutput {
     }
 
     /// Playback has started or resumed after a seek, and mpv has shown the first frame.
-    pub(super) fn first_frame_shown(&self, mpv: *mut MpvHandle) {
+    pub(super) fn first_frame_shown(&mut self, mpv: *mut MpvHandle) {
         match get_string_property(mpv, c"current-vo").as_deref() {
             // The software renderer delivers its frames through the render thread.
-            Some("libmpv") => eprintln!("[mpv] no GPU output available, rendering in software"),
+            Some("libmpv") => {
+                if !std::mem::replace(&mut self.fallback_reported, true) {
+                    eprintln!("[mpv] no GPU output available, rendering in software");
+                }
+            }
             Some(_) => self.video.frame_shown(),
             // Audio only.
             None => {}
