@@ -12,6 +12,7 @@ mod navigation;
 mod overlays;
 mod playback_controller;
 mod player_canvas;
+mod rich_text;
 mod search_filters;
 mod shell;
 mod shorts;

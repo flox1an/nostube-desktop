@@ -136,6 +136,10 @@ impl NosTubeApp {
                 .filter(|s| !s.is_empty())
                 .map(|s| truncate_chars(s, 400));
             let npub_for_copy = profile.npub.clone();
+            let pubkey_for_follow = profile.pubkey.clone();
+            let can_follow = is_real_author_pubkey(&profile.pubkey);
+            let is_followed =
+                crate::community::follows::is_following(&self.community.follows, &profile.pubkey);
             let current_id = self.selected_video.as_ref().map(|v| v.id.as_str());
 
             let tab_btn = |id: &'static str,
@@ -573,6 +577,48 @@ impl NosTubeApp {
                                         .items_center()
                                         .gap_2()
                                         .flex_shrink_0()
+                                        .when(can_follow, |el| {
+                                            el.child(
+                                                div()
+                                                    .id("author-follow-btn")
+                                                    .px_3()
+                                                    .py_2()
+                                                    .rounded_md()
+                                                    .bg(if is_followed {
+                                                        rgb(BG_BUTTON)
+                                                    } else {
+                                                        rgb(ACCENT_VIOLET)
+                                                    })
+                                                    .hover(|s| {
+                                                        if is_followed {
+                                                            s.bg(rgb(BG_BUTTON_HOVER))
+                                                        } else {
+                                                            s.bg(rgb(ACCENT_VIOLET_HOVER))
+                                                        }
+                                                    })
+                                                    .border_1()
+                                                    .border_color(if is_followed {
+                                                        rgb(BORDER_SUBTLE)
+                                                    } else {
+                                                        rgb(ACCENT_VIOLET)
+                                                    })
+                                                    .cursor_pointer()
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        this.toggle_follow_author(
+                                                            pubkey_for_follow.clone(),
+                                                            cx,
+                                                        );
+                                                    }))
+                                                    .child(if is_followed {
+                                                        tr(lang, "subs.following")
+                                                    } else {
+                                                        tr(lang, "subs.follow")
+                                                    }),
+                                            )
+                                        })
                                         .child(
                                             div()
                                                 .id("copy-npub-btn")

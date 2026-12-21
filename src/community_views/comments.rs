@@ -752,7 +752,12 @@ fn flatten_comments(
                         .pl(px(30.))
                         .text_sm()
                         .text_color(rgb(TEXT_PRIMARY))
-                        .child(node.content.clone()),
+                        .child(app.render_rich_text(
+                            SharedString::from(format!("comment-body-{}", node.id)),
+                            &node.content,
+                            false,
+                            cx,
+                        )),
                 )
                 .into_any_element(),
         );

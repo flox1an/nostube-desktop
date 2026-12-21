@@ -35,10 +35,66 @@ use crate::nostr_feed::VideoItem;
 use crate::{
     ACCENT_VIOLET, ACCENT_VIOLET_HOVER, ACCENT_VIOLET_TEXT, ActiveQueue, BG_BUTTON,
     BG_BUTTON_HOVER, BG_CARD, BG_CARD_HOVER, BG_CHROME, BG_ELEVATED, BG_SIDEBAR, BORDER_SUBTLE,
-    BORDER_VIOLET, LiveStatusFilter, LoginReason, MainViewMode, NosTubeApp, PlaybackState,
-    RightSidebarTab, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, is_real_author_pubkey,
-    truncate_chars,
+    BORDER_VIOLET, BrowseMode, LiveStatusFilter, LoginReason, MainViewMode, NosTubeApp,
+    PlaybackState, RightSidebarTab, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
+    is_real_author_pubkey, truncate_chars,
 };
+
+/// Minimum logical viewport width at which the BrowseGrid feed search box moves
+/// inline into the persistent community navigation bar.
+pub(crate) const COMPACT_NAV_SEARCH_MIN_WIDTH: f32 = 1100.0;
+
+/// Which single slot renders the BrowseGrid `"grid-search"` input.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BrowseSearchPlacement {
+    /// Inline inside the persistent community navigation bar (right side).
+    InlineNav,
+    /// Separate header row at the top of `render_browse_grid`.
+    SeparateHeader,
+}
+
+/// Whether the BrowseGrid feed search box should be placed inline inside the
+/// persistent community navigation bar instead of in a separate header row.
+pub(crate) fn use_inline_nav_search(is_browse_feed: bool, viewport_width: f32) -> bool {
+    is_browse_feed && viewport_width >= COMPACT_NAV_SEARCH_MIN_WIDTH
+}
+
+/// Selects the unique slot for `"grid-search"` inside `MainViewMode::BrowseGrid`.
+#[cfg(test)]
+pub(crate) fn browse_search_placement(
+    is_browse_feed: bool,
+    viewport_width: f32,
+) -> BrowseSearchPlacement {
+    if use_inline_nav_search(is_browse_feed, viewport_width) {
+        BrowseSearchPlacement::InlineNav
+    } else {
+        BrowseSearchPlacement::SeparateHeader
+    }
+}
+
+/// Whether `render_browse_grid` should render its separate header row.
+/// Returns `false` for the normal wide BrowseGrid feed so only the native title bar
+/// and community navigation bar occupy the top chrome (exactly two header rows).
+pub(crate) fn should_show_browse_header(is_browse_feed: bool, viewport_width: f32) -> bool {
+    !use_inline_nav_search(is_browse_feed, viewport_width)
+}
+
+/// Returns `(in_nav_bar, in_browse_header)` visibility for the `"grid-search"` field.
+#[cfg(test)]
+pub(crate) fn visible_grid_search_slots(
+    main_is_browse_grid: bool,
+    is_feed_mode: bool,
+    viewport_width: f32,
+) -> (bool, bool) {
+    if !main_is_browse_grid {
+        return (false, false);
+    }
+    match browse_search_placement(is_feed_mode, viewport_width) {
+        BrowseSearchPlacement::InlineNav => (true, false),
+        BrowseSearchPlacement::SeparateHeader => (false, true),
+    }
+}
 
 mod actions;
 mod comments;
@@ -358,11 +414,33 @@ impl NosTubeApp {
     }
 
     /// Persistent Community navigation bar placed directly below the top bar.
+    ///
+    /// Note: callers that have access to `window` should prefer
+    /// [`Self::render_community_nav_bar_with_width`] so wide BrowseGrid feeds
+    /// place `"grid-search"` inline in this bar.
+    #[allow(dead_code)]
     pub(crate) fn render_community_nav_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+        self.render_community_nav_bar_with_width(0.0, cx)
+    }
+
+    /// Persistent Community navigation bar placed directly below the top bar.
+    /// At `viewport_width >= COMPACT_NAV_SEARCH_MIN_WIDTH` on the BrowseGrid feed,
+    /// renders the `"grid-search"` box inline on the right side so the top chrome
+    /// stays at exactly two rows including the native title bar.
+    pub(crate) fn render_community_nav_bar_with_width(
+        &self,
+        viewport_width: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let lang = self.settings.language;
         let unread = self.community.notifications.unread_count();
         let has_playback = self.selected_video.is_some() || self.is_live_mode();
         let shrink_hint = tr(lang, "nav.shrink_hint").to_string();
+        let is_browse_feed = matches!(self.main_view_mode, MainViewMode::BrowseGrid)
+            && matches!(self.browse_mode, BrowseMode::Feed);
+        let inline_search = use_inline_nav_search(is_browse_feed, viewport_width);
+        let show_cached_badge =
+            inline_search && self.local.showing_cache && !self.videos.is_empty();
         let notif_label = if unread > 0 {
             let count = unread.to_string();
             tf(lang, "nav.notifications_count", &[&count])
@@ -373,6 +451,8 @@ impl NosTubeApp {
         let make_tab = |id: &'static str, label: String, active: bool| {
             div()
                 .id(id)
+                .flex_shrink_0()
+                .whitespace_nowrap()
                 .px_2p5()
                 .py_1()
                 .rounded_md()
@@ -410,6 +490,7 @@ impl NosTubeApp {
             .flex_row()
             .items_center()
             .justify_between()
+            .gap_3()
             .flex_shrink_0()
             .w_full()
             .h(px(36.0))
@@ -422,6 +503,7 @@ impl NosTubeApp {
                     .flex()
                     .flex_row()
                     .items_center()
+                    .flex_shrink_0()
                     .gap_1()
                     .child(
                         make_tab(
@@ -432,6 +514,8 @@ impl NosTubeApp {
                         .on_click(cx.listener(|this, _, _, cx| {
                             if !matches!(this.main_view_mode, MainViewMode::BrowseGrid) {
                                 this.enter_gallery(MainViewMode::BrowseGrid, cx);
+                            } else if !matches!(this.browse_mode, BrowseMode::Feed) {
+                                this.show_feed(cx);
                             }
                         })),
                     )
@@ -495,7 +579,30 @@ impl NosTubeApp {
                     .flex()
                     .flex_row()
                     .items_center()
+                    .justify_end()
+                    .flex_1()
+                    .min_w_0()
                     .gap_2()
+                    .when(show_cached_badge, |el| {
+                        el.child(
+                            div()
+                                .flex_shrink_0()
+                                .whitespace_nowrap()
+                                .text_xs()
+                                .text_color(rgb(TEXT_MUTED))
+                                .child(tr(lang, "relay.cached")),
+                        )
+                    })
+                    .when(inline_search, |el| {
+                        el.child(
+                            div()
+                                .w(px(320.0))
+                                .max_w(px(340.0))
+                                .min_w(px(220.0))
+                                .flex_shrink(1.0)
+                                .child(self.render_search_box("grid-search", cx)),
+                        )
+                    })
                     .when(signed_in, |el| {
                         let active = matches!(self.main_view_mode, MainViewMode::Notifications);
                         el.child(
@@ -504,6 +611,8 @@ impl NosTubeApp {
                                 .flex()
                                 .flex_row()
                                 .items_center()
+                                .flex_shrink_0()
+                                .whitespace_nowrap()
                                 .gap_1()
                                 .px_2()
                                 .py_1()
@@ -548,6 +657,8 @@ impl NosTubeApp {
                                 .flex()
                                 .flex_row()
                                 .items_center()
+                                .flex_shrink_0()
+                                .whitespace_nowrap()
                                 .gap_1()
                                 .px_2()
                                 .py_1()
@@ -568,6 +679,8 @@ impl NosTubeApp {
                         .child(
                             div()
                                 .id("nav-back-to-player-btn")
+                                .flex_shrink_0()
+                                .whitespace_nowrap()
                                 .px_2()
                                 .py_1()
                                 .rounded_md()
@@ -634,4 +747,65 @@ fn find_comment_node<'a>(nodes: &'a [CommentNode], id: &str) -> Option<&'a Comme
 
 fn count_comments(nodes: &[CommentNode]) -> usize {
     nodes.iter().map(|n| 1 + count_comments(&n.replies)).sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inline_nav_search_respects_1100px_threshold() {
+        assert!(!use_inline_nav_search(true, 0.0));
+        assert!(!use_inline_nav_search(true, 900.0));
+        assert!(!use_inline_nav_search(true, 1099.0));
+        assert!(!use_inline_nav_search(true, 1099.9));
+        assert!(use_inline_nav_search(true, COMPACT_NAV_SEARCH_MIN_WIDTH));
+        assert!(use_inline_nav_search(true, 1100.0));
+        assert!(use_inline_nav_search(true, 1280.0));
+    }
+
+    #[test]
+    fn search_and_tag_modes_keep_separate_header_at_all_widths() {
+        for width in [900.0, 1099.0, 1100.0, 1280.0, 1920.0] {
+            assert!(!use_inline_nav_search(false, width));
+            assert_eq!(
+                browse_search_placement(false, width),
+                BrowseSearchPlacement::SeparateHeader
+            );
+            assert!(should_show_browse_header(false, width));
+        }
+    }
+
+    #[test]
+    fn browse_grid_renders_exactly_one_grid_search_across_width_changes() {
+        for is_feed_mode in [true, false] {
+            for width in [640.0, 900.0, 1099.0, 1100.0, 1280.0, 1600.0] {
+                let (in_nav, in_header) = visible_grid_search_slots(true, is_feed_mode, width);
+                assert_ne!(
+                    in_nav, in_header,
+                    "expected exactly one grid-search slot for is_feed_mode={is_feed_mode}, width={width}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn wide_feed_hides_separate_browse_header_for_two_row_chrome() {
+        assert!(!should_show_browse_header(true, 1100.0));
+        assert!(!should_show_browse_header(true, 1280.0));
+        assert!(should_show_browse_header(true, 1099.0));
+        assert!(should_show_browse_header(true, 900.0));
+    }
+
+    #[test]
+    fn non_browse_grid_views_show_no_grid_search_slots() {
+        for is_feed_mode in [true, false] {
+            for width in [900.0, 1100.0, 1280.0] {
+                assert_eq!(
+                    visible_grid_search_slots(false, is_feed_mode, width),
+                    (false, false)
+                );
+            }
+        }
+    }
 }

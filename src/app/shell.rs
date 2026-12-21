@@ -212,6 +212,7 @@ impl NosTubeApp {
                 .when(show_info, |el| el.child(self.render_info_sidebar(cx)))
                 .into_any_element()
         } else {
+            let show_bottom_transport = self.show_bottom_transport_bar();
             match self.main_view_mode {
                 MainViewMode::BrowseGrid => div()
                     .flex_1()
@@ -220,7 +221,9 @@ impl NosTubeApp {
                     .flex()
                     .flex_col()
                     .child(self.render_browse_grid(window, cx))
-                    .child(self.render_transport_bar(false, cx))
+                    .when(show_bottom_transport, |el| {
+                        el.child(self.render_transport_bar(false, cx))
+                    })
                     .into_any_element(),
                 MainViewMode::Subscriptions => div()
                     .flex_1()
@@ -231,7 +234,9 @@ impl NosTubeApp {
                     .child(
                         self.render_subscriptions_view(window.viewport_size().width.as_f32(), cx),
                     )
-                    .child(self.render_transport_bar(false, cx))
+                    .when(show_bottom_transport, |el| {
+                        el.child(self.render_transport_bar(false, cx))
+                    })
                     .into_any_element(),
                 MainViewMode::Live => div()
                     .flex_1()
@@ -240,7 +245,9 @@ impl NosTubeApp {
                     .flex()
                     .flex_col()
                     .child(self.render_live_view(cx))
-                    .child(self.render_transport_bar(false, cx))
+                    .when(show_bottom_transport, |el| {
+                        el.child(self.render_transport_bar(false, cx))
+                    })
                     .into_any_element(),
                 MainViewMode::Library => div()
                     .flex_1()
@@ -249,7 +256,9 @@ impl NosTubeApp {
                     .flex()
                     .flex_col()
                     .child(self.render_library_view(cx))
-                    .child(self.render_transport_bar(false, cx))
+                    .when(show_bottom_transport, |el| {
+                        el.child(self.render_transport_bar(false, cx))
+                    })
                     .into_any_element(),
                 MainViewMode::History => div()
                     .flex_1()
@@ -258,7 +267,9 @@ impl NosTubeApp {
                     .flex()
                     .flex_col()
                     .child(self.render_history_view(cx))
-                    .child(self.render_transport_bar(false, cx))
+                    .when(show_bottom_transport, |el| {
+                        el.child(self.render_transport_bar(false, cx))
+                    })
                     .into_any_element(),
                 MainViewMode::Notifications => div()
                     .flex_1()
@@ -267,7 +278,9 @@ impl NosTubeApp {
                     .flex()
                     .flex_col()
                     .child(self.render_notifications_view(cx))
-                    .child(self.render_transport_bar(false, cx))
+                    .when(show_bottom_transport, |el| {
+                        el.child(self.render_transport_bar(false, cx))
+                    })
                     .into_any_element(),
                 MainViewMode::AuthorFull(tab) => div()
                     .flex_1()
@@ -276,7 +289,9 @@ impl NosTubeApp {
                     .flex()
                     .flex_col()
                     .child(self.render_author_full_view(tab, window, cx))
-                    .child(self.render_transport_bar(false, cx))
+                    .when(show_bottom_transport, |el| {
+                        el.child(self.render_transport_bar(false, cx))
+                    })
                     .into_any_element(),
                 MainViewMode::ShortsGrid => div()
                     .flex_1()
@@ -285,7 +300,9 @@ impl NosTubeApp {
                     .flex()
                     .flex_col()
                     .child(self.render_shorts_grid(window, cx))
-                    .child(self.render_transport_bar(false, cx))
+                    .when(show_bottom_transport, |el| {
+                        el.child(self.render_transport_bar(false, cx))
+                    })
                     .into_any_element(),
                 MainViewMode::Shorts => div()
                     .flex_1()
@@ -326,7 +343,9 @@ impl NosTubeApp {
                                     .flex()
                                     .child(self.render_video_canvas(cx)),
                             )
-                            .child(self.render_transport_bar(false, cx)),
+                            .when(show_bottom_transport, |el| {
+                                el.child(self.render_transport_bar(false, cx))
+                            }),
                     )
                     .when(show_info, |el| el.child(self.render_info_sidebar(cx)))
                     .into_any_element(),
@@ -416,7 +435,12 @@ impl NosTubeApp {
                         self.main_view_mode,
                         MainViewMode::Player | MainViewMode::Shorts
                     ),
-                    |el| el.child(self.render_community_nav_bar(cx)),
+                    |el| {
+                        el.child(self.render_community_nav_bar_with_width(
+                            window.viewport_size().width.as_f32(),
+                            cx,
+                        ))
+                    },
                 )
                 .when(
                     self.search_focused

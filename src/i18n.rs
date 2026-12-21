@@ -818,9 +818,9 @@ catalogue! {
         "Scan incomplete ({}/{})",
     ),
     "subs.import_apply" => ("Auswahl übernehmen ({})", "Apply selection ({})"),
-    "subs.follow" => ("Folgen", "Follow"),
-    "subs.following" => ("Gefolgt", "Following"),
-    "subs.unfollow" => ("Entfolgen", "Unfollow"),
+    "subs.follow" => ("Abonnieren", "Subscribe"),
+    "subs.following" => ("Abonniert", "Subscribed"),
+    "subs.unfollow" => ("Deabonnieren", "Unsubscribe"),
 
     // Delivery status
     "delivery.signing" => ("Signiere…", "Signing…"),
@@ -834,7 +834,7 @@ catalogue! {
     "delivery.queue_title" => ("Aktivitäten", "Activity"),
     "delivery.clear_done" => ("Erledigte löschen", "Clear done"),
     "delivery.relays_confirmed" => ("{}/{} Relays bestätigt", "{}/{} relays confirmed"),
-    "delivery.action.follow" => ("Folgen", "Follow"),
+    "delivery.action.follow" => ("Abonnieren", "Subscribe"),
     "delivery.action.reaction" => ("Reaktion", "Reaction"),
     "delivery.action.comment" => ("Kommentar", "Comment"),
     "delivery.action.live_chat" => ("Live-Chat", "Live chat"),
@@ -889,7 +889,7 @@ catalogue! {
     "login.reason.comment" => ("Zum Kommentieren anmelden", "Sign in to comment"),
     "login.reason.reaction" => ("Zum Reagieren anmelden", "Sign in to react"),
     "login.reason.live_chat" => ("Für den Live-Chat anmelden", "Sign in to chat"),
-    "login.reason.follow" => ("Zum Folgen anmelden", "Sign in to follow"),
+    "login.reason.follow" => ("Zum Abonnieren anmelden", "Sign in to subscribe"),
     "login.reason.report" => ("Zum Melden anmelden", "Sign in to report"),
     "login.reason.subscriptions" => ("Für deine Abos anmelden", "Sign in for subscriptions"),
     "notif.back" => ("← Mitteilungen", "← Notifications"),
@@ -952,6 +952,7 @@ catalogue! {
     "home.from_subs" => ("Neu aus deinen Abos", "New from subscriptions"),
     "home.discover" => ("Entdecken", "Discover"),
     "home.see_all" => ("Alle ansehen", "See all"),
+    "richtext.nostr_video" => ("Nostr-Video", "Nostr video"),
 
     // Notifications
     "notif.title" => ("Antworten & Mitteilungen", "Replies & notifications"),

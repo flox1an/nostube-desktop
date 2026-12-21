@@ -13,9 +13,9 @@ impl NosTubeApp {
         let lang = self.settings.language;
         let is_feed_mode = matches!(self.browse_mode, BrowseMode::Feed);
         let heading = match &self.browse_mode {
-            BrowseMode::Feed => tr(lang, "feed.title").to_string(),
-            BrowseMode::Search(_) => tr(lang, "search.title").to_string(),
-            BrowseMode::Tag(tag) => format!("#{tag}"),
+            BrowseMode::Feed => Some(tr(lang, "feed.title").to_string()),
+            BrowseMode::Search(_) => None,
+            BrowseMode::Tag(tag) => Some(format!("#{tag}")),
         };
         let video_count = self.videos.len().to_string();
         let count_text = if self.feed_loading {
@@ -76,7 +76,7 @@ impl NosTubeApp {
                             .text_xs()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(TEXT_PRIMARY))
-                            .child(heading),
+                            .when_some(heading, |el, text| el.child(text)),
                     )
                     .child(
                         div()
@@ -90,21 +90,6 @@ impl NosTubeApp {
                                     .text_xs()
                                     .text_color(rgb(TEXT_MUTED))
                                     .child(count_text),
-                            )
-                            .child(
-                                div()
-                                    .id("sidebar-browse-btn")
-                                    .px_1()
-                                    .py_0p5()
-                                    .rounded_sm()
-                                    .hover(|s| s.bg(rgba(0xffffff14)))
-                                    .cursor_pointer()
-                                    .text_xs()
-                                    .text_color(rgb(TEXT_SECONDARY))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.toggle_browse_grid(window, cx);
-                                    }))
-                                    .child(icons::icon(icons::Icon::LayoutGrid, 14.0)),
                             )
                             .child(
                                 div()

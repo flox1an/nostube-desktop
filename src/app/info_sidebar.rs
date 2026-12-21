@@ -1,5 +1,4 @@
 use crate::*;
-use gpui::{HighlightStyle, InteractiveText, StyledText};
 
 impl NosTubeApp {
     pub(crate) fn render_info_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -460,32 +459,8 @@ impl NosTubeApp {
                         } else {
                             description.clone()
                         };
-                        let desc_timestamps = find_inline_timestamps(&desc_display);
-                        let ts_style = HighlightStyle {
-                            color: Some(rgb(ACCENT_VIOLET_TEXT).into()),
-                            font_weight: Some(FontWeight::MEDIUM),
-                            background_color: Some(rgba(0x8b5cf622).into()),
-                            ..Default::default()
-                        };
-                        let ts_ranges: Vec<_> =
-                            desc_timestamps.iter().map(|(r, _)| r.clone()).collect();
-                        let ts_secs: Vec<u64> = desc_timestamps.iter().map(|(_, s)| *s).collect();
-                        let app = cx.entity().downgrade();
-                        let desc_text = InteractiveText::new(
-                            "info-desc-text",
-                            StyledText::new(desc_display)
-                                .with_highlights(ts_ranges.iter().map(|r| (r.clone(), ts_style))),
-                        )
-                        .on_click(ts_ranges, move |idx, _, cx| {
-                            let target = ts_secs[idx] as f64;
-                            app.update(cx, |this, cx| {
-                                this.player.seek_absolute(target);
-                                this.playback.position = target;
-                                this.note_user_activity();
-                                cx.notify();
-                            })
-                            .ok();
-                        });
+                        let desc_text =
+                            self.render_rich_text("info-desc-text", &desc_display, true, cx);
 
                         div()
                             .flex()

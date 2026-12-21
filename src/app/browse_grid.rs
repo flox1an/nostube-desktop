@@ -7,107 +7,128 @@ impl NosTubeApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let lang = self.settings.language;
+        let viewport_width = window.viewport_size().width.as_f32();
         let is_feed_mode = matches!(self.browse_mode, BrowseMode::Feed);
+        let is_browse_feed =
+            matches!(self.main_view_mode, MainViewMode::BrowseGrid) && is_feed_mode;
+        let show_header =
+            crate::community_views::should_show_browse_header(is_browse_feed, viewport_width);
         let heading = match &self.browse_mode {
-            BrowseMode::Feed => tr(lang, "feed.title").to_string(),
+            BrowseMode::Feed => None,
             BrowseMode::Search(query) => {
                 let query = truncate_chars(query, 60);
-                tf(lang, "search.heading_query", &[&query])
+                Some(tf(lang, "search.heading_query", &[&query]))
             }
-            BrowseMode::Tag(tag) => tf(lang, "search.heading_tag", &[tag.as_str()]),
+            BrowseMode::Tag(tag) => Some(tf(lang, "search.heading_tag", &[tag.as_str()])),
         };
         let video_count = self.videos.len().to_string();
         let status_text = if self.local.showing_cache && !self.videos.is_empty() {
-            tr(lang, "relay.cached").to_string()
+            Some(tr(lang, "relay.cached").to_string())
         } else if self.feed_loading {
-            tr(lang, "common.loading").to_string()
+            Some(tr(lang, "common.loading").to_string())
         } else if self.feed_error.is_some() && self.videos.is_empty() {
-            tr(lang, "common.error").to_string()
+            Some(tr(lang, "common.error").to_string())
         } else if is_feed_mode {
-            tf(lang, "common.videos_count", &[&video_count])
+            None
         } else {
-            tf(lang, "feed.count_results", &[&video_count])
+            Some(tf(lang, "feed.count_results", &[&video_count]))
         };
 
-        let header = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_3()
-            .flex_shrink_0()
-            .w_full()
-            .px_4()
-            .py_2()
-            .bg(rgb(BG_CHROME))
-            .border_b_1()
-            .border_color(rgb(BORDER_SUBTLE))
-            .child(
+        let header: Option<AnyElement> = if show_header {
+            Some(
                 div()
-                    .w(px(340.0))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
                     .flex_shrink_0()
-                    .child(self.render_search_box("grid-search", cx)),
+                    .w_full()
+                    .px_4()
+                    .py_2()
+                    .bg(rgb(BG_CHROME))
+                    .border_b_1()
+                    .border_color(rgb(BORDER_SUBTLE))
+                    .child(
+                        div()
+                            .w(px(340.0))
+                            .max_w(px(340.0))
+                            .min_w(px(180.0))
+                            .flex_shrink(1.0)
+                            .child(self.render_search_box("grid-search", cx)),
+                    )
+                    .when_some(heading, |el, heading| {
+                        el.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(TEXT_SECONDARY))
+                                .truncate()
+                                .child(heading),
+                        )
+                    })
+                    .when(!is_feed_mode, |el| {
+                        let active_filters = self.active_search_filter_count();
+                        let filter_active = self.search_filters_open || active_filters > 0;
+                        el.child(
+                            div()
+                                .id("grid-filter-toggle")
+                                .flex_shrink_0()
+                                .whitespace_nowrap()
+                                .px_2()
+                                .py_1()
+                                .rounded_md()
+                                .bg(if filter_active {
+                                    rgba(0x8b5cf624)
+                                } else {
+                                    rgb(BG_BUTTON)
+                                })
+                                .hover(|s| s.bg(rgb(BG_BUTTON_HOVER)))
+                                .border_1()
+                                .border_color(if filter_active {
+                                    rgb(BORDER_VIOLET)
+                                } else {
+                                    rgb(BORDER_SUBTLE)
+                                })
+                                .cursor_pointer()
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(if filter_active {
+                                    rgb(ACCENT_VIOLET_TEXT)
+                                } else {
+                                    rgb(TEXT_SECONDARY)
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.search_filters_open = !this.search_filters_open;
+                                    cx.notify();
+                                }))
+                                .child(if active_filters > 0 {
+                                    let count = active_filters.to_string();
+                                    tf(lang, "filters.button_count", &[&count])
+                                } else {
+                                    tr(lang, "filters.button").to_string()
+                                }),
+                        )
+                    })
+                    .when_some(status_text, |el, status_text| {
+                        el.child(
+                            div()
+                                .flex_shrink_0()
+                                .whitespace_nowrap()
+                                .text_xs()
+                                .text_color(rgb(TEXT_MUTED))
+                                .child(status_text),
+                        )
+                    })
+                    .into_any_element(),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(TEXT_SECONDARY))
-                    .truncate()
-                    .child(heading),
-            )
-            .when(!is_feed_mode, |el| {
-                let active_filters = self.active_search_filter_count();
-                let filter_active = self.search_filters_open || active_filters > 0;
-                el.child(
-                    div()
-                        .id("grid-filter-toggle")
-                        .flex_shrink_0()
-                        .px_2()
-                        .py_1()
-                        .rounded_md()
-                        .bg(if filter_active {
-                            rgba(0x8b5cf624)
-                        } else {
-                            rgb(BG_BUTTON)
-                        })
-                        .hover(|s| s.bg(rgb(BG_BUTTON_HOVER)))
-                        .border_1()
-                        .border_color(if filter_active {
-                            rgb(BORDER_VIOLET)
-                        } else {
-                            rgb(BORDER_SUBTLE)
-                        })
-                        .cursor_pointer()
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(if filter_active {
-                            rgb(ACCENT_VIOLET_TEXT)
-                        } else {
-                            rgb(TEXT_SECONDARY)
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.search_filters_open = !this.search_filters_open;
-                            cx.notify();
-                        }))
-                        .child(if active_filters > 0 {
-                            let count = active_filters.to_string();
-                            tf(lang, "filters.button_count", &[&count])
-                        } else {
-                            tr(lang, "filters.button").to_string()
-                        }),
-                )
-            })
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .text_xs()
-                    .text_color(rgb(TEXT_MUTED))
-                    .child(status_text),
-            );
+        } else {
+            None
+        };
 
-        let available = (window.viewport_size().width.as_f32() - 40.0).max(240.0);
+        let available = (viewport_width - 40.0).max(240.0);
         let (video_width, video_cols) = grid_card_width(available, 250.0, 16.0, 6);
         let (short_width, short_cols) = grid_card_width(available, 170.0, 16.0, 8);
 
@@ -115,49 +136,48 @@ impl NosTubeApp {
             let signed_in = self.session_state.scope.pubkey().is_some();
             // Portrait and landscape need different grid dimensions: one row each, max.
             let (sub_shorts, sub_videos): (Vec<&VideoItem>, Vec<&VideoItem>) = if signed_in {
-                self.community
-                    .subscriptions
-                    .items
-                    .iter()
-                    .partition(|v| is_portrait_video(v))
+                filter_unmuted_videos(&self.community.subscriptions.items, |v| {
+                    self.is_muted_video(v)
+                })
+                .into_iter()
+                .partition(|v| is_portrait_video(v))
             } else {
                 Default::default()
             };
-            let sub_video_cards: Vec<AnyElement> = sub_videos
-                .into_iter()
-                .filter(|v| !self.is_muted_video(v))
-                .take(video_cols)
-                .enumerate()
-                .map(|(idx, v)| {
-                    self.render_grid_card(
-                        "home-sub-card",
-                        idx,
-                        v,
-                        false,
-                        ActiveQueue::GlobalFeed,
-                        false,
-                        video_width,
-                        cx,
-                    )
-                })
-                .collect();
-            let sub_short_cards: Vec<AnyElement> = sub_shorts
-                .into_iter()
-                .take(short_cols)
-                .enumerate()
-                .map(|(idx, v)| {
-                    self.render_grid_card(
-                        "home-sub-short",
-                        idx,
-                        v,
-                        false,
-                        ActiveQueue::GlobalFeed,
-                        false,
-                        short_width,
-                        cx,
-                    )
-                })
-                .collect();
+            let sub_video_cards: Vec<AnyElement> =
+                pick_diverse_subscription_preview(&sub_videos, video_cols)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(idx, v)| {
+                        self.render_grid_card(
+                            "home-sub-card",
+                            idx,
+                            v,
+                            false,
+                            ActiveQueue::GlobalFeed,
+                            false,
+                            video_width,
+                            cx,
+                        )
+                    })
+                    .collect();
+            let sub_short_cards: Vec<AnyElement> =
+                pick_diverse_subscription_preview(&sub_shorts, short_cols)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(idx, v)| {
+                        self.render_grid_card(
+                            "home-sub-short",
+                            idx,
+                            v,
+                            false,
+                            ActiveQueue::GlobalFeed,
+                            false,
+                            short_width,
+                            cx,
+                        )
+                    })
+                    .collect();
             let has_subs = !sub_video_cards.is_empty() || !sub_short_cards.is_empty();
             let both_sub_kinds = !sub_video_cards.is_empty() && !sub_short_cards.is_empty();
             let live_items = self
@@ -597,9 +617,216 @@ impl NosTubeApp {
             .flex_1()
             .min_h(px(0.0))
             .w_full()
-            .child(header)
+            .when_some(header, |el, header| el.child(header))
             .when_some(filter_panel, |el, panel| el.child(panel))
             .child(body)
             .into_any_element()
+    }
+}
+
+/// Filters out muted videos before splitting subscription rows into landscape/portrait previews.
+pub(crate) fn filter_unmuted_videos<'a>(
+    items: &'a [VideoItem],
+    is_muted: impl Fn(&VideoItem) -> bool,
+) -> Vec<&'a VideoItem> {
+    items.iter().filter(|v| !is_muted(v)).collect()
+}
+
+/// Picks up to `limit` items for the subscription preview row while maximizing channel diversity.
+///
+/// Expects `items` in feed order (newest first) and already filtered for moderation/mutes.
+/// Pass 1 picks the first (newest) item per distinct author `pubkey` (never display name).
+/// Pass 2 fills remaining slots with the remaining items in original feed order.
+/// Duplicate `id`s are skipped so no video appears twice.
+pub(crate) fn pick_diverse_subscription_preview<'a>(
+    items: &[&'a VideoItem],
+    limit: usize,
+) -> Vec<&'a VideoItem> {
+    if limit == 0 || items.is_empty() {
+        return Vec::new();
+    }
+
+    let mut seen_authors = std::collections::HashSet::new();
+    let mut seen_ids = std::collections::HashSet::new();
+    let mut selected = Vec::with_capacity(limit.min(items.len()));
+    let mut overflow = Vec::new();
+
+    for &item in items {
+        if !seen_ids.insert(item.id.as_str()) {
+            continue;
+        }
+        if seen_authors.insert(item.pubkey.as_str()) {
+            selected.push(item);
+            if selected.len() == limit {
+                return selected;
+            }
+        } else {
+            overflow.push(item);
+        }
+    }
+
+    for item in overflow {
+        selected.push(item);
+        if selected.len() == limit {
+            break;
+        }
+    }
+
+    selected
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn video(id: &str, pubkey: &str, author_name: Option<&str>, kind: u16) -> VideoItem {
+        VideoItem {
+            id: id.to_string(),
+            kind,
+            identifier: None,
+            title: format!("Title {id}"),
+            description: String::new(),
+            pubkey: pubkey.to_string(),
+            author_name: author_name.map(str::to_string),
+            author_profile: None,
+            thumbnail_url: None,
+            thumbnail_fallbacks: Vec::new(),
+            duration_secs: 60,
+            published_at: 1_700_000_000,
+            video_urls: Vec::new(),
+            variants: Vec::new(),
+            text_tracks: Vec::new(),
+            tags: Vec::new(),
+            content_warning: None,
+            alias_ids: Vec::new(),
+        }
+    }
+
+    fn ids<'a>(items: &[&'a VideoItem]) -> Vec<&'a str> {
+        items.iter().map(|v| v.id.as_str()).collect()
+    }
+
+    #[test]
+    fn diverse_preview_picks_newest_per_channel_then_fills_in_feed_order() {
+        let data = vec![
+            video("A1", "pk_a", Some("Alice"), 34235),
+            video("A2", "pk_a", Some("Alice"), 34235),
+            video("A3", "pk_a", Some("Alice"), 34235),
+            video("B1", "pk_b", Some("Bob"), 34235),
+            video("C1", "pk_c", Some("Carol"), 34235),
+        ];
+        let refs: Vec<&VideoItem> = data.iter().collect();
+
+        let picked = pick_diverse_subscription_preview(&refs, 4);
+        assert_eq!(ids(&picked), vec!["A1", "B1", "C1", "A2"]);
+    }
+
+    #[test]
+    fn diverse_preview_uses_all_available_slots_for_single_channel() {
+        let data = vec![
+            video("A1", "pk_a", Some("Alice"), 34235),
+            video("A2", "pk_a", Some("Alice"), 34235),
+            video("A3", "pk_a", Some("Alice"), 34235),
+            video("A4", "pk_a", Some("Alice"), 34235),
+            video("A5", "pk_a", Some("Alice"), 34235),
+        ];
+        let refs: Vec<&VideoItem> = data.iter().collect();
+
+        let picked = pick_diverse_subscription_preview(&refs, 4);
+        assert_eq!(ids(&picked), vec!["A1", "A2", "A3", "A4"]);
+    }
+
+    #[test]
+    fn diverse_preview_treats_same_display_name_with_different_pubkeys_as_distinct_channels() {
+        let data = vec![
+            video("A1", "pk_a", Some("Same Name"), 34235),
+            video("A2", "pk_a", Some("Same Name"), 34235),
+            video("B1", "pk_b", Some("Same Name"), 34235),
+            video("C1", "pk_c", Some("Same Name"), 34235),
+        ];
+        let refs: Vec<&VideoItem> = data.iter().collect();
+
+        let picked = pick_diverse_subscription_preview(&refs, 3);
+        assert_eq!(ids(&picked), vec!["A1", "B1", "C1"]);
+    }
+
+    #[test]
+    fn diverse_preview_handles_empty_input() {
+        let empty: Vec<&VideoItem> = Vec::new();
+        assert!(pick_diverse_subscription_preview(&empty, 4).is_empty());
+        assert!(pick_diverse_subscription_preview(&empty, 0).is_empty());
+    }
+
+    #[test]
+    fn diverse_preview_handles_zero_and_varying_column_counts() {
+        let data = vec![
+            video("A1", "pk_a", Some("Alice"), 34235),
+            video("A2", "pk_a", Some("Alice"), 34235),
+            video("B1", "pk_b", Some("Bob"), 34235),
+            video("B2", "pk_b", Some("Bob"), 34235),
+            video("C1", "pk_c", Some("Carol"), 34235),
+        ];
+        let refs: Vec<&VideoItem> = data.iter().collect();
+
+        assert!(pick_diverse_subscription_preview(&refs, 0).is_empty());
+        assert_eq!(
+            ids(&pick_diverse_subscription_preview(&refs, 1)),
+            vec!["A1"]
+        );
+        assert_eq!(
+            ids(&pick_diverse_subscription_preview(&refs, 2)),
+            vec!["A1", "B1"]
+        );
+        assert_eq!(
+            ids(&pick_diverse_subscription_preview(&refs, 4)),
+            vec!["A1", "B1", "C1", "A2"]
+        );
+        assert_eq!(
+            ids(&pick_diverse_subscription_preview(&refs, 6)),
+            vec!["A1", "B1", "C1", "A2", "B2"]
+        );
+    }
+
+    #[test]
+    fn diverse_preview_deduplicates_duplicate_video_ids() {
+        let data = vec![
+            video("A1", "pk_a", Some("Alice"), 34235),
+            video("A1", "pk_a", Some("Alice"), 34235),
+            video("A2", "pk_a", Some("Alice"), 34235),
+            video("B1", "pk_b", Some("Bob"), 34235),
+            video("B1", "pk_b", Some("Bob"), 34235),
+        ];
+        let refs: Vec<&VideoItem> = data.iter().collect();
+
+        let picked = pick_diverse_subscription_preview(&refs, 4);
+        assert_eq!(ids(&picked), vec!["A1", "B1", "A2"]);
+    }
+
+    #[test]
+    fn muted_authors_are_filtered_for_both_landscape_and_portrait_rows() {
+        let data = vec![
+            video("L_muted", "pk_muted", Some("Muted"), 34235),
+            video("S_muted", "pk_muted", Some("Muted"), 34236),
+            video("L_a1", "pk_a", Some("Alice"), 34235),
+            video("L_a2", "pk_a", Some("Alice"), 34235),
+            video("L_b1", "pk_b", Some("Bob"), 34235),
+            video("S_a1", "pk_a", Some("Alice"), 34236),
+            video("S_a2", "pk_a", Some("Alice"), 34236),
+            video("S_b1", "pk_b", Some("Bob"), 34236),
+        ];
+
+        let (sub_shorts, sub_videos): (Vec<&VideoItem>, Vec<&VideoItem>) =
+            filter_unmuted_videos(&data, |v| v.pubkey == "pk_muted")
+                .into_iter()
+                .partition(|v| is_portrait_video(v));
+
+        assert_eq!(
+            ids(&pick_diverse_subscription_preview(&sub_videos, 3)),
+            vec!["L_a1", "L_b1", "L_a2"]
+        );
+        assert_eq!(
+            ids(&pick_diverse_subscription_preview(&sub_shorts, 3)),
+            vec!["S_a1", "S_b1", "S_a2"]
+        );
     }
 }
