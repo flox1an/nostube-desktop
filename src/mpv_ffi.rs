@@ -44,6 +44,8 @@ pub(super) const MPV_END_FILE_REASON_ERROR: c_int = 4;
 // enum mpv_render_param_type
 pub(super) const MPV_RENDER_PARAM_INVALID: c_int = 0;
 pub(super) const MPV_RENDER_PARAM_API_TYPE: c_int = 1;
+pub(super) const MPV_RENDER_PARAM_OPENGL_INIT_PARAMS: c_int = 2;
+pub(super) const MPV_RENDER_PARAM_OPENGL_FBO: c_int = 3;
 pub(super) const MPV_RENDER_PARAM_SW_SIZE: c_int = 17;
 pub(super) const MPV_RENDER_PARAM_SW_FORMAT: c_int = 18;
 pub(super) const MPV_RENDER_PARAM_SW_STRIDE: c_int = 19;
@@ -73,6 +75,23 @@ pub(super) struct MpvEventEndFile {
 pub(super) struct MpvRenderParam {
     pub(super) param_type: c_int,
     pub(super) data: *mut c_void,
+}
+
+// render_gl.h
+#[repr(C)]
+pub(super) struct MpvOpenglInitParams {
+    pub(super) get_proc_address:
+        unsafe extern "C" fn(ctx: *mut c_void, name: *const c_char) -> *mut c_void,
+    pub(super) get_proc_address_ctx: *mut c_void,
+}
+
+// render_gl.h
+#[repr(C)]
+pub(super) struct MpvOpenglFbo {
+    pub(super) fbo: c_int,
+    pub(super) w: c_int,
+    pub(super) h: c_int,
+    pub(super) internal_format: c_int,
 }
 
 pub(super) type MpvRenderUpdateFn = Option<unsafe extern "C" fn(cb_ctx: *mut c_void)>;

@@ -470,6 +470,7 @@ impl NosTubeApp {
                 }),
             )
             .on_mouse_move(cx.listener(Self::handle_mouse_move))
+            .on_drag_move(cx.listener(Self::handle_file_drag))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::handle_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::handle_mouse_up))
             .flex()
@@ -527,6 +528,6 @@ impl NosTubeApp {
             root = root.child(overlay);
         }
 
-        root
+        root.children(self.render_file_drop_overlay(cx))
     }
 }

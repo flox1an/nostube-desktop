@@ -7,6 +7,7 @@ mod community_ui;
 mod community_views;
 mod components;
 mod file_associations;
+mod gpu_video;
 mod i18n;
 mod icons;
 mod image_cache;
@@ -234,6 +235,8 @@ pub(crate) struct NosTubeApp {
     description_expanded: bool,
     info_more_menu_open: bool,
     subtitle_menu_open: bool,
+    /// Files currently dragged over the window from another application.
+    dragged_files: Option<gpui::ExternalPaths>,
     live_status_filter: LiveStatusFilter,
     live_filter_open: bool,
     error_details_open: bool,
@@ -307,7 +310,8 @@ impl NosTubeApp {
         let video_viewport: app::video_layer::SharedViewport = Rc::new(Cell::new(None));
         let video_layer = {
             let viewport = video_viewport.clone();
-            cx.new(|_| app::video_layer::VideoLayer::new(viewport))
+            let gpu = player.gpu_video();
+            cx.new(|_| app::video_layer::VideoLayer::new(viewport, gpu))
         };
         let (image_result_tx, image_result_rx) = mpsc::unbounded_channel();
 
@@ -403,6 +407,7 @@ impl NosTubeApp {
             description_expanded: false,
             info_more_menu_open: false,
             subtitle_menu_open: false,
+            dragged_files: None,
             live_status_filter: LiveStatusFilter::default(),
             live_filter_open: false,
             error_details_open: false,

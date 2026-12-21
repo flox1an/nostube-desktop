@@ -15,6 +15,8 @@ use super::{
     oriented_dimensions,
 };
 
+use crate::gpu_video::GpuVideo;
+
 // ---------------------------------------------------------------------------
 // Dedicated Control & Event Thread (ONLY thread calling normal mpv_* functions)
 // ---------------------------------------------------------------------------
@@ -25,6 +27,9 @@ struct ControlContext {
     video_w: Arc<AtomicU32>,
     video_h: Arc<AtomicU32>,
     video_rotate: Arc<AtomicU32>,
+    gpu: Option<Arc<GpuVideo>>,
+    /// Number of the newest load for `GpuVideo::load_started`.
+    gpu_load: u64,
     fallback_urls: Vec<String>,
     fallback_index: usize,
     pending_subtitles: Vec<String>,
@@ -96,7 +101,9 @@ impl ControlContext {
                 urls,
                 subtitles,
                 start_secs,
+                gpu_load,
             } => {
+                self.gpu_load = gpu_load;
                 let urls: Vec<String> = urls
                     .into_iter()
                     .map(|u| u.trim().to_string())
@@ -287,6 +294,9 @@ impl ControlContext {
                 return false;
             }
             MPV_EVENT_START_FILE => {
+                if let Some(gpu) = &self.gpu {
+                    gpu.load_started(self.gpu_load);
+                }
                 self.file_loaded = false;
                 self.switching_file = false;
                 let mut st = lock_unpoisoned(&self.state);
@@ -501,6 +511,7 @@ pub(super) fn control_loop(
     video_w: Arc<AtomicU32>,
     video_h: Arc<AtomicU32>,
     video_rotate: Arc<AtomicU32>,
+    gpu: Option<Arc<GpuVideo>>,
 ) {
     let mut ctx = ControlContext {
         mpv: mpv_send.0,
@@ -508,6 +519,8 @@ pub(super) fn control_loop(
         video_w,
         video_h,
         video_rotate,
+        gpu,
+        gpu_load: 0,
         fallback_urls: Vec::new(),
         fallback_index: 0,
         pending_subtitles: Vec::new(),

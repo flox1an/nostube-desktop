@@ -5,6 +5,9 @@
 
 use serde::{Deserialize, Serialize};
 
+mod languages;
+pub use languages::language_name;
+
 /// Interface language.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum Language {
@@ -369,6 +372,7 @@ catalogue! {
     "transport.unmute" => ("Ton an", "Unmute"),
     "transport.cc" => ("CC", "CC"),
     "transport.subtitles_off" => ("Aus", "Off"),
+    "transport.subtitle_track" => ("Untertitel {}", "Subtitle {}"),
 
     // Player canvas
     "player.empty_hint" => (
@@ -634,6 +638,11 @@ catalogue! {
     "settings.playback.file_assoc_default_desc" => (
         "{} beim Doppelklick direkt mit nostube öffnen.",
         "Open {} directly with nostube on double-click.",
+    ),
+    "drop.play" => ("Loslassen zum Abspielen", "Drop to play"),
+    "drop.unsupported" => (
+        "Dieses Dateiformat wird nicht unterstützt",
+        "This file format is not supported",
     ),
     "notice.file_not_found" => (
         "Datei nicht gefunden: {}",

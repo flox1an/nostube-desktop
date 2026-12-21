@@ -5,6 +5,7 @@ mod browse_grid;
 mod cards;
 mod feed_controller;
 mod feed_sidebar;
+mod file_drop;
 pub(crate) mod image_loader;
 mod info_sidebar;
 pub(crate) mod models;

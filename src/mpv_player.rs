@@ -7,9 +7,15 @@ use std::time::Duration;
 
 use anyhow::{Result, anyhow};
 
+use crate::gpu_video::{GpuRenderer, GpuVideo};
+
 #[path = "mpv_ffi.rs"]
 mod ffi;
 use ffi::*;
+
+#[path = "mpv_render_context.rs"]
+mod render_context;
+use render_context::*;
 
 #[path = "mpv_control.rs"]
 mod control;
@@ -95,6 +101,8 @@ enum PlayerCommand {
         urls: Vec<String>,
         subtitles: Vec<String>,
         start_secs: f64,
+        /// See `GpuVideo::begin_load`; 0 without GPU output.
+        gpu_load: u64,
     },
     #[allow(dead_code)]
     Stop,
@@ -268,6 +276,8 @@ pub struct MpvPlayer {
     cmd_tx: Mutex<mpsc::Sender<PlayerCommand>>,
     state: Arc<Mutex<PlaybackState>>,
     latest_frame: Arc<FrameSlot>,
+    /// Set when frames are shown on the GPU; `latest_frame` then stays empty.
+    gpu: Option<Arc<GpuVideo>>,
     render_wakeup: Arc<WakeupSignal>,
     shutdown: Arc<AtomicBool>,
     render_thread: Option<JoinHandle<()>>,
@@ -285,9 +295,16 @@ impl MpvPlayer {
             ));
         }
 
+        let gpu = GpuVideo::new().map(Arc::new);
+        let hwdec = if gpu.is_some() {
+            HWDEC_GPU
+        } else {
+            HWDEC_SOFTWARE
+        };
+
         let options: &[(&CStr, &CStr)] = &[
             (c"vo", c"libmpv"),
-            (c"hwdec", c"auto-copy"),
+            (c"hwdec", hwdec),
             (c"keep-open", c"yes"),
             (c"ytdl", c"no"),
             (c"cache", c"yes"),
@@ -340,29 +357,26 @@ impl MpvPlayer {
             ));
         }
 
-        let mut render_ctx: *mut MpvRenderContext = ptr::null_mut();
-        let sw_api = c"sw";
-        let mut create_params = [
-            MpvRenderParam {
-                param_type: MPV_RENDER_PARAM_API_TYPE,
-                data: sw_api.as_ptr() as *mut c_void,
-            },
-            MpvRenderParam {
-                param_type: MPV_RENDER_PARAM_INVALID,
-                data: ptr::null_mut(),
-            },
-        ];
-
-        // SAFETY: `mpv` is initialized; `create_params` is terminated by MPV_RENDER_PARAM_INVALID.
-        let rc =
-            unsafe { mpv_render_context_create(&mut render_ctx, mpv, create_params.as_mut_ptr()) };
-        if rc < 0 || render_ctx.is_null() {
-            unsafe { mpv_terminate_destroy(mpv) };
-            return Err(anyhow!(
-                "mpv_render_context_create(sw) failed: {}",
-                error_string(rc)
-            ));
-        }
+        // Prefer the GPU; without a usable GL context everything runs in software.
+        let gpu_ctx = gpu
+            .as_deref()
+            .and_then(|gpu| create_gl_render_context(mpv, gpu));
+        let (render_ctx, gpu) = match gpu_ctx {
+            Some(ctx) => (ctx, gpu),
+            None => {
+                if gpu.is_some() {
+                    eprintln!("mpv_player: GPU rendering unavailable, using software");
+                    set_option_string(mpv, c"hwdec", HWDEC_SOFTWARE);
+                }
+                match create_sw_render_context(mpv) {
+                    Ok(ctx) => (ctx, None),
+                    Err(err) => {
+                        unsafe { mpv_terminate_destroy(mpv) };
+                        return Err(err);
+                    }
+                }
+            }
+        };
 
         let render_wakeup: Arc<WakeupSignal> = Arc::new((Mutex::new(false), Condvar::new()));
         let cb_ctx_box: Box<Arc<WakeupSignal>> = Box::new(Arc::clone(&render_wakeup));
@@ -400,12 +414,14 @@ impl MpvPlayer {
             let video_w = Arc::clone(&shared_video_w);
             let video_h = Arc::clone(&shared_video_h);
             let video_rotate = Arc::clone(&shared_video_rotate);
+            let gpu = gpu.clone();
 
             thread::Builder::new()
                 .name("mpv-render".to_string())
                 .spawn(move || {
                     render_loop(
                         render_ctx_send,
+                        gpu,
                         wakeup,
                         shutdown,
                         latest_frame,
@@ -420,8 +436,7 @@ impl MpvPlayer {
             Ok(h) => h,
             Err(err) => {
                 unsafe {
-                    mpv_render_context_set_update_callback(render_ctx, None, ptr::null_mut());
-                    mpv_render_context_free(render_ctx);
+                    free_render_context(render_ctx, gpu.as_deref());
                     mpv_terminate_destroy(mpv);
                     drop(Box::from_raw(cb_ctx_ptr));
                 }
@@ -436,6 +451,7 @@ impl MpvPlayer {
             let video_w = Arc::clone(&shared_video_w);
             let video_h = Arc::clone(&shared_video_h);
             let video_rotate = Arc::clone(&shared_video_rotate);
+            let gpu = gpu.clone();
 
             thread::Builder::new()
                 .name("mpv-control".to_string())
@@ -448,6 +464,7 @@ impl MpvPlayer {
                         video_w,
                         video_h,
                         video_rotate,
+                        gpu,
                     );
                 })
         };
@@ -463,8 +480,7 @@ impl MpvPlayer {
                 }
                 let _ = render_thread.join();
                 unsafe {
-                    mpv_render_context_set_update_callback(render_ctx, None, ptr::null_mut());
-                    mpv_render_context_free(render_ctx);
+                    free_render_context(render_ctx, gpu.as_deref());
                     mpv_terminate_destroy(mpv);
                     drop(Box::from_raw(cb_ctx_ptr));
                 }
@@ -476,6 +492,7 @@ impl MpvPlayer {
             cmd_tx: Mutex::new(cmd_tx),
             state,
             latest_frame,
+            gpu,
             render_wakeup,
             shutdown,
             render_thread: Some(render_thread),
@@ -491,10 +508,12 @@ impl MpvPlayer {
     pub fn load_urls(&self, urls: Vec<String>, subtitles: Vec<String>, start_secs: f64) {
         // Discard any undelivered image from the previous source.
         self.latest_frame.take();
+        let gpu_load = self.gpu.as_ref().map_or(0, |gpu| gpu.begin_load());
         self.send_cmd(PlayerCommand::LoadUrls {
             urls,
             subtitles,
             start_secs,
+            gpu_load,
         });
     }
 
@@ -549,6 +568,16 @@ impl MpvPlayer {
         self.latest_frame.take()
     }
 
+    /// The GPU output, if this player renders on the GPU.
+    pub(crate) fn gpu_video(&self) -> Option<Arc<GpuVideo>> {
+        self.gpu.clone()
+    }
+
+    /// Whether the GPU output shows a frame of the current source.
+    pub(crate) fn gpu_has_frame(&self) -> bool {
+        self.gpu.as_ref().is_some_and(|gpu| gpu.has_frame())
+    }
+
     pub fn state(&self) -> PlaybackState {
         lock_unpoisoned(&self.state).clone()
     }
@@ -580,8 +609,7 @@ impl Drop for MpvPlayer {
         if !self.raw.render_ctx.is_null() {
             // SAFETY: Render thread has joined; no other thread calls `mpv_render_*`.
             unsafe {
-                mpv_render_context_set_update_callback(self.raw.render_ctx, None, ptr::null_mut());
-                mpv_render_context_free(self.raw.render_ctx);
+                free_render_context(self.raw.render_ctx, self.gpu.as_deref());
             }
             self.raw.render_ctx = ptr::null_mut();
         }
@@ -617,6 +645,7 @@ impl Drop for MpvPlayer {
 
 fn render_loop(
     render_ctx: SendRenderCtx,
+    gpu: Option<Arc<GpuVideo>>,
     wakeup: Arc<WakeupSignal>,
     shutdown: Arc<AtomicBool>,
     latest_frame: Arc<FrameSlot>,
@@ -627,6 +656,7 @@ fn render_loop(
     let ctx = render_ctx.0;
     // Reused render target for rotated videos (their output is a fresh rotated copy).
     let mut scratch: Vec<u8> = Vec::new();
+    let mut gpu_renderer = gpu.map(GpuRenderer::new);
 
     while !shutdown.load(Ordering::Acquire) {
         // Wait for update callback signal or 100ms timeout to check shutdown flag.
@@ -649,6 +679,21 @@ fn render_loop(
         // SAFETY: Render thread exclusively calls `mpv_render_*` functions on `ctx`.
         let flags = unsafe { mpv_render_context_update(ctx) };
         if (flags & MPV_RENDER_UPDATE_FRAME) == 0 {
+            continue;
+        }
+
+        if let Some(renderer) = &mut gpu_renderer {
+            // Unlike the software renderer, mpv's GL renderer applies the rotation itself.
+            let oriented = oriented_dimensions(
+                video_w.load(Ordering::Relaxed),
+                video_h.load(Ordering::Relaxed),
+                video_rotate.load(Ordering::Relaxed),
+            );
+            let drawn = renderer.render(oriented, |fbo, w, h| draw_to_framebuffer(ctx, fbo, w, h));
+            if drawn {
+                // SAFETY: Matches a successful render call on this thread.
+                unsafe { mpv_render_context_report_swap(ctx) };
+            }
             continue;
         }
 
