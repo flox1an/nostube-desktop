@@ -165,8 +165,14 @@ impl NosTubeApp {
                                         let rel_x = (event.position.x - bounds.left()).as_f32();
                                         let frac = (rel_x / width).clamp(0.0, 1.0) as f64;
                                         let target = frac * duration;
+                                        if video_proxy::debug_seek_enabled() {
+                                            eprintln!(
+                                                "[ui:debug] timeline mouse_down rel_x={rel_x:.1} width={width:.1} frac={frac:.3} dur={duration:.2} target={target:.2}"
+                                            );
+                                        }
                                         this.dragging_seek = true;
                                         this.seek_preview_secs = Some(target);
+                                        this.last_sent_seek_secs = Some(target);
                                         this.last_drag_seek = Instant::now();
                                         this.player.seek_absolute(target);
                                         this.playback.position = target;
@@ -262,20 +268,22 @@ impl NosTubeApp {
                                     );
 
                                 if let Some(title) = chapter_title {
-                                    tip = tip.child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .text_color(rgb(TEXT_MUTED))
-                                            .child("·"),
-                                    ).child(
-                                        div()
-                                            .min_w_0()
-                                            .overflow_hidden()
-                                            .text_ellipsis()
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(rgb(TEXT_PRIMARY))
-                                            .child(title),
-                                    );
+                                    tip = tip
+                                        .child(
+                                            div()
+                                                .flex_shrink_0()
+                                                .text_color(rgb(TEXT_MUTED))
+                                                .child("·"),
+                                        )
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .overflow_hidden()
+                                                .text_ellipsis()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .child(title),
+                                        );
                                 }
 
                                 tip = if bar_width <= 0.0 || center_x - est_w * 0.5 <= 0.0 {

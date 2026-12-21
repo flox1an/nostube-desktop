@@ -175,7 +175,7 @@ impl NosTubeApp {
         let subs = subtitle_urls(&video);
         let has_subs = !subs.is_empty();
         let mut play_urls = video.video_urls.clone();
-        if self.settings.cache_videos {
+        if self.settings.cache_videos && !is_local_video_item(&video) {
             let cache = media_cache::MediaCache::global();
             if let Some(cached_path) = cache.find_cached_video(&video.video_urls) {
                 let local_str = cached_path.to_string_lossy().into_owned();
@@ -253,6 +253,23 @@ impl NosTubeApp {
         }
         self.load_related_for_video(video_id, cx);
         cx.notify();
+    }
+
+    pub(crate) fn open_local_file(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        let lang = self.settings.language;
+        if !path.is_file() {
+            let name = path
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.to_string_lossy().into_owned());
+            self.set_notice(tf(lang, "notice.file_not_found", &[&name]), cx);
+            return;
+        }
+        let item = adhoc_video_from_local_path(&path);
+        let title = truncate_chars(&item.title, 36);
+        let notice = tf(lang, "notice.playing", &[&title]);
+        self.open_video_internal(item, ActiveQueue::GlobalFeed, cx);
+        self.set_notice(notice, cx);
     }
 
     pub(crate) fn open_video(

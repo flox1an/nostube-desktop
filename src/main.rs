@@ -5,6 +5,7 @@ mod community;
 mod community_acceptance_tests;
 mod community_ui;
 mod community_views;
+mod file_associations;
 mod i18n;
 mod icons;
 mod image_cache;
@@ -16,6 +17,7 @@ mod moderation;
 mod mpv_player;
 mod nip46;
 mod nostr_feed;
+mod paths;
 mod profiles;
 mod settings;
 mod settings_ui;
@@ -239,6 +241,7 @@ pub(crate) struct NosTubeApp {
     volume_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     dragging_seek: bool,
     seek_preview_secs: Option<f64>,
+    last_sent_seek_secs: Option<f64>,
     hover_seek_frac: Option<f32>,
     last_drag_seek: Instant,
     dragging_volume: bool,
@@ -246,6 +249,8 @@ pub(crate) struct NosTubeApp {
     pub(crate) settings: AppSettings,
     settings_window: Option<WindowHandle<SettingsWindow>>,
     _open_settings_task: Option<Task<()>>,
+    // Files queued via CLI args or OS open-file events (Finder double-click / "Open With")
+    pending_open_files: Arc<std::sync::Mutex<Vec<std::path::PathBuf>>>,
     // Background task handles
     _feed_task: Option<Task<()>>,
     _load_more_task: Option<Task<()>>,
@@ -265,6 +270,7 @@ impl NosTubeApp {
         runtime: Arc<tokio::runtime::Runtime>,
         player: MpvPlayer,
         settings: AppSettings,
+        pending_open_files: Arc<std::sync::Mutex<Vec<std::path::PathBuf>>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -393,12 +399,14 @@ impl NosTubeApp {
             volume_bounds: Rc::new(Cell::new(None)),
             dragging_seek: false,
             seek_preview_secs: None,
+            last_sent_seek_secs: None,
             hover_seek_frac: None,
             last_drag_seek: Instant::now(),
             dragging_volume: false,
             settings,
             settings_window: None,
             _open_settings_task: None,
+            pending_open_files,
             _feed_task: None,
             _load_more_task: None,
             _image_task: None,
@@ -416,6 +424,15 @@ impl NosTubeApp {
         app.load_moderation_presets(cx);
         app.refresh_feed(cx);
         app.restore_account_session(cx);
+        let initial_files: Vec<std::path::PathBuf> = app
+            .pending_open_files
+            .lock()
+            .ok()
+            .map(|mut q| std::mem::take(&mut *q))
+            .unwrap_or_default();
+        if let Some(last_path) = initial_files.into_iter().last() {
+            app.open_local_file(last_path, cx);
+        }
         app.start_poll_loop(cx);
         app
     }
@@ -487,80 +504,123 @@ fn main() {
     };
     player.set_volume(settings.default_volume);
 
-    application()
+    let pending_open_files: Arc<std::sync::Mutex<Vec<std::path::PathBuf>>> =
+        Arc::new(std::sync::Mutex::new(collect_cli_video_paths()));
+    let pending_for_urls = pending_open_files.clone();
+    let pending_for_app = pending_open_files.clone();
+
+    let app = application()
         .with_assets(icons::EmbeddedAssets)
-        .with_quit_mode(QuitMode::LastWindowClosed)
-        .run(move |cx: &mut App| {
-            cx.on_action(|_: &QuitApp, cx| cx.quit());
-            cx.bind_keys([
-                KeyBinding::new("cmd-,", OpenSettings, None),
-                KeyBinding::new("cmd-.", OpenSettings, None),
-                KeyBinding::new("cmd-w", CloseWindow, None),
-                KeyBinding::new("cmd-q", QuitApp, None),
-                KeyBinding::new("cmd-r", RefreshFeedAction, None),
-                KeyBinding::new("cmd-f", FocusSearchAction, None),
-                KeyBinding::new("cmd-b", ToggleFeedSidebarAction, None),
-                KeyBinding::new("cmd-i", ToggleInfoSidebarAction, None),
-                KeyBinding::new("cmd-g", ToggleBrowseGridAction, None),
-                KeyBinding::new("cmd-ctrl-f", ToggleFullscreenAction, None),
-            ]);
-            cx.set_menus([
-                Menu::new(APP_NAME).items([
-                    MenuItem::action(tr(lang, "menu.account"), OpenAccountAction),
-                    MenuItem::action(tr(lang, "menu.settings"), OpenSettings),
-                    MenuItem::separator(),
-                    MenuItem::os_submenu(tr(lang, "menu.services"), SystemMenuType::Services),
-                    MenuItem::separator(),
-                    MenuItem::action(tr(lang, "menu.quit"), QuitApp),
-                ]),
-                Menu::new(tr(lang, "menu.file")).items([
-                    MenuItem::action(tr(lang, "menu.open_clipboard"), PastePlayAction),
-                    MenuItem::action(tr(lang, "menu.refresh_feed"), RefreshFeedAction),
-                ]),
-                Menu::new(tr(lang, "menu.playback")).items([
-                    MenuItem::action(tr(lang, "menu.play_pause"), TogglePlayPauseAction),
-                    MenuItem::action(tr(lang, "menu.mute_unmute"), ToggleMuteAction),
-                ]),
-                Menu::new(tr(lang, "menu.view")).items([
-                    MenuItem::action(tr(lang, "menu.search"), FocusSearchAction),
-                    MenuItem::separator(),
-                    MenuItem::action(
-                        tr(lang, "menu.toggle_feed_sidebar"),
-                        ToggleFeedSidebarAction,
-                    ),
-                    MenuItem::action(
-                        tr(lang, "menu.toggle_info_sidebar"),
-                        ToggleInfoSidebarAction,
-                    ),
-                    MenuItem::action(tr(lang, "menu.toggle_browse_grid"), ToggleBrowseGridAction),
-                    MenuItem::separator(),
-                    MenuItem::action(tr(lang, "menu.toggle_fullscreen"), ToggleFullscreenAction),
-                ]),
-            ]);
-
-            #[cfg(target_os = "macos")]
-            set_macos_dock_icon();
-
-            let bounds = Bounds::centered(None, size(px(1320.0), px(840.0)), cx);
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some(APP_NAME.into()),
-                    appears_transparent: true,
-                    traffic_light_position: Some(point(px(14.0), px(12.0))),
-                }),
-                focus: true,
-                ..Default::default()
-            };
-
-            let runtime = runtime.clone();
-            cx.open_window(options, move |window, cx| {
-                cx.new(|cx| NosTubeApp::new(runtime, player, settings, window, cx))
+        .with_quit_mode(QuitMode::LastWindowClosed);
+    app.on_open_urls(move |urls| {
+        let paths: Vec<std::path::PathBuf> = urls
+            .into_iter()
+            .filter_map(|raw| {
+                if let Ok(parsed) = url::Url::parse(&raw)
+                    && parsed.scheme() == "file"
+                {
+                    parsed.to_file_path().ok()
+                } else {
+                    let path = std::path::PathBuf::from(raw);
+                    path.is_file().then_some(path)
+                }
             })
-            .detach_and_log_err(cx);
+            .filter(|path| path.is_file() && file_associations::is_video_path(path))
+            .collect();
+        if !paths.is_empty()
+            && let Ok(mut queue) = pending_for_urls.lock()
+        {
+            queue.extend(paths);
+        }
+    });
+    app.run(move |cx: &mut App| {
+        cx.on_action(|_: &QuitApp, cx| cx.quit());
+        cx.bind_keys([
+            KeyBinding::new("cmd-,", OpenSettings, None),
+            KeyBinding::new("cmd-.", OpenSettings, None),
+            KeyBinding::new("cmd-w", CloseWindow, None),
+            KeyBinding::new("cmd-q", QuitApp, None),
+            KeyBinding::new("cmd-r", RefreshFeedAction, None),
+            KeyBinding::new("cmd-f", FocusSearchAction, None),
+            KeyBinding::new("cmd-b", ToggleFeedSidebarAction, None),
+            KeyBinding::new("cmd-i", ToggleInfoSidebarAction, None),
+            KeyBinding::new("cmd-g", ToggleBrowseGridAction, None),
+            KeyBinding::new("cmd-ctrl-f", ToggleFullscreenAction, None),
+        ]);
+        cx.set_menus([
+            Menu::new(APP_NAME).items([
+                MenuItem::action(tr(lang, "menu.account"), OpenAccountAction),
+                MenuItem::action(tr(lang, "menu.settings"), OpenSettings),
+                MenuItem::separator(),
+                MenuItem::os_submenu(tr(lang, "menu.services"), SystemMenuType::Services),
+                MenuItem::separator(),
+                MenuItem::action(tr(lang, "menu.quit"), QuitApp),
+            ]),
+            Menu::new(tr(lang, "menu.file")).items([
+                MenuItem::action(tr(lang, "menu.open_clipboard"), PastePlayAction),
+                MenuItem::action(tr(lang, "menu.refresh_feed"), RefreshFeedAction),
+            ]),
+            Menu::new(tr(lang, "menu.playback")).items([
+                MenuItem::action(tr(lang, "menu.play_pause"), TogglePlayPauseAction),
+                MenuItem::action(tr(lang, "menu.mute_unmute"), ToggleMuteAction),
+            ]),
+            Menu::new(tr(lang, "menu.view")).items([
+                MenuItem::action(tr(lang, "menu.search"), FocusSearchAction),
+                MenuItem::separator(),
+                MenuItem::action(
+                    tr(lang, "menu.toggle_feed_sidebar"),
+                    ToggleFeedSidebarAction,
+                ),
+                MenuItem::action(
+                    tr(lang, "menu.toggle_info_sidebar"),
+                    ToggleInfoSidebarAction,
+                ),
+                MenuItem::action(tr(lang, "menu.toggle_browse_grid"), ToggleBrowseGridAction),
+                MenuItem::separator(),
+                MenuItem::action(tr(lang, "menu.toggle_fullscreen"), ToggleFullscreenAction),
+            ]),
+        ]);
 
-            cx.activate(true);
-        });
+        #[cfg(target_os = "macos")]
+        set_macos_dock_icon();
+
+        let bounds = Bounds::centered(None, size(px(1320.0), px(840.0)), cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                title: Some(APP_NAME.into()),
+                appears_transparent: true,
+                traffic_light_position: Some(point(px(14.0), px(12.0))),
+            }),
+            focus: true,
+            ..Default::default()
+        };
+
+        let runtime = runtime.clone();
+        let pending_for_window = pending_for_app.clone();
+        cx.open_window(options, move |window, cx| {
+            cx.new(|cx| NosTubeApp::new(runtime, player, settings, pending_for_window, window, cx))
+        })
+        .detach_and_log_err(cx);
+
+        cx.activate(true);
+    });
+}
+
+fn collect_cli_video_paths() -> Vec<std::path::PathBuf> {
+    std::env::args_os()
+        .skip(1)
+        .filter_map(|arg| {
+            // macOS LaunchServices passes `-psn_...` when launching GUI apps from Finder.
+            if let Some(s) = arg.to_str()
+                && s.starts_with("-psn_")
+            {
+                return None;
+            }
+            let path = std::path::PathBuf::from(arg);
+            (path.is_file() && file_associations::is_video_path(&path)).then_some(path)
+        })
+        .collect()
 }
 
 #[cfg(target_os = "macos")]

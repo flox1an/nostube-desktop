@@ -33,35 +33,21 @@ The first four live in the data folder, `blossom/` and `external/` in the cache 
 
 | What        | Location                                                              |
 | ----------- | --------------------------------------------------------------------- |
-| Data folder | `~/.config/nostube-native/`                                           |
-| Cache       | `~/.cache/nostube-native/`                                            |
+| Data folder | `$XDG_CONFIG_HOME/nostube-native/` (fallback `~/.config/nostube-native/`) |
+| Cache       | `$XDG_CACHE_HOME/nostube-native/` (fallback `~/.cache/nostube-native/`) |
 | Login       | Secret Service (GNOME Keyring, KWallet), service `be.nostu.native`, account `nip46-session` |
 
-The paths are always below your home folder. The app does not read `XDG_CONFIG_HOME` or `XDG_CACHE_HOME` yet.
+Relative `XDG_*` values are ignored per the XDG Base Directory specification.
 
 ## Windows
 
-::: warning The app does not use the Windows app folders yet
-The app builds its paths from the `HOME` environment variable, which Windows does not set by default. Until this is fixed, where the files end up depends on how you start the app. Windows is [not tested yet](./installation#windows).
-:::
+| What        | Location                                                              |
+| ----------- | --------------------------------------------------------------------- |
+| Data folder | `%APPDATA%\nostube-native\` (fallback `%USERPROFILE%\AppData\Roaming\nostube-native\`) |
+| Cache       | `%LOCALAPPDATA%\nostube-native\Cache\` (fallback `%USERPROFILE%\AppData\Local\nostube-native\Cache\`) |
+| Login       | Windows Credential Manager, service `be.nostu.native`, account `nip46-session` |
 
-If `HOME` is set, for example in Git Bash:
-
-| What        | Location                                 |
-| ----------- | ---------------------------------------- |
-| Data folder | `%HOME%\.config\nostube-native\`         |
-| Cache       | `%HOME%\.cache\nostube-native\`          |
-
-If `HOME` is not set, the files land in the folder the app was started from (the working directory):
-
-| File                                              | Location in the working directory              |
-| ------------------------------------------------- | ---------------------------------------------- |
-| Settings                                          | `.nostube-native-settings.json`                |
-| Watch history                                     | `history.json`                                 |
-| `community_state.json`, `events.sqlite3`          | `.config\nostube-native\`                      |
-| Cache (`blossom\`, `external\`)                   | `.nostube-native-cache\`                       |
-
-The login is stored in the Windows Credential Manager, service `be.nostu.native`, account `nip46-session`.
+Windows is [not tested yet](./installation#windows), but builds are wired up in GitHub Actions (`.github/workflows/build.yml`).
 
 ## Login credentials
 

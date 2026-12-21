@@ -1,0 +1,227 @@
+name: Build
+
+on:
+  push:
+    branches: ['main']
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+  pull_request:
+    branches: ['main']
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux (.deb)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libmpv-dev \
+            libwayland-dev \
+            libx11-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libxcb1-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libfontconfig1-dev \
+            libfreetype-dev \
+            libasound2-dev \
+            libvulkan-dev \
+            libdbus-1-dev \
+            libzstd-dev \
+            libssl-dev
+
+      - name: Build release binary
+        run: cargo build --locked --release
+
+      - name: Package Debian (.deb)
+        run: |
+          VERSION=$(grep -m1 '^version = ' Cargo.toml | sed -E 's/version = "(.*)"/\1/')
+          PKG_DIR="target/debian/nostube_${VERSION}_amd64"
+          rm -rf "$PKG_DIR"
+          mkdir -p \
+            "$PKG_DIR/DEBIAN" \
+            "$PKG_DIR/usr/bin" \
+            "$PKG_DIR/usr/share/applications" \
+            "$PKG_DIR/usr/share/icons/hicolor/512x512/apps"
+
+          install -m 755 target/release/nostube "$PKG_DIR/usr/bin/nostube"
+          install -m 644 assets/icon.png "$PKG_DIR/usr/share/icons/hicolor/512x512/apps/nostube.png"
+
+          cat > "$PKG_DIR/usr/share/applications/be.nostu.native.desktop" <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=nostube
+          Comment=Native desktop client and video player for NosTube
+          Exec=nostube %F
+          Icon=nostube
+          Terminal=false
+          Categories=AudioVideo;Video;Player;
+          MimeType=video/mp4;video/quicktime;video/x-matroska;
+          EOF
+
+          cat > "$PKG_DIR/DEBIAN/control" <<EOF
+          Package: nostube
+          Version: ${VERSION}
+          Section: video
+          Priority: optional
+          Architecture: amd64
+          Depends: libmpv2 | libmpv1, libfontconfig1, libvulkan1, libxkbcommon0, libxkbcommon-x11-0, libdbus-1-3, libsecret-1-0
+          Maintainer: NosTube <noreply@nostu.be>
+          Description: Native desktop client and video player for NosTube
+           A GPUI + libmpv desktop client for NosTube that can also open local
+           MP4, MOV and MKV video files.
+          EOF
+
+          dpkg-deb --build "$PKG_DIR"
+          ls -lh "target/debian/nostube_${VERSION}_amd64.deb"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nostube-linux-deb
+          path: target/debian/*.deb
+
+  windows:
+    name: Windows (.zip)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Download libmpv dev archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $headers = @{ "User-Agent" = "nostube-ci" }
+          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest" -Headers $headers
+          $asset = $release.assets | Where-Object { $_.name -match '^mpv-dev-x86_64-\d+.*\.7z$' -and $_.name -notmatch 'v3' } | Select-Object -First 1
+          if (-not $asset) {
+            throw "Could not find mpv-dev-x86_64 archive in latest release"
+          }
+          Write-Host "Downloading $($asset.name)..."
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile "mpv-dev.7z"
+          New-Item -ItemType Directory -Force -Path "mpv-dev" | Out-Null
+          7z x mpv-dev.7z -ompv-dev -y | Out-Null
+
+          $dll = Get-ChildItem -Path "mpv-dev" -Recurse -Filter "libmpv-2.dll" | Select-Object -First 1
+          if (-not $dll) {
+            throw "libmpv-2.dll not found in archive"
+          }
+          $libDir = Join-Path $PWD "mpv-lib"
+          New-Item -ItemType Directory -Force -Path $libDir | Out-Null
+          Copy-Item $dll.FullName -Destination (Join-Path $libDir "libmpv-2.dll")
+
+          $def = Get-ChildItem -Path "mpv-dev" -Recurse -Filter "mpv.def" | Select-Object -First 1
+          if ($def) {
+            $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+            $libExe = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find "VC\Tools\MSVC\**\bin\Hostx64\x64\lib.exe" | Select-Object -First 1
+            if (-not $libExe) {
+              throw "MSVC lib.exe not found"
+            }
+            & $libExe /def:$($def.FullName) /name:libmpv-2.dll /out:(Join-Path $libDir "mpv.lib") /machine:x64
+          } else {
+            $lib = Get-ChildItem -Path "mpv-dev" -Recurse -Filter "libmpv.dll.a" | Select-Object -First 1
+            if ($lib) {
+              Copy-Item $lib.FullName -Destination (Join-Path $libDir "mpv.lib")
+            } else {
+              throw "Neither mpv.def nor libmpv.dll.a found in archive"
+            }
+          }
+
+          echo "MPV_LIB_DIR=$libDir" >> $env:GITHUB_ENV
+          if ($env:LIB) {
+            echo "LIB=$libDir;$env:LIB" >> $env:GITHUB_ENV
+          } else {
+            echo "LIB=$libDir" >> $env:GITHUB_ENV
+          }
+
+      - name: Build release binary
+        run: cargo build --locked --release
+
+      - name: Package Windows zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $dist = Join-Path $PWD "dist-win"
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+          Copy-Item "target\release\nostube.exe" -Destination $dist
+          Copy-Item (Join-Path $env:MPV_LIB_DIR "libmpv-2.dll") -Destination $dist
+          Compress-Archive -Path "$dist\*" -DestinationPath "nostube-windows-x86_64.zip" -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nostube-windows-zip
+          path: nostube-windows-x86_64.zip
+
+  macos:
+    name: macOS (.dmg)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install system dependencies
+        run: brew install mpv pkg-config
+
+      - name: Build release binary
+        run: cargo build --locked --release
+
+      - name: Bundle app and create DMG
+        run: |
+          VERSION=$(grep -m1 '^version = ' Cargo.toml | sed -E 's/version = "(.*)"/\1/')
+          APP_DIR="target/macos/nostube.app"
+          DMG_STAGE="target/macos/dmg"
+          DMG_PATH="target/macos/nostube_${VERSION}_arm64.dmg"
+
+          rm -rf "$APP_DIR" "$DMG_STAGE" "$DMG_PATH"
+          mkdir -p \
+            "$APP_DIR/Contents/MacOS" \
+            "$APP_DIR/Contents/Resources" \
+            "$DMG_STAGE"
+
+          install -m 755 target/release/nostube "$APP_DIR/Contents/MacOS/nostube"
+          install -m 644 assets/Info.plist "$APP_DIR/Contents/Info.plist"
+          install -m 644 assets/nostube.icns "$APP_DIR/Contents/Resources/nostube.icns"
+
+          # Ad-hoc sign so Gatekeeper treats the bundle structure as consistent locally.
+          codesign --force --deep --sign - "$APP_DIR"
+
+          cp -R "$APP_DIR" "$DMG_STAGE/nostube.app"
+          ln -s /Applications "$DMG_STAGE/Applications"
+
+          hdiutil create \
+            -volname "nostube" \
+            -srcfolder "$DMG_STAGE" \
+            -ov \
+            -format UDZO \
+            "$DMG_PATH"
+          ls -lh "$DMG_PATH"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nostube-macos-dmg
+          path: target/macos/*.dmg

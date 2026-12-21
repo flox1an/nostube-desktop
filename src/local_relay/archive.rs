@@ -31,7 +31,7 @@ impl NosTubeApp {
             return;
         };
         let ticket = self.session_state.current_ticket();
-        let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+        let home = crate::paths::home_dir().unwrap_or_default();
         let prompt = cx.prompt_for_new_path(&home, Some("NosTube Archive"));
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(path))) = prompt.await else {

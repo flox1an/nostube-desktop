@@ -644,3 +644,81 @@ fn rejects_hls_manifest_urls() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn oversized_video_redirects_and_skips_disk_cache() {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+
+    let payload = make_fake_mp4_payload(4096);
+    let path = "/big/video.mp4".to_string();
+    let mut routes = HashMap::new();
+    routes.insert(
+        path.clone(),
+        MockRoute::RangeBytes {
+            data: payload,
+            content_type: "video/mp4",
+        },
+    );
+    let upstream = spawn_mock_server(&rt, routes);
+    let upstream_url = format!("{}{path}", upstream.base_url);
+
+    let root = temp_cache_root("oversized-redirect");
+    let cache = MediaCache::new(root.clone());
+    // Set limit below payload size (4096 bytes) so the proxy bypasses caching.
+    let proxy = VideoProxy::with_options(&rt, cache.clone(), None, 1024).unwrap();
+    let proxy_url = proxy.proxy_url_for(vec![upstream_url.clone()]).unwrap();
+
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+
+    let (status1, loc1, status2, loc2) = rt.block_on(async {
+        let r1 = client
+            .get(&proxy_url)
+            .header(RANGE, "bytes=0-")
+            .send()
+            .await
+            .unwrap();
+        let s1 = r1.status();
+        let l1 = r1
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+
+        // Second request should redirect immediately from cached probe info without re-probing.
+        let r2 = client
+            .get(&proxy_url)
+            .header(RANGE, "bytes=2048-")
+            .send()
+            .await
+            .unwrap();
+        let s2 = r2.status();
+        let l2 = r2
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        (s1, l1, s2, l2)
+    });
+
+    assert_eq!(status1, StatusCode::FOUND);
+    assert_eq!(loc1.as_deref(), Some(upstream_url.as_str()));
+    assert_eq!(status2, StatusCode::FOUND);
+    assert_eq!(loc2.as_deref(), Some(upstream_url.as_str()));
+    // Only the initial 1-byte Range probe hit upstream.
+    assert_eq!(upstream.bytes_served.load(Ordering::Relaxed), 1);
+
+    let target = classify_url(&upstream_url);
+    assert!(cache.find_cached_file(&target).is_none());
+    let dir = cache.fan_out_dir(&target);
+    assert!(!dir.join(format!(".{}.part", target.key())).exists());
+    assert!(!dir.join(format!(".{}.part.json", target.key())).exists());
+
+    let _ = std::fs::remove_dir_all(&root);
+}

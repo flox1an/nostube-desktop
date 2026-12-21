@@ -100,23 +100,9 @@ impl Default for CommunityUiState {
 
 impl CommunityUiState {
     pub(crate) fn state_path() -> PathBuf {
-        let base = std::env::var_os("HOME")
-            .filter(|h| !h.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("."));
-        #[cfg(target_os = "macos")]
-        {
-            base.join("Library")
-                .join("Application Support")
-                .join("nostube-native")
-                .join("community_state.json")
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            base.join(".config")
-                .join("nostube-native")
-                .join("community_state.json")
-        }
+        crate::paths::data_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("community_state.json")
     }
 
     pub fn load() -> Self {

@@ -267,10 +267,16 @@ pub(super) async fn stream_range_with_cache(
 
         match segment {
             Segment::Cached(seg_end) => {
+                if super::debug_seek_enabled() {
+                    eprintln!("[video_proxy:debug] seg Cached {pos}..{seg_end}");
+                }
                 while pos < seg_end {
                     let want = ((seg_end - pos) as usize).min(read_buf.len());
                     part_file.read_exact_at(&mut read_buf[..want], pos)?;
-                    if stream.write_all(&read_buf[..want]).await.is_err() {
+                    if let Err(err) = stream.write_all(&read_buf[..want]).await {
+                        if super::debug_seek_enabled() {
+                            eprintln!("[video_proxy:debug] Cached write err at {pos}: {err}");
+                        }
                         persist_session_sidecar(session);
                         return Ok(false);
                     }
@@ -278,6 +284,9 @@ pub(super) async fn stream_range_with_cache(
                 }
             }
             Segment::Missing(seg_end) => {
+                if super::debug_seek_enabled() {
+                    eprintln!("[video_proxy:debug] seg Missing {pos}..{seg_end}");
+                }
                 let outcome =
                     fetch_and_stream_missing(stream, session, &part_file, pos, seg_end, total_len)
                         .await?;
@@ -363,6 +372,12 @@ async fn fetch_and_stream_missing(
             let valid_200 = status == StatusCode::OK && pos == 0 && seg_end == total_len;
 
             if !valid_206 && !valid_200 {
+                if super::debug_seek_enabled() {
+                    eprintln!(
+                        "[video_proxy:debug] upstream rejected status={status} range={range_val} cr={:?}",
+                        resp.headers().get(CONTENT_RANGE)
+                    );
+                }
                 last_err = Some(anyhow::anyhow!(
                     "unexpected upstream status {status} for {url} ({range_val})"
                 ));
@@ -404,7 +419,12 @@ async fn fetch_and_stream_missing(
                             }
                         };
 
-                        if stream.write_all(slice).await.is_err() {
+                        if let Err(err) = stream.write_all(slice).await {
+                            if super::debug_seek_enabled() {
+                                eprintln!(
+                                    "[video_proxy:debug] Missing client write err at {pos}: {err}"
+                                );
+                            }
                             return Ok(MissingOutcome::ClientDisconnected);
                         }
 

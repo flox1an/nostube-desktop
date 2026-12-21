@@ -131,18 +131,7 @@ impl MediaCache {
     }
 
     pub fn default_root() -> PathBuf {
-        if let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) {
-            let base = PathBuf::from(home);
-            #[cfg(target_os = "macos")]
-            {
-                return base.join("Library").join("Caches").join("nostube-native");
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                return base.join(".cache").join("nostube-native");
-            }
-        }
-        PathBuf::from(".nostube-native-cache")
+        crate::paths::cache_dir().unwrap_or_else(|| PathBuf::from(".nostube-native-cache"))
     }
 
     pub fn root(&self) -> &Path {

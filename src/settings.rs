@@ -73,6 +73,9 @@ pub struct AppSettings {
     pub cache_thumbnails: bool,
     pub cache_videos: bool,
     pub max_cache_size_mb: u64,
+    /// Previous default handler bundle IDs per file extension (e.g. "mp4" -> "com.apple.QuickTimePlayerX"),
+    /// so disabling NosTube as default restores the user's prior choice.
+    pub previous_file_handlers: std::collections::BTreeMap<String, String>,
 }
 
 impl Default for AppSettings {
@@ -93,6 +96,7 @@ impl Default for AppSettings {
             cache_thumbnails: true,
             cache_videos: true,
             max_cache_size_mb: DEFAULT_MAX_CACHE_SIZE_MB,
+            previous_file_handlers: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -131,25 +135,9 @@ impl AppSettings {
     }
 
     pub fn config_path() -> PathBuf {
-        if let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) {
-            let base = PathBuf::from(home);
-            #[cfg(target_os = "macos")]
-            {
-                return base
-                    .join("Library")
-                    .join("Application Support")
-                    .join("nostube-native")
-                    .join("settings.json");
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                return base
-                    .join(".config")
-                    .join("nostube-native")
-                    .join("settings.json");
-            }
-        }
-        PathBuf::from(".nostube-native-settings.json")
+        crate::paths::data_dir()
+            .map(|dir| dir.join("settings.json"))
+            .unwrap_or_else(|| PathBuf::from(".nostube-native-settings.json"))
     }
 
     pub fn load() -> Self {
@@ -416,6 +404,10 @@ mod tests {
             cache_thumbnails: false,
             cache_videos: false,
             max_cache_size_mb: 4096,
+            previous_file_handlers: std::collections::BTreeMap::from([(
+                "mp4".to_string(),
+                "com.apple.QuickTimePlayerX".to_string(),
+            )]),
         };
 
         let json = serde_json::to_string_pretty(&original).expect("serialize");

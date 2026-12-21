@@ -597,6 +597,56 @@ catalogue! {
         "VideoToolbox · auto-copy",
     ),
     "settings.playback.config_file" => ("Konfigurationsdatei", "Configuration file"),
+    "settings.playback.file_assoc_section" => ("DATEIVERKNÜPFUNGEN", "FILE ASSOCIATIONS"),
+    "settings.playback.file_assoc_register_title" => (
+        "Mit Finder verknüpfen („Öffnen mit“)",
+        "Register with Finder (“Open With”)",
+    ),
+    "settings.playback.file_assoc_register_desc" => (
+        "Legt ~/Applications/nostube.app an, damit MP4, MOV und MKV unter „Öffnen mit“ erscheinen. Ändert deinen Standard-Player nicht.",
+        "Creates ~/Applications/nostube.app so MP4, MOV and MKV appear in Finder → Open With. Does not change your default player.",
+    ),
+    "settings.playback.file_assoc_registered_at" => (
+        "Registriert unter {}",
+        "Registered at {}",
+    ),
+    "settings.playback.file_assoc_create_btn" => (
+        "Verknüpfung anlegen",
+        "Create association",
+    ),
+    "settings.playback.file_assoc_remove_btn" => ("Entfernen", "Remove"),
+    "settings.playback.file_assoc_refresh_btn" => ("Aktualisieren", "Refresh"),
+    "settings.playback.file_assoc_default_mp4" => ("Standard für .mp4", "Default for .mp4"),
+    "settings.playback.file_assoc_default_mov" => ("Standard für .mov", "Default for .mov"),
+    "settings.playback.file_assoc_default_mkv" => ("Standard für .mkv", "Default for .mkv"),
+    "settings.playback.file_assoc_default_desc" => (
+        "{} beim Doppelklick direkt mit nostube öffnen.",
+        "Open {} directly with nostube on double-click.",
+    ),
+    "notice.file_not_found" => (
+        "Datei nicht gefunden: {}",
+        "File not found: {}",
+    ),
+    "notice.file_assoc_registered" => (
+        "Verknüpfung angelegt: {}",
+        "Association registered: {}",
+    ),
+    "notice.file_assoc_removed" => (
+        "Dateiverknüpfung entfernt.",
+        "File association removed.",
+    ),
+    "notice.file_assoc_default_set" => (
+        "nostube ist jetzt Standard-Player für {}.",
+        "nostube is now the default player for {}.",
+    ),
+    "notice.file_assoc_default_restored" => (
+        "Vorheriger Standard-Player für {} wiederhergestellt.",
+        "Restored previous default player for {}.",
+    ),
+    "notice.file_assoc_error" => (
+        "Dateiverknüpfung fehlgeschlagen: {}",
+        "File association failed: {}",
+    ),
     "settings.cache.media_cache" => (
         "Speicher (Zwischenspeicher / Cache)",
         "Storage (Local Cache)",

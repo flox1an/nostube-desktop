@@ -178,12 +178,26 @@ impl ControlContext {
             }
             PlayerCommand::SeekAbsolute(secs) => {
                 let target = format!("{:.3}", secs.max(0.0));
-                let _ = run_command(self.mpv, &["seek", &target, "absolute"]);
+                let rc = run_command(self.mpv, &["seek", &target, "absolute"]);
+                if crate::video_proxy::debug_seek_enabled() {
+                    let seekable = get_flag_property(self.mpv, c"seekable");
+                    let partial = get_flag_property(self.mpv, c"partially-seekable");
+                    let pos = get_double_property(self.mpv, c"time-pos");
+                    let dur = get_double_property(self.mpv, c"duration");
+                    let cache_dur = get_double_property(self.mpv, c"demuxer-cache-duration");
+                    eprintln!(
+                        "[mpv:debug] SeekAbsolute({target}) rc={rc} seekable={seekable:?} partial={partial:?} pos={pos:?} dur={dur:?} cache_dur={cache_dur:?}"
+                    );
+                }
                 self.poll_properties();
             }
             PlayerCommand::SeekRelative(delta_secs) => {
                 let target = format!("{delta_secs:.3}");
-                let _ = run_command(self.mpv, &["seek", &target, "relative"]);
+                let rc = run_command(self.mpv, &["seek", &target, "relative"]);
+                if crate::video_proxy::debug_seek_enabled() {
+                    let pos = get_double_property(self.mpv, c"time-pos");
+                    eprintln!("[mpv:debug] SeekRelative({target}) rc={rc} pos={pos:?}");
+                }
                 self.poll_properties();
             }
             PlayerCommand::SeekLiveEdge => {

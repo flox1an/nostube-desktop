@@ -510,6 +510,48 @@ pub(crate) fn extract_nip19_token(input: &str) -> Option<String> {
     None
 }
 
+pub(crate) fn is_local_video_item(video: &VideoItem) -> bool {
+    video.pubkey == "local-file" || video.id.starts_with("file:")
+}
+
+pub(crate) fn adhoc_video_from_local_path(path: &std::path::Path) -> VideoItem {
+    let path_str = path.to_string_lossy().into_owned();
+    let title = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| path_str.clone());
+    let mime_type = crate::file_associations::mime_type_for_path(path).map(str::to_string);
+
+    VideoItem {
+        id: format!("file:{path_str}"),
+        kind: 34235,
+        identifier: None,
+        title,
+        description: path_str.clone(),
+        pubkey: "local-file".to_string(),
+        author_profile: None,
+        author_name: None,
+        thumbnail_url: None,
+        thumbnail_fallbacks: Vec::new(),
+        duration_secs: 0,
+        published_at: 0,
+        video_urls: vec![path_str.clone()],
+        variants: vec![VideoVariant {
+            url: path_str,
+            mime_type,
+            dimensions: None,
+            quality: None,
+            fallback_urls: Vec::new(),
+            is_hls: false,
+        }],
+        text_tracks: Vec::new(),
+        tags: Vec::new(),
+        content_warning: None,
+        alias_ids: Vec::new(),
+    }
+}
+
 pub(crate) fn adhoc_video_from_url(raw_url: String) -> VideoItem {
     let is_hls = raw_url.to_ascii_lowercase().contains(".m3u8");
     let (title, host_name) = if let Ok(parsed) = url::Url::parse(&raw_url) {

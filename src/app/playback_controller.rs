@@ -9,6 +9,17 @@ impl NosTubeApp {
                     this.resolve_profiles(cx);
                     let mut changed = this.poll_images();
 
+                    let pending_files: Vec<std::path::PathBuf> = this
+                        .pending_open_files
+                        .lock()
+                        .ok()
+                        .map(|mut q| std::mem::take(&mut *q))
+                        .unwrap_or_default();
+                    if let Some(last_path) = pending_files.into_iter().last() {
+                        this.open_local_file(last_path, cx);
+                        changed = true;
+                    }
+
                     if this.selected_video.is_some() || this.is_live_mode() {
                         if let Some(frame) = this.player.latest_frame_if_newer(this.last_frame_seq)
                         {
@@ -254,9 +265,12 @@ impl NosTubeApp {
         if self.dragging_seek {
             if event.pressed_button != Some(MouseButton::Left) {
                 if let Some(target) = self.seek_preview_secs.take() {
-                    self.player.seek_absolute(target);
+                    if self.should_send_seek(target) {
+                        self.player.seek_absolute(target);
+                    }
                     self.playback.position = target;
                 }
+                self.last_sent_seek_secs = None;
                 self.dragging_seek = false;
                 changed = true;
             } else if let Some(bounds) = self.progress_bounds.get() {
@@ -267,8 +281,11 @@ impl NosTubeApp {
                     let frac = (rel_x / width).clamp(0.0, 1.0) as f64;
                     let target = frac * duration;
                     self.seek_preview_secs = Some(target);
-                    if self.last_drag_seek.elapsed() >= Duration::from_millis(60) {
+                    if self.last_drag_seek.elapsed() >= Duration::from_millis(60)
+                        && self.should_send_seek(target)
+                    {
                         self.player.seek_absolute(target);
+                        self.last_sent_seek_secs = Some(target);
                         self.last_drag_seek = Instant::now();
                     }
                     changed = true;
@@ -326,6 +343,11 @@ impl NosTubeApp {
         }
     }
 
+    fn should_send_seek(&self, target: f64) -> bool {
+        self.last_sent_seek_secs
+            .map_or(true, |prev| (prev - target).abs() >= 0.25)
+    }
+
     pub(crate) fn handle_mouse_up(
         &mut self,
         _event: &MouseUpEvent,
@@ -336,9 +358,12 @@ impl NosTubeApp {
 
         if self.dragging_seek {
             if let Some(target) = self.seek_preview_secs.take() {
-                self.player.seek_absolute(target);
+                if self.should_send_seek(target) {
+                    self.player.seek_absolute(target);
+                }
                 self.playback.position = target;
             }
+            self.last_sent_seek_secs = None;
             self.dragging_seek = false;
             changed = true;
         }
@@ -614,7 +639,7 @@ impl NosTubeApp {
         let pos = self.playback.position.max(0.0);
         let subs = subtitle_urls(&video);
         let mut play_urls = video.video_urls.clone();
-        if self.settings.cache_videos {
+        if self.settings.cache_videos && !is_local_video_item(&video) {
             let cache = media_cache::MediaCache::global();
             if let Some(cached_path) = cache.find_cached_video(&video.video_urls) {
                 play_urls.insert(0, cached_path.to_string_lossy().into_owned());

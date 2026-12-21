@@ -22,8 +22,8 @@ use tokio::sync::{Mutex as AsyncMutex, watch};
 #[cfg(test)]
 use crate::media_cache::hex_encode;
 use crate::media_cache::{
-    CacheTarget, MediaCache, classify_url, is_cacheable_video_url, normalize_extension, touch_file,
-    video_http_client,
+    CacheTarget, MediaCache, classify_url, format_bytes, is_cacheable_video_url,
+    normalize_extension, touch_file, video_http_client,
 };
 
 #[cfg(test)]
@@ -43,6 +43,14 @@ use sparse_file::SIDECAR_TMP_COUNTER;
 use sparse_file::{PartSidecar, SparseFile, open_or_resume_part_file, write_sidecar_atomic};
 
 const SIDECAR_PERSIST_INTERVAL: u64 = 256 * 1024;
+/// Videos larger than this are streamed directly from upstream via HTTP 302 redirect
+/// instead of being written to the local disk cache.
+pub(crate) const MAX_CACHEABLE_VIDEO_BYTES: u64 = 500 * 1024 * 1024;
+
+pub(crate) fn debug_seek_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("NOSTUBE_DEBUG_SEEK").is_some())
+}
 
 static TOKEN_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -53,6 +61,7 @@ struct ProbeInfo {
     etag: Option<String>,
     last_modified: Option<String>,
     accept_ranges: bool,
+    redirect_url: Option<String>,
 }
 
 struct SessionInner {
@@ -78,6 +87,7 @@ struct ProxySession {
 struct ProxyState {
     relay: Option<crate::local_relay::Endpoint>,
     cache: MediaCache,
+    max_cacheable_bytes: u64,
     sessions_by_token: Mutex<HashMap<String, Arc<ProxySession>>>,
     key_to_token: Mutex<HashMap<String, String>>,
 }
@@ -114,6 +124,15 @@ impl VideoProxy {
         cache: MediaCache,
         store: Option<Arc<crate::local_relay::Store>>,
     ) -> Result<Self> {
+        Self::with_options(runtime, cache, store, MAX_CACHEABLE_VIDEO_BYTES)
+    }
+
+    fn with_options(
+        runtime: &tokio::runtime::Runtime,
+        cache: MediaCache,
+        store: Option<Arc<crate::local_relay::Store>>,
+        max_cacheable_bytes: u64,
+    ) -> Result<Self> {
         let std_listener = std::net::TcpListener::bind("127.0.0.1:0")
             .context("failed to bind loopback video proxy")?;
         std_listener
@@ -132,6 +151,7 @@ impl VideoProxy {
         let state = Arc::new(ProxyState {
             relay: store.map(crate::local_relay::Endpoint::new).transpose()?,
             cache,
+            max_cacheable_bytes,
             sessions_by_token: Mutex::new(HashMap::new()),
             key_to_token: Mutex::new(HashMap::new()),
         });
@@ -410,10 +430,18 @@ async fn handle_connection(mut stream: TcpStream, state: Arc<ProxyState>) -> Res
             continue;
         };
 
+        if debug_seek_enabled() {
+            eprintln!(
+                "[video_proxy:debug] req {} {} range={:?} keep_alive={}",
+                req.method, req.target, req.range_header, req.keep_alive
+            );
+        }
+
         let keep_alive = serve_session_request(
             &mut stream,
             &session,
             &state.cache,
+            state.max_cacheable_bytes,
             is_head,
             req.range_header.as_deref(),
             req.keep_alive,
@@ -442,6 +470,8 @@ enum ReadyState {
         /// Live 200 OK response from probe, if available (avoids a second upstream GET).
         live_response: Option<Response>,
     },
+    /// Video exceeds `max_cacheable_bytes`; redirect client directly to upstream URL.
+    Redirect { location: String },
 }
 
 enum ProbeError {
@@ -452,6 +482,7 @@ enum ProbeError {
 async fn ensure_ready(
     session: &ProxySession,
     cache: &MediaCache,
+    max_cacheable_bytes: u64,
 ) -> std::result::Result<ReadyState, ProbeError> {
     // Fast path without holding probe_lock.
     if let Some(ready) = check_ready_snapshot(session) {
@@ -491,6 +522,7 @@ async fn ensure_ready(
                 etag: None,
                 last_modified: None,
                 accept_ranges: true,
+                redirect_url: None,
             });
             return Ok(ReadyState::Finalized {
                 path: cached_path,
@@ -572,6 +604,29 @@ async fn ensure_ready(
                 continue;
             }
 
+            if total_len > max_cacheable_bytes {
+                eprintln!(
+                    "[video_proxy] bypassing cache for oversized video ({} > {}): {url}",
+                    format_bytes(total_len),
+                    format_bytes(max_cacheable_bytes)
+                );
+                let _ = std::fs::remove_file(&part_path);
+                let _ = std::fs::remove_file(&sidecar_path);
+                let mut inner = session.inner.lock().unwrap_or_else(|e| e.into_inner());
+                inner.active_url_idx = Some(idx);
+                inner.probed = Some(ProbeInfo {
+                    total_len: Some(total_len),
+                    content_type,
+                    etag,
+                    last_modified,
+                    accept_ranges: true,
+                    redirect_url: Some(url.clone()),
+                });
+                return Ok(ReadyState::Redirect {
+                    location: url.clone(),
+                });
+            }
+
             let probe_bytes = match resp.bytes().await {
                 Ok(b) => b,
                 Err(err) => {
@@ -640,6 +695,7 @@ async fn ensure_ready(
                     etag,
                     last_modified,
                     accept_ranges: true,
+                    redirect_url: None,
                 });
                 inner.ranges = ranges;
                 inner.part_file = Some(part_arc);
@@ -660,6 +716,30 @@ async fn ensure_ready(
                 .and_then(|v| v.to_str().ok())
                 .and_then(|s| s.trim().parse::<u64>().ok())
                 .filter(|&n| n > 0);
+            if let Some(total_len) = content_length
+                && total_len > max_cacheable_bytes
+            {
+                eprintln!(
+                    "[video_proxy] bypassing cache for oversized video ({} > {}): {url}",
+                    format_bytes(total_len),
+                    format_bytes(max_cacheable_bytes)
+                );
+                let _ = std::fs::remove_file(&part_path);
+                let _ = std::fs::remove_file(&sidecar_path);
+                let mut inner = session.inner.lock().unwrap_or_else(|e| e.into_inner());
+                inner.active_url_idx = Some(idx);
+                inner.probed = Some(ProbeInfo {
+                    total_len: Some(total_len),
+                    content_type,
+                    etag,
+                    last_modified,
+                    accept_ranges: false,
+                    redirect_url: Some(url.clone()),
+                });
+                return Ok(ReadyState::Redirect {
+                    location: url.clone(),
+                });
+            }
             let probe_ct = content_type
                 .clone()
                 .unwrap_or_else(|| "application/octet-stream".to_string());
@@ -672,6 +752,7 @@ async fn ensure_ready(
                 etag,
                 last_modified,
                 accept_ranges: false,
+                redirect_url: None,
             });
 
             return Ok(ReadyState::NoRange {
@@ -709,6 +790,11 @@ fn check_ready_snapshot(session: &ProxySession) -> Option<ReadyState> {
         });
     }
     if let Some(ref info) = inner.probed {
+        if let Some(ref location) = info.redirect_url {
+            return Some(ReadyState::Redirect {
+                location: location.clone(),
+            });
+        }
         let ct = info
             .content_type
             .clone()
@@ -772,11 +858,12 @@ async fn serve_session_request(
     stream: &mut TcpStream,
     session: &ProxySession,
     cache: &MediaCache,
+    max_cacheable_bytes: u64,
     is_head: bool,
     range_header: Option<&str>,
     keep_alive: bool,
 ) -> Result<bool> {
-    let ready = match ensure_ready(session, cache).await {
+    let ready = match ensure_ready(session, cache, max_cacheable_bytes).await {
         Ok(r) => r,
         Err(ProbeError::NotFound) => {
             write_simple_response(
@@ -842,6 +929,11 @@ async fn serve_session_request(
             else {
                 return Ok(keep_alive);
             };
+            if debug_seek_enabled() {
+                eprintln!(
+                    "[video_proxy:debug] RangeReady start={req_start} end={req_end} total={total_len} partial={is_partial} head={is_head}"
+                );
+            }
             write_video_headers(
                 stream,
                 is_partial,
@@ -869,6 +961,9 @@ async fn serve_session_request(
             content_type,
             live_response,
         } => {
+            if debug_seek_enabled() {
+                eprintln!("[video_proxy:debug] NoRange total={total_len:?} head={is_head}");
+            }
             write_video_headers(
                 stream,
                 false,
@@ -886,6 +981,14 @@ async fn serve_session_request(
             let client_ok =
                 stream_no_range(stream, session, cache, live_response, total_len).await?;
             Ok(keep_alive && client_ok)
+        }
+        ReadyState::Redirect { location } => {
+            if debug_seek_enabled() {
+                eprintln!("[video_proxy:debug] Redirect -> {location}");
+            }
+            write_simple_response(stream, "302 Found", false, &[("Location", location)], b"")
+                .await?;
+            Ok(false)
         }
     }
 }
