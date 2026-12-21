@@ -40,6 +40,20 @@ impl NosTubeApp {
                             }
                         }
 
+                        // GPU frames reach the screen without passing through here; only
+                        // the first one changes the UI (poster and spinner go away).
+                        if !this.has_video_frame
+                            && this.video_canvas_visible()
+                            && this.player.gpu_has_frame()
+                        {
+                            this.has_video_frame = true;
+                            this.video_layer.update(cx, |layer, cx| {
+                                layer.show_gpu_video();
+                                cx.notify();
+                            });
+                            changed = true;
+                        }
+
                         let new_state = this.player.state();
                         if playback_state_changed(&this.playback, &new_state) {
                             this.playback = new_state;
@@ -663,6 +677,7 @@ impl NosTubeApp {
         self.playback.eof = false;
         self.playback.status_text = tr(lang, "player.connecting").to_string();
         self.error_details_open = false;
+        self.clear_video_frame(cx);
         self.player.load_urls(play_urls, subs, pos);
         self.note_user_activity();
         cx.notify();

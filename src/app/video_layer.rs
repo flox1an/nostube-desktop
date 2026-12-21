@@ -12,8 +12,9 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui::{Corners, Entity, Rgba, StyleRefinement, fill};
+use gpui::{Corners, Entity, NativeView, Rgba, StyleRefinement, fill};
 
+use crate::gpu_video::GpuVideo;
 use crate::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -32,14 +33,34 @@ pub(crate) struct VideoLayer {
     viewport: SharedViewport,
     frame: Option<Arc<RenderImage>>,
     stale: Vec<Arc<RenderImage>>,
+    gpu: Option<GpuLayer>,
+}
+
+/// GPU output (see `gpu_video`): the frames live in a native view that fills the window.
+struct GpuLayer {
+    video: Arc<GpuVideo>,
+    view: Option<NativeView>,
+    visible: bool,
 }
 
 impl VideoLayer {
-    pub(crate) fn new(viewport: SharedViewport) -> Self {
+    pub(crate) fn new(viewport: SharedViewport, gpu: Option<Arc<GpuVideo>>) -> Self {
         Self {
             viewport,
             frame: None,
             stale: Vec::new(),
+            gpu: gpu.map(|video| GpuLayer {
+                video,
+                view: None,
+                visible: false,
+            }),
+        }
+    }
+
+    /// Reveals the GPU output once it holds a frame of the current source.
+    pub(crate) fn show_gpu_video(&mut self) {
+        if let Some(gpu) = &mut self.gpu {
+            gpu.visible = true;
         }
     }
 
@@ -53,15 +74,53 @@ impl VideoLayer {
         if let Some(old) = self.frame.take() {
             self.stale.push(old);
         }
+        if let Some(gpu) = &mut self.gpu {
+            gpu.visible = false;
+            gpu.video.clear();
+        }
+    }
+
+    /// The native view, and a canvas that keeps the picture on the viewport. Placing it
+    /// during paint uses the bounds the app published in this frame's prepaint.
+    fn render_gpu(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let gpu = self.gpu.as_mut().filter(|gpu| gpu.visible)?;
+        if gpu.view.is_none() {
+            gpu.view = gpu.video.attach(window, cx);
+        }
+        let view = gpu.view.clone()?;
+        let video = gpu.video.clone();
+        let viewport = self.viewport.clone();
+        Some(
+            div()
+                .size_full()
+                .child(div().absolute().inset_0().child(view))
+                .child(
+                    canvas(
+                        |_, _, _| {},
+                        move |_, _, window, _| {
+                            video.place(viewport.get(), window.viewport_size().height.as_f32());
+                        },
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+                // The app in front handles all mouse input; without this the native view
+                // would swallow moves and clicks wherever the app doesn't block them.
+                .child(div().absolute().inset_0().occlude())
+                .into_any_element(),
+        )
     }
 }
 
 impl Render for VideoLayer {
-    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         super::render_stats::tick("VideoLayer");
         // Release replaced frames from the GPU atlas.
         for old in self.stale.drain(..) {
             let _ = window.drop_image(old);
+        }
+        if let Some(element) = self.render_gpu(window, cx) {
+            return element;
         }
         let viewport = self.viewport.clone();
         let frame = self.frame.clone();
@@ -79,6 +138,7 @@ impl Render for VideoLayer {
             },
         )
         .size_full()
+        .into_any_element()
     }
 }
 
