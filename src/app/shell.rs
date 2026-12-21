@@ -1,6 +1,44 @@
 use crate::*;
 
+const GRID_RESIZE_DEBOUNCE: Duration = Duration::from_millis(120);
+
 impl NosTubeApp {
+    /// Debounces viewport width changes for the thumbnail grid so active drag-resizing
+    /// does not rescale/reflow every thumbnail image on every frame (causing flicker).
+    fn sync_grid_resize_width(&mut self, raw_width: f32, cx: &mut Context<Self>) {
+        match self.settled_grid_width {
+            None => {
+                self.settled_grid_width = Some(raw_width);
+                self.pending_grid_width = None;
+            }
+            Some(settled) if (raw_width - settled).abs() < 1.0 => {
+                if self.pending_grid_width.is_some() {
+                    self.pending_grid_width = None;
+                    self._grid_resize_task = None;
+                }
+            }
+            Some(_) => {
+                if self
+                    .pending_grid_width
+                    .is_some_and(|pending| (raw_width - pending).abs() < 1.0)
+                {
+                    return;
+                }
+                self.pending_grid_width = Some(raw_width);
+                self._grid_resize_task = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(GRID_RESIZE_DEBOUNCE).await;
+                    let _ = this.update(cx, |this, cx| {
+                        if let Some(pending) = this.pending_grid_width.take() {
+                            this.settled_grid_width = Some(pending);
+                            cx.notify();
+                        }
+                        this._grid_resize_task = None;
+                    });
+                }));
+            }
+        }
+    }
+
     /// "Lock player size to video": locks the window to the video's aspect ratio while
     /// the video fills the whole window (player, no sidebars, not fullscreen), and releases
     /// it otherwise. Native calls run in a later tick, outside this render pass.
@@ -152,6 +190,11 @@ impl NosTubeApp {
                 }
             })
             .detach();
+        }
+
+        let raw_viewport_width = window.viewport_size().width.as_f32();
+        if matches!(self.main_view_mode, MainViewMode::BrowseGrid) {
+            self.sync_grid_resize_width(raw_viewport_width, cx);
         }
 
         let main_area: AnyElement = if overlay_cinema {

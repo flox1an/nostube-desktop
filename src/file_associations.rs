@@ -37,6 +37,7 @@ impl VideoFormat {
         }
     }
 
+    #[cfg(any(target_os = "macos", test))]
     pub(crate) fn uti(self) -> &'static str {
         match self {
             Self::Mp4 => "public.mpeg-4",
@@ -122,6 +123,7 @@ impl AssociationStatus {
 }
 
 /// Builds the `Info.plist` XML for the macOS launcher bundle.
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn render_info_plist(version: &str) -> String {
     let mut doc_types = String::new();
     for fmt in VideoFormat::ALL {
