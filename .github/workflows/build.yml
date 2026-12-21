@@ -174,14 +174,14 @@ jobs:
           Copy-Item "LICENSE" -Destination (Join-Path $dist "LICENSE.txt")
           Copy-Item "THIRD_PARTY_NOTICES.txt" -Destination (Join-Path $dist "THIRD_PARTY_NOTICES.txt")
           Copy-Item "assets\icons\LICENSE.md" -Destination (Join-Path $dist "LUCIDE_LICENSE.md")
-          @"
-
-Bundled libmpv-2.dll Build Info
--------------------------------
-Release tag: $($env:MPV_RELEASE_TAG)
-Archive:     $($env:MPV_ASSET_NAME)
-Source URL:  $($env:MPV_ASSET_URL)
-"@ | Add-Content -Path (Join-Path $dist "THIRD_PARTY_NOTICES.txt") -Encoding utf8
+          @(
+            ""
+            "Bundled libmpv-2.dll Build Info"
+            "-------------------------------"
+            "Release tag: $($env:MPV_RELEASE_TAG)"
+            "Archive:     $($env:MPV_ASSET_NAME)"
+            "Source URL:  $($env:MPV_ASSET_URL)"
+          ) | Add-Content -Path (Join-Path $dist "THIRD_PARTY_NOTICES.txt") -Encoding utf8
           Compress-Archive -Path "$dist\*" -DestinationPath "nostube-windows-x86_64.zip" -Force
 
       - uses: actions/upload-artifact@v4
