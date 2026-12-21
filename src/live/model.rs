@@ -219,12 +219,13 @@ pub fn parse_live_stream(event: &Event, now_secs: u64) -> Option<LiveStream> {
             continue;
         }
         for raw_relay in slice.iter().skip(1) {
-            if let Some(relay) = safe_live_relay(raw_relay) {
-                if relay.len() <= MAX_RELAY_LEN && seen_relays.insert(relay.clone()) {
-                    relays.push(relay);
-                    if relays.len() >= MAX_RELAYS {
-                        break;
-                    }
+            if let Some(relay) = safe_live_relay(raw_relay)
+                && relay.len() <= MAX_RELAY_LEN
+                && seen_relays.insert(relay.clone())
+            {
+                relays.push(relay);
+                if relays.len() >= MAX_RELAYS {
+                    break;
                 }
             }
         }

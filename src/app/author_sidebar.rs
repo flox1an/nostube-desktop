@@ -250,41 +250,19 @@ impl NosTubeApp {
                         .when(can_follow, |el| {
                             el.child(
                                 div()
-                                    .id("author-sidebar-follow-btn")
                                     .self_start()
-                                    .px_2p5()
-                                    .py_1()
-                                    .rounded_md()
-                                    .bg(if is_followed {
-                                        rgb(BG_BUTTON)
-                                    } else {
-                                        rgb(ACCENT_VIOLET)
-                                    })
-                                    .hover(|s| {
-                                        if is_followed {
-                                            s.bg(rgb(BG_BUTTON_HOVER))
-                                        } else {
-                                            s.bg(rgb(ACCENT_VIOLET_HOVER))
-                                        }
-                                    })
-                                    .border_1()
-                                    .border_color(if is_followed {
-                                        rgb(BORDER_SUBTLE)
-                                    } else {
-                                        rgb(ACCENT_VIOLET)
-                                    })
-                                    .cursor_pointer()
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.toggle_follow_author(pubkey_for_follow.clone(), cx);
-                                    }))
-                                    .child(if is_followed {
-                                        tr(lang, "subs.following")
-                                    } else {
-                                        tr(lang, "subs.follow")
-                                    }),
+                                    .child(crate::components::subscribe_button(
+                                        "author-sidebar-follow-btn",
+                                        lang,
+                                        is_followed,
+                                        crate::components::SubscribeButtonSize::Compact,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.toggle_follow_author(
+                                                pubkey_for_follow.clone(),
+                                                cx,
+                                            );
+                                        }),
+                                    )),
                             )
                         }),
                 )

@@ -19,3 +19,5 @@ mod shorts;
 mod top_bar;
 mod transport_bar;
 pub(crate) mod video_helpers;
+mod video_rows;
+mod virtual_rows;

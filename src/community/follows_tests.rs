@@ -40,7 +40,7 @@ fn status_variants_are_distinguishable() {
     assert_eq!(unknown.created_at, None);
 
     let empty_ev = signed_event(&owner_keys, KIND_MEDIA_FOLLOW_SET, 100, vec![]);
-    let empty = parse_follow_set_events(&owner, &[empty_ev.clone()]);
+    let empty = parse_follow_set_events(&owner, std::slice::from_ref(&empty_ev));
     assert_eq!(empty.status, FollowsStatus::Empty);
     assert_eq!(empty.raw_event.as_ref().map(|e| e.id), Some(empty_ev.id));
     assert_eq!(empty.created_at, Some(100));
@@ -51,7 +51,7 @@ fn status_variants_are_distinguishable() {
         200,
         vec![p_tag(&target)],
     );
-    let loaded = parse_follow_set_events(&owner, &[loaded_ev.clone()]);
+    let loaded = parse_follow_set_events(&owner, std::slice::from_ref(&loaded_ev));
     assert_eq!(loaded.status, FollowsStatus::Loaded);
     assert_eq!(loaded.raw_event.as_ref().map(|e| e.id), Some(loaded_ev.id));
     assert_eq!(loaded.followed_pubkeys, vec![target.clone()]);
@@ -406,7 +406,7 @@ fn rejected_signature_leaves_snapshot_untouched() {
         300,
         vec![p_tag(&pk_existing)],
     );
-    let snapshot = parse_follow_set_events(&owner, &[ev.clone()]);
+    let snapshot = parse_follow_set_events(&owner, std::slice::from_ref(&ev));
     let _unsigned = build_follow_set_update(&snapshot, FollowChange::Follow(pk_new.clone()))
         .expect("build update");
 

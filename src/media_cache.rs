@@ -253,13 +253,13 @@ impl MediaCache {
             .with_context(|| format!("failed to read image bytes: {url}"))?
             .to_vec();
 
-        if cache_enabled && !bytes.is_empty() {
-            if let Err(err) = self
+        if cache_enabled
+            && !bytes.is_empty()
+            && let Err(err) = self
                 .store_bytes(&target, &bytes, content_type.as_deref(), MediaKind::Image)
                 .await
-            {
-                eprintln!("[media_cache] skipped caching image {url}: {err}");
-            }
+        {
+            eprintln!("[media_cache] skipped caching image {url}: {err}");
         }
 
         Ok(bytes)

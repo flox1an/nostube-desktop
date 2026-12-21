@@ -246,7 +246,7 @@ impl NosTubeApp {
                 }
                 if follows.raw_event.is_some() || app.community.follows.raw_event.is_some() {
                     app.community.follows = follows;
-                    app.community.subscriptions.items.clear();
+                    app.community.subscriptions.items = Default::default();
                     app.community.subscriptions.merge_page(
                         SubscriptionsPageResult {
                             relay_url: "local".into(),

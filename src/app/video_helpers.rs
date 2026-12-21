@@ -434,7 +434,7 @@ pub(crate) fn stream_row_label(video: &VideoItem, url: &str, lang: Language) -> 
         } else if let Some(d) = v.dimensions.as_deref().filter(|s| !s.trim().is_empty()) {
             d.trim().to_string()
         } else if let Some(m) = v.mime_type.as_deref().filter(|s| !s.trim().is_empty()) {
-            m.split('/').last().unwrap_or(m).to_uppercase()
+            m.split('/').next_back().unwrap_or(m).to_uppercase()
         } else {
             tr(lang, "format.mirror").to_string()
         }
@@ -450,7 +450,7 @@ pub(crate) fn stream_row_label(video: &VideoItem, url: &str, lang: Language) -> 
         let host = parsed.host_str().unwrap_or("stream");
         let last_seg = parsed
             .path_segments()
-            .and_then(|segs| segs.filter(|s| !s.is_empty()).last())
+            .and_then(|mut segs| segs.rfind(|s| !s.is_empty()))
             .unwrap_or("");
         if last_seg.is_empty() {
             host.to_string()
@@ -558,7 +558,7 @@ pub(crate) fn adhoc_video_from_url(raw_url: String) -> VideoItem {
         let host = parsed.host_str().map(str::to_string);
         let file = parsed
             .path_segments()
-            .and_then(|segs| segs.filter(|s| !s.is_empty()).last())
+            .and_then(|mut segs| segs.rfind(|s| !s.is_empty()))
             .map(str::to_string)
             .filter(|s| !s.is_empty());
         let title = file

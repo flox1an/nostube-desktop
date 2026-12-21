@@ -96,7 +96,7 @@ impl<K: Clone + Eq + Hash, T: Clone, R> ImageCache<K, T, R> {
 
     /// Takes the pending requests to fetch and marks them as being fetched.
     pub(crate) fn take_requests(&mut self) -> Vec<(K, R)> {
-        let requests: Vec<(K, R)> = self.requested.get_mut().drain(..).collect();
+        let requests: Vec<(K, R)> = std::mem::take(self.requested.get_mut());
         let mut out = Vec::with_capacity(requests.len());
         for (key, source) in requests {
             if self.loaded.contains_key(&key) || !self.in_flight.insert(key.clone()) {

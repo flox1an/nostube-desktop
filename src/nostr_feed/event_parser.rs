@@ -567,10 +567,8 @@ fn parse_imeta_tag(
                     alt = Some(value.to_string());
                 }
             }
-            "x" => {
-                if sha256.is_none() && is_sha256_hex(value) {
-                    sha256 = Some(value.to_ascii_lowercase());
-                }
+            "x" if sha256.is_none() && is_sha256_hex(value) => {
+                sha256 = Some(value.to_ascii_lowercase());
             }
             _ => {}
         }

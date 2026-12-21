@@ -507,29 +507,28 @@ async fn ensure_ready(
     };
 
     // Check if already finalized on disk.
-    if let Some(cached_path) = cache.find_cached_file(&target) {
-        if let Ok(meta) = std::fs::metadata(&cached_path)
-            && meta.len() > 0
-        {
-            touch_file(&cached_path);
-            let ct = content_type_for_path(&cached_path).to_string();
-            let total_len = meta.len();
-            let mut inner = session.inner.lock().unwrap_or_else(|e| e.into_inner());
-            inner.finalized_path = Some(cached_path.clone());
-            inner.probed = Some(ProbeInfo {
-                total_len: Some(total_len),
-                content_type: Some(ct.clone()),
-                etag: None,
-                last_modified: None,
-                accept_ranges: true,
-                redirect_url: None,
-            });
-            return Ok(ReadyState::Finalized {
-                path: cached_path,
-                total_len,
-                content_type: ct,
-            });
-        }
+    if let Some(cached_path) = cache.find_cached_file(&target)
+        && let Ok(meta) = std::fs::metadata(&cached_path)
+        && meta.len() > 0
+    {
+        touch_file(&cached_path);
+        let ct = content_type_for_path(&cached_path).to_string();
+        let total_len = meta.len();
+        let mut inner = session.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.finalized_path = Some(cached_path.clone());
+        inner.probed = Some(ProbeInfo {
+            total_len: Some(total_len),
+            content_type: Some(ct.clone()),
+            etag: None,
+            last_modified: None,
+            accept_ranges: true,
+            redirect_url: None,
+        });
+        return Ok(ReadyState::Finalized {
+            path: cached_path,
+            total_len,
+            content_type: ct,
+        });
     }
 
     let mut saw_attempt = false;

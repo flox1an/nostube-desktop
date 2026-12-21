@@ -128,10 +128,11 @@ pub(super) fn open_or_resume_part_file(
             .iter()
             .all(|&(s, e)| s < e && e <= total_len && e <= part_meta.len());
 
-        if validators_match && ranges_valid {
-            if let Ok(file) = SparseFile::open_read_write(part_path, false) {
-                return (Ok(file), sidecar.ranges);
-            }
+        if validators_match
+            && ranges_valid
+            && let Ok(file) = SparseFile::open_read_write(part_path, false)
+        {
+            return (Ok(file), sidecar.ranges);
         }
     }
 

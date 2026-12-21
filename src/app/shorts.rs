@@ -192,30 +192,20 @@ impl NosTubeApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let lang = self.settings.language;
-        let current_id = self.selected_video.as_ref().map(|v| v.id.as_str());
         let shorts = &self.shorts_videos;
         let available_w = (window.viewport_size().width.as_f32() - 64.0).max(220.0);
-        let cols = (available_w / 200.0).floor().max(2.0) as usize;
+        let cols = if available_w < 334. {
+            1
+        } else {
+            (available_w / 200.).floor().max(2.) as usize
+        };
         let card_width = ((available_w - (cols.saturating_sub(1) as f32 * 14.0)) / cols as f32)
             .clamp(160.0, 240.0);
 
-        let cards: Vec<AnyElement> = shorts
+        let cards: Vec<_> = shorts
             .iter()
-            .filter(|v| !self.is_muted_video(v))
             .enumerate()
-            .map(|(idx, video)| {
-                let is_current = current_id == Some(video.id.as_str());
-                self.render_grid_card(
-                    "shorts-grid-card",
-                    idx,
-                    video,
-                    is_current,
-                    ActiveQueue::ShortsFeed,
-                    true,
-                    card_width,
-                    cx,
-                )
-            })
+            .filter_map(|(i, v)| (!self.is_muted_video(v)).then_some(i))
             .collect();
 
         // Also fills a viewport the first page does not overflow (no scroll event then).
@@ -363,12 +353,15 @@ impl NosTubeApp {
                         .into_any_element()
                 }
             } else {
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(14.0))
-                    .children(cards)
-                    .into_any_element()
+                self.virtual_grid(
+                    cards,
+                    "shorts-grid-card",
+                    ActiveQueue::ShortsFeed,
+                    card_width,
+                    cols,
+                    14.,
+                    cx,
+                )
             })
             .into_any_element()
     }

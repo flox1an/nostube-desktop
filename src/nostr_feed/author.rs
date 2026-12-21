@@ -247,12 +247,12 @@ pub async fn fetch_author_catalog(
                         latest_meta = Some(event);
                     }
                 }
-                KIND_RELAY_LIST => {
-                    if latest_relay_list
-                        .is_none_or(|cur| event.created_at.as_secs() > cur.created_at.as_secs())
-                    {
-                        latest_relay_list = Some(event);
-                    }
+                KIND_RELAY_LIST
+                    if latest_relay_list.is_none_or(|cur| {
+                        event.created_at.as_secs() > cur.created_at.as_secs()
+                    }) =>
+                {
+                    latest_relay_list = Some(event);
                 }
                 _ => {}
             }

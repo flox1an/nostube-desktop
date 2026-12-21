@@ -317,11 +317,11 @@ impl ReportsState {
             return false;
         };
 
-        if processed.is_illegal() {
-            if let Some(target_pubkey) = &processed.pubkey {
-                self.self_reported_illegal_pubkeys
-                    .insert(normalize_pubkey(target_pubkey));
-            }
+        if processed.is_illegal()
+            && let Some(target_pubkey) = &processed.pubkey
+        {
+            self.self_reported_illegal_pubkeys
+                .insert(normalize_pubkey(target_pubkey));
         }
 
         self.seen_event_ids.insert(event_id);
@@ -522,8 +522,10 @@ mod tests {
         assert!(state.is_author_blocked_by_own_illegal_report(&bad_hex));
         assert!(state.is_author_blocked_by_own_illegal_report(&bad_hex.to_ascii_uppercase()));
 
-        let mut policy = ModerationPolicy::default();
-        policy.self_reported_illegal_pubkeys = state.self_reported_illegal_pubkeys();
+        let policy = ModerationPolicy {
+            self_reported_illegal_pubkeys: state.self_reported_illegal_pubkeys(),
+            ..Default::default()
+        };
 
         let input = VideoModerationInput {
             event_id: "vid-other",

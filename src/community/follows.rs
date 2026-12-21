@@ -280,20 +280,17 @@ pub fn build_follow_set_update(
 
     let (unfollow_target, to_add) = match change {
         FollowChange::Follow(raw) => {
-            let pk =
-                normalize_hex_pubkey(&raw).ok_or_else(|| FollowUpdateError::InvalidPubkey(raw))?;
+            let pk = normalize_hex_pubkey(&raw).ok_or(FollowUpdateError::InvalidPubkey(raw))?;
             (None, vec![pk])
         }
         FollowChange::Unfollow(raw) => {
-            let pk =
-                normalize_hex_pubkey(&raw).ok_or_else(|| FollowUpdateError::InvalidPubkey(raw))?;
+            let pk = normalize_hex_pubkey(&raw).ok_or(FollowUpdateError::InvalidPubkey(raw))?;
             (Some(pk), Vec::new())
         }
         FollowChange::FollowBatch(raws) => {
             let mut normalized = Vec::with_capacity(raws.len());
             for raw in raws {
-                let pk = normalize_hex_pubkey(&raw)
-                    .ok_or_else(|| FollowUpdateError::InvalidPubkey(raw))?;
+                let pk = normalize_hex_pubkey(&raw).ok_or(FollowUpdateError::InvalidPubkey(raw))?;
                 normalized.push(pk);
             }
             (None, normalized)
@@ -553,10 +550,10 @@ impl ContactImportPreview {
         let Some(pk) = normalize_hex_pubkey(pubkey) else {
             return;
         };
-        if let Some(candidate) = self.candidates.iter_mut().find(|c| c.pubkey == pk) {
-            if !candidate.already_followed {
-                candidate.selected = selected;
-            }
+        if let Some(candidate) = self.candidates.iter_mut().find(|c| c.pubkey == pk)
+            && !candidate.already_followed
+        {
+            candidate.selected = selected;
         }
     }
 

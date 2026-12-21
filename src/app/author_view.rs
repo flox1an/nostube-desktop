@@ -578,46 +578,18 @@ impl NosTubeApp {
                                         .gap_2()
                                         .flex_shrink_0()
                                         .when(can_follow, |el| {
-                                            el.child(
-                                                div()
-                                                    .id("author-follow-btn")
-                                                    .px_3()
-                                                    .py_2()
-                                                    .rounded_md()
-                                                    .bg(if is_followed {
-                                                        rgb(BG_BUTTON)
-                                                    } else {
-                                                        rgb(ACCENT_VIOLET)
-                                                    })
-                                                    .hover(|s| {
-                                                        if is_followed {
-                                                            s.bg(rgb(BG_BUTTON_HOVER))
-                                                        } else {
-                                                            s.bg(rgb(ACCENT_VIOLET_HOVER))
-                                                        }
-                                                    })
-                                                    .border_1()
-                                                    .border_color(if is_followed {
-                                                        rgb(BORDER_SUBTLE)
-                                                    } else {
-                                                        rgb(ACCENT_VIOLET)
-                                                    })
-                                                    .cursor_pointer()
-                                                    .text_xs()
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(rgb(TEXT_PRIMARY))
-                                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                                        this.toggle_follow_author(
-                                                            pubkey_for_follow.clone(),
-                                                            cx,
-                                                        );
-                                                    }))
-                                                    .child(if is_followed {
-                                                        tr(lang, "subs.following")
-                                                    } else {
-                                                        tr(lang, "subs.follow")
-                                                    }),
-                                            )
+                                            el.child(crate::components::subscribe_button(
+                                                "author-follow-btn",
+                                                lang,
+                                                is_followed,
+                                                crate::components::SubscribeButtonSize::Regular,
+                                                cx.listener(move |this, _, _, cx| {
+                                                    this.toggle_follow_author(
+                                                        pubkey_for_follow.clone(),
+                                                        cx,
+                                                    );
+                                                }),
+                                            ))
                                         })
                                         .child(
                                             div()

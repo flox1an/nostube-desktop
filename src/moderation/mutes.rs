@@ -255,12 +255,12 @@ impl MuteListState {
         let mut muted = HashSet::new();
         for tag in event.tags.iter() {
             let slice = tag.as_slice();
-            if slice.first().map(String::as_str) == Some("p") {
-                if let Some(pk) = slice.get(1) {
-                    let normalized = normalize_pubkey(pk);
-                    if !normalized.is_empty() {
-                        muted.insert(normalized);
-                    }
+            if slice.first().map(String::as_str) == Some("p")
+                && let Some(pk) = slice.get(1)
+            {
+                let normalized = normalize_pubkey(pk);
+                if !normalized.is_empty() {
+                    muted.insert(normalized);
                 }
             }
         }
@@ -304,16 +304,15 @@ impl MuteListState {
         if let Some(event) = &self.raw_event {
             for tag in event.tags.iter() {
                 let raw_tag = tag.as_slice().to_vec();
-                if raw_tag.first().map(String::as_str) == Some("p") {
-                    if let Some(pk) = raw_tag.get(1) {
-                        if normalize_pubkey(pk) == target {
-                            if mute && !target_present {
-                                tags.push(raw_tag);
-                                target_present = true;
-                            }
-                            continue;
-                        }
+                if raw_tag.first().map(String::as_str) == Some("p")
+                    && let Some(pk) = raw_tag.get(1)
+                    && normalize_pubkey(pk) == target
+                {
+                    if mute && !target_present {
+                        tags.push(raw_tag);
+                        target_present = true;
                     }
+                    continue;
                 }
                 tags.push(raw_tag);
             }

@@ -41,18 +41,10 @@ impl NosTubeApp {
                 .items_center()
                 .gap_2()
                 .min_w_0()
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .px_1p5()
-                        .py_0p5()
-                        .rounded_sm()
-                        .bg(rgba(0xef444444))
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(0xfca5a5))
-                        .child(tr(lang, "live.badge")),
-                )
+                .child(crate::components::tag_badge(
+                    crate::components::BadgeTone::Live,
+                    tr(lang, "live.badge"),
+                ))
                 .child(
                     div()
                         .text_xs()
@@ -170,37 +162,16 @@ impl NosTubeApp {
                 .items_center()
                 .flex_shrink_0()
                 .gap_1()
-                .child(
-                    div()
-                        .id("toggle-feed-btn")
-                        .px_2()
-                        .py_1()
-                        .rounded_md()
-                        .bg(if feed_active {
-                            rgba(0x8b5cf624)
-                        } else {
-                            rgba(0x00000000)
-                        })
-                        .hover(|s| {
-                            if feed_active {
-                                s.bg(rgba(0x8b5cf636))
-                            } else {
-                                s.bg(rgba(0xffffff12))
-                            }
-                        })
-                        .cursor_pointer()
-                        .text_sm()
-                        .text_color(if feed_active {
-                            rgb(ACCENT_VIOLET_TEXT)
-                        } else {
-                            rgb(TEXT_SECONDARY)
-                        })
-                        .tooltip(|_, cx| Self::tooltip_view("Sidebar", cx))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.toggle_feed_sidebar(window, cx);
-                        }))
-                        .child(icons::icon(icons::Icon::Menu, 16.0)),
-                )
+                .child(crate::components::icon_toggle_button(
+                    "toggle-feed-btn",
+                    icons::Icon::Menu,
+                    16.0,
+                    feed_active,
+                    Some("Sidebar".into()),
+                    cx.listener(|this, _, window, cx| {
+                        this.toggle_feed_sidebar(window, cx);
+                    }),
+                ))
                 .child({
                     let browse_active = self.is_gallery_mode();
                     let browse_tip: SharedString = if browse_active {
@@ -208,35 +179,16 @@ impl NosTubeApp {
                     } else {
                         tr(lang, "nav.open_gallery").into()
                     };
-                    div()
-                        .id("toggle-grid-btn")
-                        .px_2()
-                        .py_1()
-                        .rounded_md()
-                        .bg(if browse_active {
-                            rgba(0x8b5cf624)
-                        } else {
-                            rgba(0x00000000)
-                        })
-                        .hover(|s| {
-                            if browse_active {
-                                s.bg(rgba(0x8b5cf636))
-                            } else {
-                                s.bg(rgba(0xffffff12))
-                            }
-                        })
-                        .cursor_pointer()
-                        .text_sm()
-                        .text_color(if browse_active {
-                            rgb(ACCENT_VIOLET_TEXT)
-                        } else {
-                            rgb(TEXT_SECONDARY)
-                        })
-                        .tooltip(move |_, cx| Self::tooltip_view(browse_tip.clone(), cx))
-                        .on_click(cx.listener(|this, _, window, cx| {
+                    crate::components::icon_toggle_button(
+                        "toggle-grid-btn",
+                        icons::Icon::LayoutGrid,
+                        16.0,
+                        browse_active,
+                        Some(browse_tip),
+                        cx.listener(|this, _, window, cx| {
                             this.toggle_browse_grid(window, cx);
-                        }))
-                        .child(icons::icon(icons::Icon::LayoutGrid, 16.0))
+                        }),
+                    )
                 })
                 .when_some(self.nav_back_label(), |el, label| {
                     el.child(
@@ -404,116 +356,51 @@ impl NosTubeApp {
                             }))
                             .into_any_element()
                     } else {
-                        let hist_tip: SharedString = tr(lang, "profile.history").into();
                         div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .id("guest-history-btn")
-                                    .px_2()
-                                    .py_1()
-                                    .rounded_md()
-                                    .hover(|s| s.bg(rgba(0xffffff12)))
-                                    .cursor_pointer()
-                                    .text_xs()
-                                    .text_color(rgb(TEXT_SECONDARY))
-                                    .tooltip(move |_, cx| Self::tooltip_view(hist_tip.clone(), cx))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.push_nav_snapshot();
-                                        this.open_history_view(cx);
-                                    }))
-                                    .child(tr(lang, "profile.history")),
-                            )
-                            .child(
-                                div()
-                                    .id("signin-btn")
-                                    .px_2()
-                                    .py_1()
-                                    .rounded_md()
-                                    .bg(rgba(0x8b5cf624))
-                                    .hover(|s| s.bg(rgba(0x8b5cf636)))
-                                    .border_1()
-                                    .border_color(rgba(0x8b5cf655))
-                                    .cursor_pointer()
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(ACCENT_VIOLET_TEXT))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.open_account_panel(window, cx);
-                                    }))
-                                    .child(tr(lang, "topbar.sign_in")),
-                            )
+                            .id("signin-btn")
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .bg(rgba(0x8b5cf624))
+                            .hover(|s| s.bg(rgba(0x8b5cf636)))
+                            .border_1()
+                            .border_color(rgba(0x8b5cf655))
+                            .cursor_pointer()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(ACCENT_VIOLET_TEXT))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_account_panel(window, cx);
+                            }))
+                            .child(tr(lang, "topbar.sign_in"))
                             .into_any_element()
                     }
                 })
                 .when(is_live, |el| {
                     let chat_tip: SharedString = tr(lang, "live.chat_title").into();
-                    el.child(
-                        div()
-                            .id("toggle-chat-btn")
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .bg(if chat_active {
-                                rgba(0x8b5cf624)
-                            } else {
-                                rgba(0x00000000)
-                            })
-                            .hover(|s| {
-                                if chat_active {
-                                    s.bg(rgba(0x8b5cf636))
-                                } else {
-                                    s.bg(rgba(0xffffff12))
-                                }
-                            })
-                            .cursor_pointer()
-                            .text_sm()
-                            .text_color(if chat_active {
-                                rgb(ACCENT_VIOLET_TEXT)
-                            } else {
-                                rgb(TEXT_SECONDARY)
-                            })
-                            .tooltip(move |_, cx| Self::tooltip_view(chat_tip.clone(), cx))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.toggle_chat_sidebar(window, cx);
-                            }))
-                            .child(icons::icon(icons::Icon::MessageCircle, 16.0)),
-                    )
+                    el.child(crate::components::icon_toggle_button(
+                        "toggle-chat-btn",
+                        icons::Icon::MessageCircle,
+                        16.0,
+                        chat_active,
+                        Some(chat_tip),
+                        cx.listener(|this, _, window, cx| {
+                            this.toggle_chat_sidebar(window, cx);
+                        }),
+                    ))
                 })
                 .child({
                     let info_tip: SharedString = tr(lang, "info.title_video").into();
-                    div()
-                        .id("toggle-info-btn")
-                        .px_2()
-                        .py_1()
-                        .rounded_md()
-                        .bg(if info_active {
-                            rgba(0x8b5cf624)
-                        } else {
-                            rgba(0x00000000)
-                        })
-                        .hover(|s| {
-                            if info_active {
-                                s.bg(rgba(0x8b5cf636))
-                            } else {
-                                s.bg(rgba(0xffffff12))
-                            }
-                        })
-                        .cursor_pointer()
-                        .text_sm()
-                        .text_color(if info_active {
-                            rgb(ACCENT_VIOLET_TEXT)
-                        } else {
-                            rgb(TEXT_SECONDARY)
-                        })
-                        .tooltip(move |_, cx| Self::tooltip_view(info_tip.clone(), cx))
-                        .on_click(cx.listener(|this, _, window, cx| {
+                    crate::components::icon_toggle_button(
+                        "toggle-info-btn",
+                        icons::Icon::Info,
+                        16.0,
+                        info_active,
+                        Some(info_tip),
+                        cx.listener(|this, _, window, cx| {
                             this.toggle_info_sidebar(window, cx);
-                        }))
-                        .child(icons::icon(icons::Icon::Info, 16.0))
+                        }),
+                    )
                 }),
         )
         .into_any_element()

@@ -18,7 +18,7 @@ fn normalize_and_orient_rotation_angles() {
 fn rotate_bgra_rotates_pixels_clockwise() {
     // 3x2 image with unique pixel tags 1..=6.
     let src: Vec<u8> = (1u8..=6).flat_map(|v| [v, v * 10, 0, 255]).collect();
-    let px_tags = |buf: &[u8]| -> Vec<u8> { buf.chunks_exact(4).map(|p| p[0]).collect() };
+    let px_tags = |buf: &[u8]| -> Vec<u8> { buf.as_chunks::<4>().0.iter().map(|p| p[0]).collect() };
 
     let (r0, w0, h0) = rotate_bgra(src.clone(), 3, 2, 0);
     assert_eq!((w0, h0), (3, 2));
@@ -176,4 +176,25 @@ fn lock_unpoisoned_normal_and_poisoned_mutex() {
     *recovered = 99;
     drop(recovered);
     assert_eq!(*lock_unpoisoned(&m), 99);
+}
+
+#[test]
+fn latest_frame_is_moved_once_and_skips_superseded_images() {
+    let slot = FrameSlot::default();
+    let frame = |value| VideoFrame {
+        width: 1,
+        height: 1,
+        bgra: vec![value; 4],
+    };
+    assert!(slot.take().is_none());
+    slot.publish(frame(1));
+    let latest = frame(2);
+    let allocation = latest.bgra.as_ptr();
+    slot.publish(latest);
+    let received = slot.take().unwrap();
+    assert_eq!(received.bgra.as_ptr(), allocation);
+    assert_eq!(received.bgra, [2; 4]);
+    assert!(slot.take().is_none());
+    slot.publish(frame(3));
+    assert_eq!(slot.take().unwrap().bgra, [3; 4]);
 }

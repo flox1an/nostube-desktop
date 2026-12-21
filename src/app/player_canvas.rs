@@ -215,7 +215,7 @@ impl NosTubeApp {
             tr(lang, "player.buffering").into()
         };
         let error_message = state.status_text.clone();
-        let has_next = !self.active_queue_videos().is_empty();
+        let has_next = has_error && self.active_queue_videos().next().is_some();
 
         div()
             .id("video-viewport")

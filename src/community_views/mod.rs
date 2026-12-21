@@ -572,6 +572,19 @@ impl NosTubeApp {
                                 this.open_library_view(cx);
                             }
                         })),
+                    )
+                    .child(
+                        make_tab(
+                            "nav-tab-history",
+                            tr(lang, "history.title").to_string(),
+                            matches!(self.main_view_mode, MainViewMode::History),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if !matches!(this.main_view_mode, MainViewMode::History) {
+                                this.push_nav_snapshot();
+                                this.open_history_view(cx);
+                            }
+                        })),
                     ),
             )
             .child(

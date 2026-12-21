@@ -48,7 +48,7 @@ impl NosTubeApp {
         self.author_loading = true;
         self.author_error = None;
         self.active_playlist = None;
-        self.playlist_videos.clear();
+        self.playlist_videos = Arc::default();
         self.playlist_error = None;
         cx.notify();
 
@@ -106,7 +106,7 @@ impl NosTubeApp {
             .unwrap_or_default();
 
         self.active_playlist = Some(playlist.clone());
-        self.playlist_videos.clear();
+        self.playlist_videos = Arc::default();
         self.playlist_loading = true;
         self.playlist_error = None;
         self.sidebar_mode = SidebarMode::PlaylistQueue;
@@ -136,7 +136,7 @@ impl NosTubeApp {
                 match result {
                     Ok(videos) => {
                         this.remember_video_profiles(&videos);
-                        this.playlist_videos = videos;
+                        this.playlist_videos = videos.into();
                         this.playlist_error = None;
                     }
                     Err(err) => {
@@ -160,7 +160,6 @@ impl NosTubeApp {
         if let Some(old_frame) = self.current_frame.take() {
             self.stale_frames.push(old_frame);
         }
-        self.last_frame_seq = 0;
         self.eof_advanced = false;
         self.last_video_load = Instant::now();
         self.community.live_playback.return_to_video_mode();
@@ -290,32 +289,31 @@ impl NosTubeApp {
         self.focus_handle.focus(window, cx);
     }
 
-    pub(crate) fn active_queue_videos(&self) -> Vec<VideoItem> {
-        // Next/previous skips muted authors, like the lists they come from.
-        let unmuted = |videos: &[VideoItem]| -> Vec<VideoItem> {
-            videos
-                .iter()
-                .filter(|v| !self.is_muted_video(v))
-                .cloned()
-                .collect()
+    pub(crate) fn active_queue_videos(&self) -> impl Iterator<Item = &VideoItem> {
+        // Explicit playlists and history keep their order and membership.
+        let (videos, filter_muted): (&[VideoItem], bool) = match &self.active_queue {
+            ActiveQueue::GlobalFeed => (&self.videos, true),
+            ActiveQueue::ShortsFeed => (&self.shorts_videos, true),
+            ActiveQueue::AuthorVideos => (
+                self.author_catalog
+                    .as_ref()
+                    .map_or(&[], |c| c.videos.as_slice()),
+                false,
+            ),
+            ActiveQueue::AuthorShorts => (
+                self.author_catalog
+                    .as_ref()
+                    .map_or(&[], |c| c.shorts.as_slice()),
+                false,
+            ),
+            ActiveQueue::Playlist { videos, .. } | ActiveQueue::History { videos } => {
+                (videos, false)
+            }
+            ActiveQueue::Related { videos } => (videos, true),
         };
-        match &self.active_queue {
-            ActiveQueue::GlobalFeed => unmuted(&self.videos),
-            ActiveQueue::ShortsFeed => unmuted(&self.shorts_videos),
-            ActiveQueue::AuthorVideos => self
-                .author_catalog
-                .as_ref()
-                .map(|c| c.videos.clone())
-                .unwrap_or_default(),
-            ActiveQueue::AuthorShorts => self
-                .author_catalog
-                .as_ref()
-                .map(|c| c.shorts.clone())
-                .unwrap_or_default(),
-            ActiveQueue::Playlist { videos, .. } => videos.clone(),
-            ActiveQueue::Related { videos } => unmuted(videos),
-            ActiveQueue::History { videos } => videos.clone(),
-        }
+        videos
+            .iter()
+            .filter(move |v| !filter_muted || !self.is_muted_video(v))
     }
 
     pub(crate) fn short_adjacent_video(
@@ -324,10 +322,9 @@ impl NosTubeApp {
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
-        let queue_videos: Vec<VideoItem> = self
+        let queue_videos: Vec<_> = self
             .active_queue_videos()
-            .into_iter()
-            .filter(is_short_video)
+            .filter(|v| is_short_video(v))
             .collect();
         if queue_videos.is_empty() {
             return;
@@ -347,13 +344,13 @@ impl NosTubeApp {
             queue_videos.len() - 1
         };
 
+        let next_video = queue_videos[next_idx].clone();
         // Keep swiping endless: fetch the next Shorts page a few items before the end.
         if matches!(self.active_queue, ActiveQueue::ShortsFeed)
             && queue_videos.len() - next_idx <= 3
         {
             self.load_more_shorts(cx);
         }
-        let next_video = queue_videos[next_idx].clone();
         let queue = self.active_queue.clone();
         if let Some(win) = window {
             self.open_video(next_video, queue, win, cx);
@@ -364,13 +361,9 @@ impl NosTubeApp {
 
     pub(crate) fn short_queue_position(&self) -> Option<(usize, usize)> {
         let current = self.selected_video.as_ref()?;
-        let shorts: Vec<VideoItem> = self
-            .active_queue_videos()
-            .into_iter()
-            .filter(is_short_video)
-            .collect();
-        let pos = shorts.iter().position(|v| v.id == current.id)?;
-        Some((pos + 1, shorts.len()))
+        let mut shorts = self.active_queue_videos().filter(|v| is_short_video(v));
+        let position = shorts.position(|v| v.id == current.id)? + 1;
+        Some((position, position + shorts.count()))
     }
 
     pub(crate) fn playlist_progress_badge(&self) -> Option<String> {
@@ -397,7 +390,7 @@ impl NosTubeApp {
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
-        let queue_videos = self.active_queue_videos();
+        let queue_videos: Vec<_> = self.active_queue_videos().collect();
         if queue_videos.is_empty() {
             return;
         }
@@ -416,13 +409,13 @@ impl NosTubeApp {
             queue_videos.len() - 1
         };
 
+        let next_video = queue_videos[next_idx].clone();
         // Keep swiping endless: fetch the next Shorts page a few items before the end.
         if matches!(self.active_queue, ActiveQueue::ShortsFeed)
             && queue_videos.len() - next_idx <= 3
         {
             self.load_more_shorts(cx);
         }
-        let next_video = queue_videos[next_idx].clone();
         let queue = self.active_queue.clone();
         if let Some(win) = window {
             self.open_video(next_video, queue, win, cx);
@@ -521,14 +514,13 @@ impl NosTubeApp {
         use nostr_sdk::prelude::{
             Coordinate, EventId, Kind, Nip19Coordinate, Nip19Event, PublicKey,
         };
-        if video.kind == 34235 || video.kind == 34236 {
-            if let Some(d) = video.identifier.as_deref().filter(|s| !s.is_empty())
-                && let Ok(pk) = PublicKey::from_hex(&video.pubkey)
-            {
-                let coord = Coordinate::new(Kind::from_u16(video.kind), pk).identifier(d);
-                if let Ok(bech) = Nip19Coordinate::new(coord, Vec::new()).to_bech32() {
-                    return bech;
-                }
+        if (video.kind == 34235 || video.kind == 34236)
+            && let Some(d) = video.identifier.as_deref().filter(|s| !s.is_empty())
+            && let Ok(pk) = PublicKey::from_hex(&video.pubkey)
+        {
+            let coord = Coordinate::new(Kind::from_u16(video.kind), pk).identifier(d);
+            if let Ok(bech) = Nip19Coordinate::new(coord, Vec::new()).to_bech32() {
+                return bech;
             }
         }
         if let Ok(eid) = EventId::from_hex(&video.id)

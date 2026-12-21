@@ -243,10 +243,10 @@ pub fn collect_authorized_deletions(events: &[Event]) -> HashSet<String> {
             if target_id.is_empty() {
                 continue;
             }
-            if let Some(target_author) = comment_authors.get(&target_id) {
-                if target_author == &deletion_author {
-                    deleted.insert(target_id);
-                }
+            if let Some(target_author) = comment_authors.get(&target_id)
+                && target_author == &deletion_author
+            {
+                deleted.insert(target_id);
             }
         }
     }
@@ -466,12 +466,12 @@ fn mark_subtree_visited(
 ) {
     let mut stack = vec![start_id.to_string()];
     while let Some(current) = stack.pop() {
-        if visited.insert(current.clone()) {
-            if let Some(kids) = children.get(&current) {
-                for kid in kids {
-                    if !visited.contains(kid) {
-                        stack.push(kid.clone());
-                    }
+        if visited.insert(current.clone())
+            && let Some(kids) = children.get(&current)
+        {
+            for kid in kids {
+                if !visited.contains(kid) {
+                    stack.push(kid.clone());
                 }
             }
         }

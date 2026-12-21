@@ -81,10 +81,10 @@ impl ModerationPolicy {
         if set_contains_normalized(&self.self_reported_illegal_pubkeys, &normalized) {
             return Some("Author reported as illegal");
         }
-        if let Some(preset) = &self.preset {
-            if set_contains_normalized(&preset.blocked_pubkeys, &normalized) {
-                return Some("Author blocked by moderation preset");
-            }
+        if let Some(preset) = &self.preset
+            && set_contains_normalized(&preset.blocked_pubkeys, &normalized)
+        {
+            return Some("Author blocked by moderation preset");
         }
         None
     }
@@ -149,12 +149,11 @@ impl ModerationPolicy {
             if DEFAULT_NSFW_TAGS.contains(&tag.as_str()) {
                 return Some(format!("NSFW tag: {tag}"));
             }
-            if let Some(preset) = &self.preset {
-                if preset.nsfw_tags.contains(&tag)
-                    || preset.nsfw_tags.iter().any(|t| normalize_tag(t) == tag)
-                {
-                    return Some(format!("NSFW tag: {tag}"));
-                }
+            if let Some(preset) = &self.preset
+                && (preset.nsfw_tags.contains(&tag)
+                    || preset.nsfw_tags.iter().any(|t| normalize_tag(t) == tag))
+            {
+                return Some(format!("NSFW tag: {tag}"));
             }
         }
 

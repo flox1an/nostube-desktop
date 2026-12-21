@@ -21,17 +21,14 @@ impl NosTubeApp {
                     }
 
                     if this.selected_video.is_some() || this.is_live_mode() {
-                        if let Some(frame) = this.player.latest_frame_if_newer(this.last_frame_seq)
-                        {
-                            this.last_frame_seq = frame.seq;
-                            if let Some(new_img) =
+                        if let Some(frame) = this.player.take_latest_frame()
+                            && let Some(new_img) =
                                 bgra_to_render_image(frame.width, frame.height, frame.bgra)
-                            {
-                                if let Some(old) = this.current_frame.replace(new_img) {
-                                    this.stale_frames.push(old);
-                                }
-                                changed = true;
+                        {
+                            if let Some(old) = this.current_frame.replace(new_img) {
+                                this.stale_frames.push(old);
                             }
+                            changed = true;
                         }
 
                         let new_state = this.player.state();
@@ -61,7 +58,7 @@ impl NosTubeApp {
                                     .find(|entry| entry.video.id == video.id)
                                     .map(|entry| entry.position);
                                 let moved = stored_position
-                                    .map_or(true, |prev| (prev - position).abs() >= 0.75);
+                                    .is_none_or(|prev| (prev - position).abs() >= 0.75);
                                 if position.is_finite()
                                     && position >= 0.0
                                     && (moved || this.playback.eof)
@@ -345,7 +342,7 @@ impl NosTubeApp {
 
     fn should_send_seek(&self, target: f64) -> bool {
         self.last_sent_seek_secs
-            .map_or(true, |prev| (prev - target).abs() >= 0.25)
+            .is_none_or(|prev| (prev - target).abs() >= 0.25)
     }
 
     pub(crate) fn handle_mouse_up(
@@ -412,7 +409,7 @@ impl NosTubeApp {
     }
 
     pub(crate) fn open_settings(&mut self, cx: &mut Context<Self>) {
-        if let Some(handle) = self.settings_window.clone() {
+        if let Some(handle) = self.settings_window {
             if handle
                 .update(cx, |_, window, cx| {
                     window.activate_window();

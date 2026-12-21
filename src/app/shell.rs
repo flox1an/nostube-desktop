@@ -453,8 +453,16 @@ impl NosTubeApp {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
+                    let mut changed = false;
                     if this.search_focused {
                         this.search_focused = false;
+                        changed = true;
+                    }
+                    if this.subtitle_menu_open {
+                        this.subtitle_menu_open = false;
+                        changed = true;
+                    }
+                    if changed {
                         cx.notify();
                     }
                 }),

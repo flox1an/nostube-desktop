@@ -1,3 +1,5 @@
+mod subtitles;
+
 use crate::*;
 
 fn playback_session_active(
@@ -262,7 +264,7 @@ impl NosTubeApp {
                                         .as_deref()
                                         .map(|t| t.chars().count() + 3)
                                         .unwrap_or(0);
-                                let max_tip_w = bar_width.max(140.0).min(300.0);
+                                let max_tip_w = bar_width.clamp(140.0, 300.0);
                                 let est_w = (text_chars as f32 * 6.5 + 18.0).min(max_tip_w);
                                 let center_x = frac * bar_width;
 
@@ -641,50 +643,7 @@ impl NosTubeApp {
                                 }))
                                 .child(speed_label),
                         )
-                        .child(
-                            div()
-                                .id("cc-btn")
-                                .px_2()
-                                .py_1()
-                                .rounded_md()
-                                .bg(if state.has_subtitles && state.sub_visible {
-                                    rgba(0x8b5cf628)
-                                } else {
-                                    rgb(BG_BUTTON)
-                                })
-                                .hover(|s| {
-                                    if state.has_subtitles {
-                                        s.bg(rgb(BG_BUTTON_HOVER))
-                                    } else {
-                                        s
-                                    }
-                                })
-                                .border_1()
-                                .border_color(if state.has_subtitles && state.sub_visible {
-                                    rgba(0x8b5cf666)
-                                } else {
-                                    rgb(BORDER_SUBTLE)
-                                })
-                                .cursor_pointer()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(if !state.has_subtitles {
-                                    rgb(TEXT_MUTED)
-                                } else if state.sub_visible {
-                                    rgb(ACCENT_VIOLET_TEXT)
-                                } else {
-                                    rgb(TEXT_SECONDARY)
-                                })
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    if this.playback.has_subtitles {
-                                        this.player.toggle_subtitles();
-                                        this.playback.sub_visible = !this.playback.sub_visible;
-                                        this.note_user_activity();
-                                        cx.notify();
-                                    }
-                                }))
-                                .child(tr(lang, "transport.cc")),
-                        )
+                        .when_some(self.render_subtitle_picker(cx), |el, picker| el.child(picker))
                         .when(matches!(self.main_view_mode, MainViewMode::Player), |el| {
                             el.when_some(
                                 self.render_player_quick_actions(false, cx),

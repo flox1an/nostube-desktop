@@ -473,40 +473,12 @@ impl NosTubeApp {
                 )
                 .into_any_element()
         } else {
-            let current_id = self.selected_video.as_ref().map(|v| v.id.as_str());
-            let mut video_cards = Vec::new();
-            let mut short_cards = Vec::new();
-            for (idx, video) in self
+            let (short_cards, video_cards): (Vec<_>, Vec<_>) = self
                 .videos
                 .iter()
-                .filter(|v| !self.is_muted_video(v))
                 .enumerate()
-            {
-                let is_current = current_id == Some(video.id.as_str());
-                if is_portrait_video(video) {
-                    short_cards.push(self.render_grid_card(
-                        "grid-short",
-                        idx,
-                        video,
-                        is_current,
-                        ActiveQueue::GlobalFeed,
-                        true,
-                        short_width,
-                        cx,
-                    ));
-                } else {
-                    video_cards.push(self.render_grid_card(
-                        "grid-video",
-                        idx,
-                        video,
-                        is_current,
-                        ActiveQueue::GlobalFeed,
-                        true,
-                        video_width,
-                        cx,
-                    ));
-                }
-            }
+                .filter_map(|(i, v)| (!self.is_muted_video(v)).then_some(i))
+                .partition(|&i| is_portrait_video(&self.videos[i]));
             let both_sections = !video_cards.is_empty() && !short_cards.is_empty();
             let footer = self.render_feed_pagination_footer("grid-load-more", cx);
             let section_header = |label: &str, count: usize| {
@@ -536,15 +508,15 @@ impl NosTubeApp {
                                     video_cards.len(),
                                 ))
                             })
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .items_start()
-                                    .gap_4()
-                                    .w_full()
-                                    .children(video_cards),
-                            ),
+                            .child(self.virtual_grid(
+                                video_cards,
+                                "grid-video",
+                                ActiveQueue::GlobalFeed,
+                                video_width,
+                                video_cols,
+                                16.,
+                                cx,
+                            )),
                     )
                 })
                 .when(!short_cards.is_empty(), |el| {
@@ -560,15 +532,15 @@ impl NosTubeApp {
                                     short_cards.len(),
                                 ))
                             })
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .items_start()
-                                    .gap_4()
-                                    .w_full()
-                                    .children(short_cards),
-                            ),
+                            .child(self.virtual_grid(
+                                short_cards,
+                                "grid-short",
+                                ActiveQueue::GlobalFeed,
+                                short_width,
+                                short_cols,
+                                16.,
+                                cx,
+                            )),
                     )
                 })
                 .when_some(footer, |el, f| el.child(f))
@@ -629,10 +601,10 @@ impl NosTubeApp {
 }
 
 /// Filters out muted videos before splitting subscription rows into landscape/portrait previews.
-pub(crate) fn filter_unmuted_videos<'a>(
-    items: &'a [VideoItem],
+pub(crate) fn filter_unmuted_videos(
+    items: &[VideoItem],
     is_muted: impl Fn(&VideoItem) -> bool,
-) -> Vec<&'a VideoItem> {
+) -> Vec<&VideoItem> {
     items.iter().filter(|v| !is_muted(v)).collect()
 }
 
@@ -712,7 +684,7 @@ mod tests {
 
     #[test]
     fn diverse_preview_picks_newest_per_channel_then_fills_in_feed_order() {
-        let data = vec![
+        let data = [
             video("A1", "pk_a", Some("Alice"), 34235),
             video("A2", "pk_a", Some("Alice"), 34235),
             video("A3", "pk_a", Some("Alice"), 34235),
@@ -727,7 +699,7 @@ mod tests {
 
     #[test]
     fn diverse_preview_uses_all_available_slots_for_single_channel() {
-        let data = vec![
+        let data = [
             video("A1", "pk_a", Some("Alice"), 34235),
             video("A2", "pk_a", Some("Alice"), 34235),
             video("A3", "pk_a", Some("Alice"), 34235),
@@ -742,7 +714,7 @@ mod tests {
 
     #[test]
     fn diverse_preview_treats_same_display_name_with_different_pubkeys_as_distinct_channels() {
-        let data = vec![
+        let data = [
             video("A1", "pk_a", Some("Same Name"), 34235),
             video("A2", "pk_a", Some("Same Name"), 34235),
             video("B1", "pk_b", Some("Same Name"), 34235),
@@ -763,7 +735,7 @@ mod tests {
 
     #[test]
     fn diverse_preview_handles_zero_and_varying_column_counts() {
-        let data = vec![
+        let data = [
             video("A1", "pk_a", Some("Alice"), 34235),
             video("A2", "pk_a", Some("Alice"), 34235),
             video("B1", "pk_b", Some("Bob"), 34235),
@@ -793,7 +765,7 @@ mod tests {
 
     #[test]
     fn diverse_preview_deduplicates_duplicate_video_ids() {
-        let data = vec![
+        let data = [
             video("A1", "pk_a", Some("Alice"), 34235),
             video("A1", "pk_a", Some("Alice"), 34235),
             video("A2", "pk_a", Some("Alice"), 34235),

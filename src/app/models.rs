@@ -136,12 +136,12 @@ pub(crate) enum ActiveQueue {
     AuthorShorts,
     Playlist {
         title: String,
-        videos: Vec<VideoItem>,
+        videos: Arc<[VideoItem]>,
     },
     Related {
-        videos: Vec<VideoItem>,
+        videos: Arc<Vec<VideoItem>>,
     },
     History {
-        videos: Vec<VideoItem>,
+        videos: Arc<[VideoItem]>,
     },
 }

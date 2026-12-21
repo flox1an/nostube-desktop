@@ -40,7 +40,7 @@ macro_rules! catalogue {
         ///
         /// The returned lifetime follows `key` so unknown keys can be returned
         /// without leaking memory; known keys are `'static` literals.
-        pub fn tr<'a>(lang: Language, key: &'a str) -> &'a str {
+        pub fn tr(lang: Language, key: &str) -> &str {
             match key {
                 $(
                     $key => match lang {
@@ -368,6 +368,7 @@ catalogue! {
     "transport.mute" => ("Stumm", "Mute"),
     "transport.unmute" => ("Ton an", "Unmute"),
     "transport.cc" => ("CC", "CC"),
+    "transport.subtitles_off" => ("Aus", "Off"),
 
     // Player canvas
     "player.empty_hint" => (

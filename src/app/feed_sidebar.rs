@@ -13,9 +13,7 @@ impl NosTubeApp {
         let lang = self.settings.language;
         let is_feed_mode = matches!(self.browse_mode, BrowseMode::Feed);
         let heading = match &self.browse_mode {
-            BrowseMode::Feed => Some(tr(lang, "feed.title").to_string()),
-            BrowseMode::Search(_) => None,
-            BrowseMode::Tag(tag) => Some(format!("#{tag}")),
+            BrowseMode::Feed | BrowseMode::Search(_) | BrowseMode::Tag(_) => None::<String>,
         };
         let video_count = self.videos.len().to_string();
         let count_text = if self.feed_loading {
@@ -28,26 +26,12 @@ impl NosTubeApp {
             tf(lang, "feed.count_results", &[&video_count])
         };
 
-        let current_id = self.selected_video.as_ref().map(|v| v.id.as_str());
-        let mut rows = Vec::with_capacity(self.videos.len());
-        for (idx, video) in self
+        let rows: Vec<_> = self
             .videos
             .iter()
-            .filter(|v| !self.is_muted_video(v))
             .enumerate()
-        {
-            let is_current = current_id == Some(video.id.as_str());
-            rows.push(self.render_compact_video_row(
-                "feed-row",
-                idx,
-                video,
-                is_current,
-                ActiveQueue::GlobalFeed,
-                true,
-                None,
-                cx,
-            ));
-        }
+            .filter_map(|(i, v)| (!self.is_muted_video(v)).then_some(i))
+            .collect();
 
         div()
             .flex()
@@ -267,7 +251,7 @@ impl NosTubeApp {
                             .flex()
                             .flex_col()
                             .py_1()
-                            .children(rows)
+                            .child(self.virtual_sidebar(rows, ActiveQueue::GlobalFeed, cx))
                             .when_some(footer, |el, f| el.child(f))
                             .into_any_element()
                     }),
@@ -282,28 +266,12 @@ impl NosTubeApp {
             .as_ref()
             .map(|p| p.title.clone())
             .unwrap_or_else(|| tr(lang, "playlist.title").to_string());
-        let current_id = self.selected_video.as_ref().map(|v| v.id.as_str());
         let can_play_all = !self.playlist_videos.is_empty();
 
         let playlist_queue = ActiveQueue::Playlist {
             title: playlist_title.clone(),
             videos: self.playlist_videos.clone(),
         };
-
-        let mut track_rows = Vec::with_capacity(self.playlist_videos.len());
-        for (idx, v) in self.playlist_videos.iter().enumerate() {
-            let is_current = current_id == Some(v.id.as_str());
-            track_rows.push(self.render_compact_video_row(
-                "pl-track",
-                idx,
-                v,
-                is_current,
-                playlist_queue.clone(),
-                false,
-                Some(format!("{}.", idx + 1)),
-                cx,
-            ));
-        }
 
         div()
             .flex()
@@ -444,7 +412,7 @@ impl NosTubeApp {
                             .text_color(rgb(TEXT_ERROR))
                             .child(tf(lang, "common.error_detail", &[&detail]))
                             .into_any_element()
-                    } else if track_rows.is_empty() {
+                    } else if !can_play_all {
                         div()
                             .p_4()
                             .text_xs()
@@ -456,7 +424,11 @@ impl NosTubeApp {
                             .flex()
                             .flex_col()
                             .py_1()
-                            .children(track_rows)
+                            .child(self.virtual_sidebar(
+                                (0..self.playlist_videos.len()).collect(),
+                                playlist_queue,
+                                cx,
+                            ))
                             .into_any_element()
                     }),
             )

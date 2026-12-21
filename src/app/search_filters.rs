@@ -28,9 +28,10 @@ impl NosTubeApp {
         let lang = self.settings.language;
         let options = &self.search_options;
         let mut chips: Vec<AnyElement> = Vec::new();
+        type ClearFilterCallback = Box<dyn Fn(&mut NosTubeApp, &mut Context<NosTubeApp>)>;
         let make_chip = |suffix: &'static str,
                          label: String,
-                         on_clear: Box<dyn Fn(&mut Self, &mut Context<Self>)>,
+                         on_clear: ClearFilterCallback,
                          cx: &mut Context<Self>| {
             div()
                 .id(SharedString::from(format!("{id_prefix}-{suffix}")))

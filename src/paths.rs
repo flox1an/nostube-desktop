@@ -38,7 +38,7 @@ pub(crate) fn home_dir() -> Option<PathBuf> {
 pub(crate) fn data_dir() -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     {
-        return resolve_macos_data_dir(home_dir().as_deref());
+        resolve_macos_data_dir(home_dir().as_deref())
     }
     #[cfg(target_os = "windows")]
     {
@@ -56,7 +56,7 @@ pub(crate) fn data_dir() -> Option<PathBuf> {
 pub(crate) fn cache_dir() -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     {
-        return resolve_macos_cache_dir(home_dir().as_deref());
+        resolve_macos_cache_dir(home_dir().as_deref())
     }
     #[cfg(target_os = "windows")]
     {

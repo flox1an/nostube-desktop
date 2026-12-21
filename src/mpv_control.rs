@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
@@ -29,6 +30,7 @@ struct ControlContext {
     pending_subtitles: Vec<String>,
     pending_start_secs: Option<f64>,
     subtitles_loaded: bool,
+    loaded_sub_sids: HashMap<usize, i64>,
     file_loaded: bool,
     switching_file: bool,
 }
@@ -49,6 +51,7 @@ impl ControlContext {
 
         self.file_loaded = false;
         self.subtitles_loaded = false;
+        self.loaded_sub_sids.clear();
         let start_position = if self.fallback_index == 0 {
             self.pending_start_secs.unwrap_or(0.0)
         } else {
@@ -111,6 +114,7 @@ impl ControlContext {
                     self.pending_subtitles.clear();
                     self.pending_start_secs = None;
                     self.subtitles_loaded = false;
+                    self.loaded_sub_sids.clear();
                     self.file_loaded = false;
                     self.switching_file = false;
                     let _ = run_command(self.mpv, &["stop"]);
@@ -127,6 +131,7 @@ impl ControlContext {
                     st.video_width = 0;
                     st.video_height = 0;
                     st.has_subtitles = false;
+                    st.selected_sub_index = None;
                     st.status_text = "No playable URL".to_string();
                     return true;
                 }
@@ -135,6 +140,7 @@ impl ControlContext {
                 self.fallback_index = 0;
                 self.pending_subtitles = subtitles;
                 self.pending_start_secs = sanitize_start_secs(start_secs);
+                self.loaded_sub_sids.clear();
                 self.video_w.store(0, Ordering::Relaxed);
                 self.video_h.store(0, Ordering::Relaxed);
                 {
@@ -142,6 +148,11 @@ impl ControlContext {
                     st.video_width = 0;
                     st.video_height = 0;
                     st.has_subtitles = !self.pending_subtitles.is_empty();
+                    st.selected_sub_index = if self.pending_subtitles.is_empty() {
+                        None
+                    } else {
+                        Some(0)
+                    };
                 }
                 self.load_current_fallback(None);
             }
@@ -151,6 +162,7 @@ impl ControlContext {
                 self.pending_subtitles.clear();
                 self.pending_start_secs = None;
                 self.subtitles_loaded = false;
+                self.loaded_sub_sids.clear();
                 self.file_loaded = false;
                 self.switching_file = false;
                 let _ = run_command(self.mpv, &["stop"]);
@@ -166,6 +178,7 @@ impl ControlContext {
                 st.video_width = 0;
                 st.video_height = 0;
                 st.has_subtitles = false;
+                st.selected_sub_index = None;
                 st.status_text = "Stopped".to_string();
             }
             PlayerCommand::TogglePause => {
@@ -223,6 +236,35 @@ impl ControlContext {
                 let _ = run_command(self.mpv, &["cycle", "sub-visibility"]);
                 self.poll_properties();
             }
+            PlayerCommand::SelectSubtitle(index) => {
+                match index {
+                    None => {
+                        let _ = set_flag_property(self.mpv, c"sub-visibility", false);
+                        let mut st = lock_unpoisoned(&self.state);
+                        st.sub_visible = false;
+                        st.selected_sub_index = None;
+                    }
+                    Some(idx) => {
+                        if let Some(sub_url) = self.pending_subtitles.get(idx).cloned() {
+                            if let Some(&sid) = self.loaded_sub_sids.get(&idx) {
+                                let _ = run_command(self.mpv, &["set", "sid", &sid.to_string()]);
+                            } else {
+                                let _ = run_command(self.mpv, &["sub-add", &sub_url, "select"]);
+                                if let Some(sid) = get_i64_property(self.mpv, c"sid")
+                                    && sid > 0
+                                {
+                                    self.loaded_sub_sids.insert(idx, sid);
+                                }
+                            }
+                            let _ = set_flag_property(self.mpv, c"sub-visibility", true);
+                            let mut st = lock_unpoisoned(&self.state);
+                            st.sub_visible = true;
+                            st.selected_sub_index = Some(idx);
+                        }
+                    }
+                }
+                self.poll_properties();
+            }
             PlayerCommand::SelectUrl(url) => {
                 let url = url.trim().to_string();
                 if !url.is_empty() {
@@ -267,8 +309,14 @@ impl ControlContext {
                 eprintln!("[mpv] loaded: {:?}", current_url);
                 if !self.subtitles_loaded && !self.pending_subtitles.is_empty() {
                     let sub_url = self.pending_subtitles[0].clone();
-                    let _ = run_command(self.mpv, &["sub-add", &sub_url]);
+                    let _ = run_command(self.mpv, &["sub-add", &sub_url, "select"]);
+                    if let Some(sid) = get_i64_property(self.mpv, c"sid")
+                        && sid > 0
+                    {
+                        self.loaded_sub_sids.insert(0, sid);
+                    }
                     self.subtitles_loaded = true;
+                    lock_unpoisoned(&self.state).selected_sub_index = Some(0);
                 }
                 if self.fallback_index == 0 {
                     if let Some(secs) = self.pending_start_secs.take() {
@@ -465,6 +513,7 @@ pub(super) fn control_loop(
         pending_subtitles: Vec::new(),
         pending_start_secs: None,
         subtitles_loaded: false,
+        loaded_sub_sids: HashMap::new(),
         file_loaded: false,
         switching_file: false,
     };

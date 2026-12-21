@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use crate::community::session::{QueryTicket, RelayTarget, SessionState, normalize_relay_url};
 use crate::moderation::policy::{
@@ -38,7 +39,7 @@ pub struct SubscriptionsPageResult {
 /// State for the combined subscriptions feed (videos and shorts merged across relays).
 #[derive(Clone, Debug, Default)]
 pub struct SubscriptionsFeedState {
-    pub items: Vec<VideoItem>,
+    pub items: Arc<Vec<VideoItem>>,
     pub cursors: HashMap<String, RelayCursor>,
     pub saved_scroll_offset: f32,
     pub has_partial_errors: bool,
@@ -207,7 +208,8 @@ impl SubscriptionsFeedState {
         let mut index_by_key: HashMap<VideoKey, usize> = HashMap::new();
         let mut merged: Vec<VideoItem> = Vec::with_capacity(self.items.len() + page.items.len());
 
-        for item in self.items.drain(..).chain(page.items) {
+        let previous = Arc::unwrap_or_clone(std::mem::take(&mut self.items));
+        for item in previous.into_iter().chain(page.items) {
             let key = item.video_ref().dedup_key();
             if let Some(&idx) = index_by_key.get(&key) {
                 merge_duplicate_item(&mut merged[idx], item);
@@ -238,7 +240,7 @@ impl SubscriptionsFeedState {
                 .then_with(|| b.id.cmp(&a.id))
         });
 
-        self.items = merged;
+        self.items = Arc::new(merged);
     }
 
     /// Applies a page result only if `ticket` still matches the active session state.
@@ -464,6 +466,8 @@ mod tests {
             },
             &policy,
         );
+        let playing = state.items.clone();
+        assert!(Arc::ptr_eq(&playing, &state.items));
         state.merge_page(
             SubscriptionsPageResult {
                 relay_url: "wss://r2.example".to_string(),
@@ -475,6 +479,8 @@ mod tests {
             &policy,
         );
 
+        // The active queue must not change when a newer relay page arrives.
+        assert_eq!(playing[1].id, "ev-old");
         assert_eq!(state.items.len(), 2);
         assert_eq!(state.items[0].id, "ev-new");
         assert_eq!(state.items[0].alias_ids, vec!["ev-old"]);

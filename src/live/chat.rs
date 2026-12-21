@@ -7,8 +7,11 @@ use nostr_sdk::prelude::{Event, Filter, Kind, SingleLetterTag, Timestamp};
 use crate::moderation::mutes::MuteListState;
 use crate::nip46::{CommunityAction, SignRequest};
 
-/// NIP-53 live chat message event kind (text chat only; no zap queries).
+/// NIP-53 live chat message event kind.
 pub const KIND_LIVE_CHAT_MESSAGE: u16 = 1311;
+
+/// NIP-57 zap receipt event kind (read-only display in live chat).
+pub const KIND_ZAP_RECEIPT: u16 = 9735;
 
 /// Number of chat messages requested on initial load and each older page.
 pub const INITIAL_CHAT_LIMIT: usize = 100;
@@ -16,7 +19,8 @@ pub const INITIAL_CHAT_LIMIT: usize = 100;
 /// Maximum allowed clock skew into the future for incoming chat messages.
 pub const MAX_FUTURE_SKEW_SECS: u64 = 60;
 
-/// Parsed NIP-53 kind 1311 text chat message belonging to a stream address.
+/// Parsed NIP-53 kind 1311 text chat message or read-only NIP-57 kind 9735 zap receipt
+/// belonging to a stream address.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LiveChatMessage {
     pub id: String,
@@ -24,13 +28,18 @@ pub struct LiveChatMessage {
     pub content: String,
     pub created_at: u64,
     pub stream_address: String,
+    pub zap_amount_sats: Option<u64>,
 }
 
-/// Builds a relay filter for kind 1311 live chat messages matching `#a`.
+/// Builds a relay filter for kind 1311 live chat messages and read-only kind 9735 zap receipts
+/// matching `#a`.
 pub fn build_live_chat_filter(stream_address: &str, until: Option<u64>, limit: usize) -> Filter {
     let a_tag = SingleLetterTag::from_char('a').expect("'a' is a valid single-letter tag");
     let mut filter = Filter::new()
-        .kind(Kind::from_u16(KIND_LIVE_CHAT_MESSAGE))
+        .kinds([
+            Kind::from_u16(KIND_LIVE_CHAT_MESSAGE),
+            Kind::from_u16(KIND_ZAP_RECEIPT),
+        ])
         .custom_tag(a_tag, stream_address)
         .limit(limit);
 
@@ -39,6 +48,75 @@ pub fn build_live_chat_filter(stream_address: &str, until: Option<u64>, limit: u
     }
 
     filter
+}
+
+fn first_tag_value<'a>(event: &'a Event, name: &str) -> Option<&'a str> {
+    event.tags.iter().find_map(|tag| {
+        let slice = tag.as_slice();
+        (slice.first().map(String::as_str) == Some(name))
+            .then(|| slice.get(1).map(String::as_str))
+            .flatten()
+    })
+}
+
+/// Decodes the satoshi amount from a BOLT11 invoice prefix (`lnbc|lntb|lnbcrt<num><m|u|n|p>`).
+pub fn decode_bolt11_sats(bolt11: &str) -> Option<u64> {
+    let lower = bolt11.trim().to_ascii_lowercase();
+    let rest = lower
+        .strip_prefix("lnbcrt")
+        .or_else(|| lower.strip_prefix("lnbc"))
+        .or_else(|| lower.strip_prefix("lntb"))?;
+    let digits_len = rest.bytes().take_while(|b| b.is_ascii_digit()).count();
+    if digits_len == 0 {
+        return None;
+    }
+    let num: u64 = rest[..digits_len].parse().ok()?;
+    let mult = rest.as_bytes().get(digits_len).copied()?;
+    match mult {
+        b'm' => num.checked_mul(100_000),
+        b'u' => num.checked_mul(100),
+        b'n' => Some(num / 10),
+        b'p' => Some(num / 10_000),
+        _ => None,
+    }
+}
+
+/// Parses a read-only NIP-57 kind 9735 zap receipt into `(sender_pubkey, amount_sats, comment)`.
+pub fn parse_zap_receipt(event: &Event) -> Option<(String, u64, String)> {
+    if event.kind.as_u16() != KIND_ZAP_RECEIPT {
+        return None;
+    }
+    let desc_json = first_tag_value(event, "description")?;
+    let req: serde_json::Value = serde_json::from_str(desc_json).ok()?;
+    let sender_pubkey = req.get("pubkey")?.as_str()?.trim().to_ascii_lowercase();
+    if sender_pubkey.len() != 64 || !sender_pubkey.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let comment = req
+        .get("content")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+
+    let sats_from_bolt11 = first_tag_value(event, "bolt11").and_then(decode_bolt11_sats);
+    let sats_from_tag = req
+        .get("tags")
+        .and_then(|v| v.as_array())
+        .and_then(|tags| {
+            tags.iter().find_map(|tag| {
+                let arr = tag.as_array()?;
+                (arr.first()?.as_str()? == "amount")
+                    .then(|| arr.get(1)?.as_str()?.parse::<u64>().ok())
+                    .flatten()
+            })
+        })
+        .map(|msats| msats / 1_000);
+    let amount_sats = sats_from_bolt11.or(sats_from_tag)?;
+    if amount_sats == 0 {
+        return None;
+    }
+    Some((sender_pubkey, amount_sats, comment))
 }
 
 fn event_matches_stream_address(event: &Event, stream_address: &str) -> bool {
@@ -138,7 +216,8 @@ impl LiveChatState {
         let mut added = 0usize;
 
         for event in events {
-            if event.kind.as_u16() != KIND_LIVE_CHAT_MESSAGE {
+            let kind = event.kind.as_u16();
+            if kind != KIND_LIVE_CHAT_MESSAGE && kind != KIND_ZAP_RECEIPT {
                 continue;
             }
             if !event_matches_stream_address(event, &self.stream_address) {
@@ -155,7 +234,15 @@ impl LiveChatState {
                 continue;
             }
 
-            let pubkey = event.pubkey.to_hex();
+            let (pubkey, content, zap_amount_sats) = if kind == KIND_ZAP_RECEIPT {
+                let Some((sender, sats, comment)) = parse_zap_receipt(event) else {
+                    continue;
+                };
+                (sender, comment, Some(sats))
+            } else {
+                (event.pubkey.to_hex(), event.content.clone(), None)
+            };
+
             if is_blocked(&pubkey, blocked_pubkeys) || mutes.is_muted(&pubkey) {
                 continue;
             }
@@ -164,9 +251,10 @@ impl LiveChatState {
             self.messages.push(LiveChatMessage {
                 id,
                 pubkey,
-                content: event.content.clone(),
+                content,
                 created_at,
                 stream_address: self.stream_address.clone(),
+                zap_amount_sats,
             });
             added += 1;
         }
@@ -570,7 +658,7 @@ mod tests {
     }
 
     #[test]
-    fn non_1311_and_wrong_address_events_are_ignored() {
+    fn non_chat_and_wrong_address_events_are_ignored() {
         let mut state = LiveChatState::new();
         let address = "30311:hosthex:stream-1";
         let sub_id = state.open_stream(address);
@@ -578,7 +666,7 @@ mod tests {
         let mutes = MuteListState::guest();
         let blocked = HashSet::new();
 
-        let zap_receipt = signed_kind_event(&keys, 9735, address, "zap!", 1_000);
+        let text_note = signed_kind_event(&keys, 1, address, "not chat", 1_000);
         let wrong_address =
             signed_chat_event(&keys, "30311:hosthex:other-stream", "wrong room", 1_001);
         let valid_chat = signed_chat_event(&keys, address, "valid chat", 1_002);
@@ -586,7 +674,7 @@ mod tests {
         assert_eq!(
             state.ingest_events(
                 sub_id,
-                &[zap_receipt, wrong_address, valid_chat],
+                &[text_note, wrong_address, valid_chat],
                 1_010,
                 &mutes,
                 &blocked
@@ -595,6 +683,93 @@ mod tests {
         );
         assert_eq!(state.messages.len(), 1);
         assert_eq!(state.messages[0].content, "valid chat");
+        assert_eq!(state.messages[0].zap_amount_sats, None);
+    }
+
+    #[test]
+    fn decode_bolt11_sats_handles_prefixes_and_units() {
+        assert_eq!(decode_bolt11_sats("lnbc1m1pabc"), Some(100_000));
+        assert_eq!(decode_bolt11_sats("lnbc21u1pabc"), Some(2_100));
+        assert_eq!(decode_bolt11_sats("LNTB500n1pabc"), Some(50));
+        assert_eq!(decode_bolt11_sats("lnbcrt10000p1pabc"), Some(1));
+        assert_eq!(decode_bolt11_sats("lnbc1x1pabc"), None);
+        assert_eq!(decode_bolt11_sats("invalid"), None);
+    }
+
+    #[test]
+    fn zap_receipts_are_parsed_read_only_and_filtered_by_sender() {
+        let mut state = LiveChatState::new();
+        let address = "30311:hosthex:stream-1";
+        let sub_id = state.open_stream(address);
+        let wallet_keys = Keys::generate();
+        let sender_keys = Keys::generate();
+        let muted_sender_keys = Keys::generate();
+        let sender_hex = sender_keys.public_key().to_hex();
+        let muted_hex = muted_sender_keys.public_key().to_hex();
+
+        let mutes = MuteListState::guest();
+        let mut blocked = HashSet::new();
+        blocked.insert(muted_hex);
+
+        let make_zap =
+            |sender: &Keys, bolt11: &str, amount_msat: Option<&str>, comment: &str, ts: u64| {
+                let mut req_tags = vec![vec!["a".to_string(), address.to_string()]];
+                if let Some(msat) = amount_msat {
+                    req_tags.push(vec!["amount".to_string(), msat.to_string()]);
+                }
+                let req = serde_json::json!({
+                    "kind": 9734,
+                    "pubkey": sender.public_key().to_hex(),
+                    "content": comment,
+                    "tags": req_tags,
+                })
+                .to_string();
+                let mut tags = vec![
+                    Tag::parse(["a", address]).unwrap(),
+                    Tag::parse(["description", &req]).unwrap(),
+                ];
+                if !bolt11.is_empty() {
+                    tags.push(Tag::parse(["bolt11", bolt11]).unwrap());
+                }
+                EventBuilder::new(Kind::from_u16(KIND_ZAP_RECEIPT), "")
+                    .tags(tags)
+                    .custom_created_at(Timestamp::from(ts))
+                    .finalize(&wallet_keys)
+                    .expect("sign zap receipt")
+            };
+
+        let good_bolt11 = make_zap(&sender_keys, "lnbc21u1ptest", None, "Toller Stream!", 1_000);
+        let good_fallback = make_zap(&sender_keys, "", Some("500000"), "", 1_001);
+        let muted_zap = make_zap(&muted_sender_keys, "lnbc10u1ptest", None, "hidden", 1_002);
+        let zero_zap = make_zap(&sender_keys, "", Some("0"), "nope", 1_003);
+
+        let added = state.ingest_events(
+            sub_id,
+            &[good_bolt11, good_fallback, muted_zap, zero_zap],
+            1_010,
+            &mutes,
+            &blocked,
+        );
+        assert_eq!(added, 2);
+        assert_eq!(state.messages[0].pubkey, sender_hex);
+        assert_eq!(state.messages[0].zap_amount_sats, Some(2_100));
+        assert_eq!(state.messages[0].content, "Toller Stream!");
+        assert_eq!(state.messages[1].zap_amount_sats, Some(500));
+        assert_eq!(state.messages[1].content, "");
+
+        let filter = build_live_chat_filter(address, None, INITIAL_CHAT_LIMIT);
+        let filter_json = serde_json::to_value(&filter).unwrap();
+        let kinds = filter_json["kinds"].as_array().unwrap();
+        assert!(
+            kinds
+                .iter()
+                .any(|k| k.as_u64() == Some(KIND_LIVE_CHAT_MESSAGE as u64))
+        );
+        assert!(
+            kinds
+                .iter()
+                .any(|k| k.as_u64() == Some(KIND_ZAP_RECEIPT as u64))
+        );
     }
 
     #[test]
@@ -752,7 +927,7 @@ mod tests {
 
         let sent = signed_chat_event(&keys, address, "echo test", 1_500);
         assert_eq!(
-            state.ingest_events(sub_id, &[sent.clone()], 1_505, &mutes, &blocked),
+            state.ingest_events(sub_id, std::slice::from_ref(&sent), 1_505, &mutes, &blocked),
             1
         );
         // Same event echoed back by another relay deduplicates cleanly.

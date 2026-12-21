@@ -40,3 +40,11 @@ raw-window-handle = "0.6"
 
 [build-dependencies]
 pkg-config = "0.3"
+
+[lints.rust]
+dead_code = "warn"
+unused_imports = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+

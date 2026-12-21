@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::Arc;
 
 impl NosTubeApp {
     pub(crate) fn open_library_view(&mut self, cx: &mut Context<Self>) {
@@ -32,7 +33,7 @@ impl NosTubeApp {
             &self.community.known_videos,
         );
 
-        let liked_videos: Vec<VideoItem> = snapshot
+        let liked_videos: Arc<[VideoItem]> = snapshot
             .liked_video_keys
             .iter()
             .filter_map(|k| self.community.known_videos.get(k).cloned())
@@ -87,7 +88,7 @@ impl NosTubeApp {
             .iter()
             .enumerate()
             .map(|(p_idx, pl)| {
-                let pl_videos = pl.resolved_videos.clone();
+                let pl_videos: Arc<[VideoItem]> = pl.resolved_videos.clone().into();
                 let pl_title = pl.title.clone();
                 let unresolved = pl.unresolved_count;
                 let item_rows: Vec<AnyElement> = pl_videos

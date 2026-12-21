@@ -328,7 +328,7 @@ fn starts_with_ignore_ascii_case(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.len() >= needle.len() && haystack[..needle.len()].eq_ignore_ascii_case(needle)
 }
 
-fn find_local_video_title<'a>(bech32: &str, lists: &[&'a [VideoItem]]) -> Option<String> {
+fn find_local_video_title(bech32: &str, lists: &[&[VideoItem]]) -> Option<String> {
     let parsed = Nip19::from_bech32(bech32).ok()?;
     for list in lists {
         for video in *list {

@@ -37,19 +37,10 @@ pub struct LiveDiscoveryGroups {
     pub ended: Vec<LiveStream>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct LiveSubscriptionHandle {
     pub active: bool,
     pub subscription_id: u64,
-}
-
-impl Default for LiveSubscriptionHandle {
-    fn default() -> Self {
-        Self {
-            active: false,
-            subscription_id: 0,
-        }
-    }
 }
 
 impl LiveSubscriptionHandle {
@@ -531,7 +522,13 @@ mod tests {
             vec![tag(&["d", "late"]), tag(&["status", "live"])],
         );
         assert_eq!(
-            state.ingest_events(old_sub, &[late_event.clone()], NOW, &policy, &mutes),
+            state.ingest_events(
+                old_sub,
+                std::slice::from_ref(&late_event),
+                NOW,
+                &policy,
+                &mutes
+            ),
             0
         );
         assert!(!state.finish_initial_load(old_sub, NOW, &policy, &mutes));

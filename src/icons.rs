@@ -43,6 +43,7 @@ impl AssetSource for EmbeddedAssets {
             "icons/refresh-cw.svg" => Some(include_bytes!("../assets/icons/refresh-cw.svg")),
             "icons/radio.svg" => Some(include_bytes!("../assets/icons/radio.svg")),
             "icons/search.svg" => Some(include_bytes!("../assets/icons/search.svg")),
+            "icons/zap.svg" => Some(include_bytes!("../assets/icons/zap.svg")),
             _ => None,
         };
         Ok(bytes.map(Cow::Borrowed))
@@ -82,6 +83,7 @@ impl AssetSource for EmbeddedAssets {
                 "icons/refresh-cw.svg".into(),
                 "icons/radio.svg".into(),
                 "icons/search.svg".into(),
+                "icons/zap.svg".into(),
             ]);
         }
         Ok(Vec::new())
@@ -122,6 +124,7 @@ pub enum Icon {
     RefreshCw,
     Radio,
     Search,
+    Zap,
 }
 
 impl Icon {
@@ -158,6 +161,7 @@ impl Icon {
             Self::RefreshCw => "icons/refresh-cw.svg",
             Self::Radio => "icons/radio.svg",
             Self::Search => "icons/search.svg",
+            Self::Zap => "icons/zap.svg",
         }
     }
 }

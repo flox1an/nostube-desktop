@@ -357,12 +357,12 @@ impl NotificationsState {
             })
             .collect();
 
-        if let Some(owner) = self.owner_pubkey.as_deref() {
-            if let Some(read_set) = self.read_ids_by_account.get(owner) {
-                for notification in &mut self.notifications {
-                    if read_set.contains(&notification.id) {
-                        notification.read = true;
-                    }
+        if let Some(owner) = self.owner_pubkey.as_deref()
+            && let Some(read_set) = self.read_ids_by_account.get(owner)
+        {
+            for notification in &mut self.notifications {
+                if read_set.contains(&notification.id) {
+                    notification.read = true;
                 }
             }
         }
@@ -669,7 +669,7 @@ mod tests {
         let mut state = NotificationsState::new();
         // Guest mode must stay empty.
         state.ingest_reply_events(
-            &[reply.clone()],
+            std::slice::from_ref(&reply),
             &HashSet::from([own_comment.clone()]),
             &HashSet::from([video_id.clone()]),
             &MuteListState::guest(),

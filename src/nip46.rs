@@ -197,7 +197,7 @@ pub enum SignOutcome {
 
 /// Verifies that a returned signed event matches the active account/session
 /// generation and the exact unsigned draft requested.
-#[allow(dead_code)]
+#[allow(dead_code, clippy::result_large_err)]
 pub fn verify_signed_event(
     request: &SignRequest,
     signed: &Event,
@@ -241,7 +241,7 @@ pub fn verify_signed_event(
     let signed_tags: Vec<Vec<String>> = signed
         .tags
         .iter()
-        .map(|tag| tag.as_slice().iter().cloned().collect())
+        .map(|tag| tag.as_slice().to_vec())
         .collect();
     if signed_tags != request.unsigned_tags {
         return Err(SignOutcome::VerificationFailed {
@@ -439,7 +439,7 @@ pub async fn sign_event_with_session(
     let outcome = tokio::time::timeout(timeout, async {
         add_relays(&client, &session.relays)
             .await
-            .map_err(|err| SendRequestError::Other(err))?;
+            .map_err(SendRequestError::Other)?;
         client.connect().and_wait(CONNECT_WAIT.min(timeout)).await;
 
         let mut notifications = client.notifications();

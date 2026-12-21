@@ -158,14 +158,18 @@ fn qr_bgra_has_expected_dimensions_and_colors() {
     assert_eq!(width, height);
     assert!(width >= 260);
     assert_eq!(pixels.len(), (width * height * 4) as usize);
-    assert!(pixels.chunks_exact(4).all(|px| px[3] == 255));
+    assert!(pixels.as_chunks::<4>().0.iter().all(|px| px[3] == 255));
 
     let dark = pixels
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .filter(|px| px[0] == 0 && px[1] == 0 && px[2] == 0)
         .count();
     let light = pixels
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .filter(|px| px.iter().all(|&b| b == 255))
         .count();
     assert!(dark > 0);

@@ -1,5 +1,7 @@
-mod filter_playback_cache;
+mod cache_section;
+mod filter_section;
 mod general_and_network;
+mod playback_section;
 
 use gpui::{
     AnyElement, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, ScrollHandle, SharedString,
@@ -457,11 +459,11 @@ impl Render for SettingsWindow {
 
         let content: AnyElement = match self.tab {
             SettingsTab::General => general_and_network::render_general(self, &settings, cx),
-            SettingsTab::Playback => filter_playback_cache::render_playback(self, &settings, cx),
+            SettingsTab::Playback => playback_section::render_playback(self, &settings, cx),
             SettingsTab::ContentFilter => {
-                filter_playback_cache::render_content_filter(self, &settings, cx)
+                filter_section::render_content_filter(self, &settings, cx)
             }
-            SettingsTab::Cache => filter_playback_cache::render_cache(self, &settings, cx),
+            SettingsTab::Cache => cache_section::render_cache(self, &settings, cx),
             SettingsTab::Account => general_and_network::render_account(self, &settings, cx),
             SettingsTab::Relays => general_and_network::render_relays(self, &settings, cx),
             SettingsTab::Blossom => general_and_network::render_blossom(self, &settings, cx),

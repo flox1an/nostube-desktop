@@ -124,34 +124,15 @@ impl NosTubeApp {
 
         let channel_width = (width * 0.26).clamp(168., 236.);
         let available = (width - channel_width - 56.).max(120.);
-        let (card_width, _) = crate::grid_card_width(available, 260., 16., 5);
-        let mut video_rows = Vec::new();
-        let queue = ActiveQueue::Related {
-            videos: self.community.subscriptions.items.clone(),
-        };
-        for (idx, video) in self
+        let (card_width, cols) = crate::grid_card_width(available, 260., 16., 5);
+        let video_rows: Vec<_> = self
             .community
             .subscriptions
             .items
             .iter()
-            .filter(|v| !self.is_muted_video(v))
             .enumerate()
-        {
-            let is_current = self
-                .selected_video
-                .as_ref()
-                .is_some_and(|v| v.id == video.id);
-            video_rows.push(self.render_grid_card(
-                "sub-video-row",
-                idx,
-                video,
-                is_current,
-                queue.clone(),
-                true,
-                card_width.min(available),
-                cx,
-            ));
-        }
+            .filter_map(|(i, v)| (!self.is_muted_video(v)).then_some(i))
+            .collect();
 
         div()
             .id("subscriptions-view")
@@ -314,13 +295,18 @@ impl NosTubeApp {
                                             .flex_1()
                                             .min_h_0()
                                             .overflow_y_scroll()
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .flex_wrap()
-                                                    .gap_4()
-                                                    .children(video_rows),
-                                            )
+                                            .child(self.virtual_grid(
+                                                video_rows,
+                                                "sub-video-row",
+                                                ActiveQueue::Related {
+                                                    videos:
+                                                        self.community.subscriptions.items.clone(),
+                                                },
+                                                card_width.min(available),
+                                                cols,
+                                                16.,
+                                                cx,
+                                            ))
                                             .into_any_element()
                                     },
                                 ),

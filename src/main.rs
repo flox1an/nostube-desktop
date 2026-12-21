@@ -5,6 +5,7 @@ mod community;
 mod community_acceptance_tests;
 mod community_ui;
 mod community_views;
+mod components;
 mod file_associations;
 mod i18n;
 mod icons;
@@ -169,7 +170,7 @@ pub(crate) struct NosTubeApp {
     search_filters_open: bool,
     list_generation: u64,
     // Related videos & local watch history
-    related_videos: Vec<VideoItem>,
+    related_videos: Arc<Vec<VideoItem>>,
     related_loading: bool,
     related_error: Option<String>,
     related_for_video_id: Option<String>,
@@ -201,7 +202,6 @@ pub(crate) struct NosTubeApp {
     selected_video: Option<VideoItem>,
     current_frame: Option<Arc<RenderImage>>,
     stale_frames: Vec<Arc<RenderImage>>,
-    last_frame_seq: u64,
     playback: PlaybackState,
     eof_advanced: bool,
     last_video_load: Instant,
@@ -214,7 +214,7 @@ pub(crate) struct NosTubeApp {
     author_loading: bool,
     author_error: Option<String>,
     active_playlist: Option<AuthorPlaylist>,
-    playlist_videos: Vec<VideoItem>,
+    playlist_videos: Arc<[VideoItem]>,
     playlist_loading: bool,
     playlist_error: Option<String>,
     // Layout / fullscreen state
@@ -224,6 +224,7 @@ pub(crate) struct NosTubeApp {
     playback_details_open: bool,
     description_expanded: bool,
     info_more_menu_open: bool,
+    subtitle_menu_open: bool,
     live_status_filter: LiveStatusFilter,
     live_filter_open: bool,
     error_details_open: bool,
@@ -336,7 +337,7 @@ impl NosTubeApp {
             search_options: SearchOptions::default(),
             search_filters_open: false,
             list_generation: 0,
-            related_videos: Vec::new(),
+            related_videos: Arc::default(),
             related_loading: false,
             related_error: None,
             related_for_video_id: None,
@@ -365,7 +366,6 @@ impl NosTubeApp {
             selected_video: None,
             current_frame: None,
             stale_frames: Vec::new(),
-            last_frame_seq: 0,
             playback: initial_state,
             eof_advanced: false,
             last_video_load: Instant::now(),
@@ -377,7 +377,7 @@ impl NosTubeApp {
             author_loading: false,
             author_error: None,
             active_playlist: None,
-            playlist_videos: Vec::new(),
+            playlist_videos: Arc::default(),
             playlist_loading: false,
             playlist_error: None,
             show_feed_sidebar: true,
@@ -386,6 +386,7 @@ impl NosTubeApp {
             playback_details_open: false,
             description_expanded: false,
             info_more_menu_open: false,
+            subtitle_menu_open: false,
             live_status_filter: LiveStatusFilter::default(),
             live_filter_open: false,
             error_details_open: false,

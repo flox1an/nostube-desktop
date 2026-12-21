@@ -261,33 +261,15 @@ impl NosTubeApp {
                             .child(tr(lang, "info.share")),
                     )
                     .when(can_author_act, |el| {
-                        el.child(
-                            div()
-                                .id("action-follow-btn")
-                                .ml_auto()
-                                .px_2p5()
-                                .py_1()
-                                .rounded_md()
-                                .bg(if is_followed {
-                                    rgb(BG_BUTTON)
-                                } else {
-                                    rgb(ACCENT_VIOLET)
-                                })
-                                .border_1()
-                                .border_color(rgb(BORDER_SUBTLE))
-                                .cursor_pointer()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(TEXT_PRIMARY))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.toggle_follow_author(author_for_follow.clone(), cx);
-                                }))
-                                .child(if is_followed {
-                                    tr(lang, "subs.following")
-                                } else {
-                                    tr(lang, "subs.follow")
-                                }),
-                        )
+                        el.child(div().ml_auto().child(crate::components::subscribe_button(
+                            "action-follow-btn",
+                            lang,
+                            is_followed,
+                            crate::components::SubscribeButtonSize::Compact,
+                            cx.listener(move |this, _, _, cx| {
+                                this.toggle_follow_author(author_for_follow.clone(), cx);
+                            }),
+                        )))
                     })
                     .child(
                         div()

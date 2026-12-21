@@ -21,12 +21,26 @@ use control::sanitize_start_secs;
 // Public types
 // ---------------------------------------------------------------------------
 
-#[derive(Clone)]
 pub struct VideoFrame {
     pub width: u32,
     pub height: u32,
     pub bgra: Vec<u8>,
-    pub seq: u64,
+}
+
+/// A slow UI skips superseded frames instead of accumulating a backlog.
+#[derive(Default)]
+struct FrameSlot(Mutex<Option<VideoFrame>>);
+
+impl FrameSlot {
+    fn publish(&self, frame: VideoFrame) {
+        // Release the lock before freeing a superseded pixel buffer.
+        let previous = lock_unpoisoned(&self.0).replace(frame);
+        drop(previous);
+    }
+
+    fn take(&self) -> Option<VideoFrame> {
+        lock_unpoisoned(&self.0).take()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -45,6 +59,7 @@ pub struct PlaybackState {
     pub muted: bool,
     pub sub_visible: bool,
     pub has_subtitles: bool,
+    pub selected_sub_index: Option<usize>,
 }
 
 impl Default for PlaybackState {
@@ -64,6 +79,7 @@ impl Default for PlaybackState {
             muted: false,
             sub_visible: true,
             has_subtitles: false,
+            selected_sub_index: None,
         }
     }
 }
@@ -92,6 +108,7 @@ enum PlayerCommand {
     SetSpeed(f64),
     ToggleMute,
     ToggleSubtitles,
+    SelectSubtitle(Option<usize>),
     SelectUrl(String),
     Shutdown,
 }
@@ -243,7 +260,7 @@ fn lock_unpoisoned<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 pub struct MpvPlayer {
     cmd_tx: Mutex<mpsc::Sender<PlayerCommand>>,
     state: Arc<Mutex<PlaybackState>>,
-    latest_frame: Arc<Mutex<Option<VideoFrame>>>,
+    latest_frame: Arc<FrameSlot>,
     render_wakeup: Arc<WakeupSignal>,
     shutdown: Arc<AtomicBool>,
     render_thread: Option<JoinHandle<()>>,
@@ -360,7 +377,7 @@ impl MpvPlayer {
             status_text: "Ready".to_string(),
             ..Default::default()
         }));
-        let latest_frame = Arc::new(Mutex::new(None));
+        let latest_frame = Arc::new(FrameSlot::default());
         let shutdown = Arc::new(AtomicBool::new(false));
         let shared_video_w = Arc::new(AtomicU32::new(0));
         let shared_video_h = Arc::new(AtomicU32::new(0));
@@ -465,6 +482,8 @@ impl MpvPlayer {
     }
 
     pub fn load_urls(&self, urls: Vec<String>, subtitles: Vec<String>, start_secs: f64) {
+        // Discard any undelivered image from the previous source.
+        self.latest_frame.take();
         self.send_cmd(PlayerCommand::LoadUrls {
             urls,
             subtitles,
@@ -505,20 +524,22 @@ impl MpvPlayer {
         self.send_cmd(PlayerCommand::ToggleMute);
     }
 
+    #[allow(dead_code)]
     pub fn toggle_subtitles(&self) {
         self.send_cmd(PlayerCommand::ToggleSubtitles);
+    }
+
+    pub fn select_subtitle(&self, index: Option<usize>) {
+        self.send_cmd(PlayerCommand::SelectSubtitle(index));
     }
 
     pub fn select_url(&self, url: String) {
         self.send_cmd(PlayerCommand::SelectUrl(url));
     }
 
-    pub fn latest_frame_if_newer(&self, last_seq: u64) -> Option<VideoFrame> {
-        let guard = lock_unpoisoned(&self.latest_frame);
-        match guard.as_ref() {
-            Some(frame) if frame.seq > last_seq => Some(frame.clone()),
-            _ => None,
-        }
+    /// One consumer. Emptying the slot marks the frame as delivered.
+    pub fn take_latest_frame(&self) -> Option<VideoFrame> {
+        self.latest_frame.take()
     }
 
     pub fn state(&self) -> PlaybackState {
@@ -591,13 +612,12 @@ fn render_loop(
     render_ctx: SendRenderCtx,
     wakeup: Arc<WakeupSignal>,
     shutdown: Arc<AtomicBool>,
-    latest_frame: Arc<Mutex<Option<VideoFrame>>>,
+    latest_frame: Arc<FrameSlot>,
     video_w: Arc<AtomicU32>,
     video_h: Arc<AtomicU32>,
     video_rotate: Arc<AtomicU32>,
 ) {
     let ctx = render_ctx.0;
-    let mut seq: u64 = 0;
 
     while !shutdown.load(Ordering::Acquire) {
         // Wait for update callback signal or 100ms timeout to check shutdown flag.
@@ -660,21 +680,16 @@ fn render_loop(
         let rc = unsafe { mpv_render_context_render(ctx, params.as_mut_ptr()) };
         if rc >= 0 {
             // GPUI RenderImage expects BGRA with opaque alpha.
-            for px in buf.chunks_exact_mut(4) {
+            for px in buf.as_chunks_mut::<4>().0 {
                 px[3] = 255;
             }
             let rot = video_rotate.load(Ordering::Relaxed);
             let (final_buf, out_w, out_h) = rotate_bgra(buf, width, height, rot);
-            seq += 1;
-            {
-                let mut frame_slot = lock_unpoisoned(&latest_frame);
-                *frame_slot = Some(VideoFrame {
-                    width: out_w,
-                    height: out_h,
-                    bgra: final_buf,
-                    seq,
-                });
-            }
+            latest_frame.publish(VideoFrame {
+                width: out_w,
+                height: out_h,
+                bgra: final_buf,
+            });
             // SAFETY: Matches a successful `mpv_render_context_render` call on this thread.
             unsafe { mpv_render_context_report_swap(ctx) };
         }

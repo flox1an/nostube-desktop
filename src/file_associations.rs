@@ -235,7 +235,7 @@ pub(crate) fn restore_default(format: VideoFormat, previous: Option<&str>) -> an
         let target = previous
             .filter(|id| !id.is_empty() && !id.eq_ignore_ascii_case(BUNDLE_ID))
             .unwrap_or(FALLBACK_DEFAULT_HANDLER);
-        return macos::set_default_handler(format, target);
+        macos::set_default_handler(format, target)
     }
     #[cfg(not(target_os = "macos"))]
     {

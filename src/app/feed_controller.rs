@@ -223,13 +223,13 @@ impl NosTubeApp {
 
         match options.sort {
             SearchSort::Relevance | SearchSort::Newest => {
-                videos.sort_by(|a, b| b.published_at.cmp(&a.published_at));
+                videos.sort_by_key(|a| std::cmp::Reverse(a.published_at));
             }
             SearchSort::Oldest => {
-                videos.sort_by(|a, b| a.published_at.cmp(&b.published_at));
+                videos.sort_by_key(|a| a.published_at);
             }
             SearchSort::Duration => {
-                videos.sort_by(|a, b| b.duration_secs.cmp(&a.duration_secs));
+                videos.sort_by_key(|a| std::cmp::Reverse(a.duration_secs));
             }
         }
     }
@@ -370,7 +370,7 @@ impl NosTubeApp {
         self.related_generation = self.related_generation.wrapping_add(1);
         let generation = self.related_generation;
         self.related_for_video_id = Some(video_id.clone());
-        self.related_videos.clear();
+        self.related_videos = Arc::default();
         self.related_error = None;
         if !is_hex_event_id(&video_id) {
             self.related_loading = false;
@@ -380,7 +380,7 @@ impl NosTubeApp {
         }
         if self.settings.search_mode == settings::SearchMode::Offline {
             self.related_loading = false;
-            self.related_videos.clear();
+            self.related_videos = Arc::default();
             self.related_error = None;
             cx.notify();
             return;
@@ -411,7 +411,7 @@ impl NosTubeApp {
                 match result {
                     Ok(videos) => {
                         this.remember_video_profiles(&videos);
-                        this.related_videos = videos;
+                        this.related_videos = videos.into();
                         this.related_error = None;
                     }
                     Err(err) => {

@@ -1,5 +1,4 @@
 use super::*;
-use gpui::{anchored, deferred};
 
 impl NosTubeApp {
     pub(crate) fn open_live_view(&mut self, cx: &mut Context<Self>) {
@@ -104,7 +103,6 @@ impl NosTubeApp {
                 if let Some(old_frame) = self.current_frame.take() {
                     self.stale_frames.push(old_frame);
                 }
-                self.last_frame_seq = 0;
                 self.eof_advanced = false;
                 self.last_video_load = Instant::now();
                 self.selected_video = None;
@@ -371,29 +369,16 @@ impl NosTubeApp {
             .map(|(idx, (option, _, _))| {
                 let option = *option;
                 let active = option == filter;
-                div()
-                    .id(("live-filter-option", idx))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .px_3()
-                    .py_1p5()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .text_xs()
-                    .text_color(rgb(if active { TEXT_PRIMARY } else { TEXT_SECONDARY }))
-                    .hover(|s| s.bg(rgb(BG_BUTTON_HOVER)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                crate::components::popup_menu_item(
+                    ("live-filter-option", idx),
+                    filter_label(option),
+                    active,
+                    cx.listener(move |this, _, _, cx| {
                         this.live_status_filter = option;
                         this.live_filter_open = false;
                         cx.notify();
-                    }))
-                    .child(div().w(px(12.0)).when(active, |el| {
-                        el.child(crate::icons::icon(crate::icons::Icon::Check, 12.0))
-                    }))
-                    .child(filter_label(option))
-                    .into_any_element()
+                    }),
+                )
             })
             .collect();
 
@@ -424,27 +409,15 @@ impl NosTubeApp {
                     .child(crate::icons::icon(crate::icons::Icon::ChevronDown, 12.0)),
             )
             .when(self.live_filter_open, |el| {
-                el.child(deferred(
-                    anchored().snap_to_window().child(
-                        div()
-                            .id("live-filter-menu")
-                            .occlude()
-                            .mt_1()
-                            .min_w(px(180.0))
-                            .p_1()
-                            .flex()
-                            .flex_col()
-                            .rounded_lg()
-                            .bg(rgb(BG_ELEVATED))
-                            .border_1()
-                            .border_color(rgb(BORDER_SUBTLE))
-                            .shadow_lg()
-                            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                                this.live_filter_open = false;
-                                cx.notify();
-                            }))
-                            .children(menu_items),
-                    ),
+                el.child(crate::components::popup_menu(
+                    "live-filter-menu",
+                    crate::components::MenuPlacement::Below,
+                    180.0,
+                    Some(Box::new(cx.listener(|this, _, _, cx| {
+                        this.live_filter_open = false;
+                        cx.notify();
+                    }))),
+                    menu_items,
                 ))
             });
 
@@ -545,6 +518,8 @@ impl NosTubeApp {
             .take(60)
             .rev()
         {
+            let is_zap = msg.zap_amount_sats.is_some();
+            let has_text = !msg.content.trim().is_empty();
             chat_rows.push(
                 div()
                     .flex()
@@ -552,16 +527,48 @@ impl NosTubeApp {
                     .gap_1()
                     .py_2()
                     .flex_shrink_0()
-                    .border_b_1()
-                    .border_color(rgb(BORDER_SUBTLE))
-                    .child(self.profile_identity(&msg.pubkey, None, 24.))
+                    .when(is_zap, |el| {
+                        el.px_2()
+                            .rounded_md()
+                            .bg(rgba(0xf59e0b1a))
+                            .border_l_2()
+                            .border_color(rgb(0xf59e0b))
+                            .border_b_1()
+                            .border_color(rgba(0xf59e0b33))
+                    })
+                    .when(!is_zap, |el| {
+                        el.border_b_1().border_color(rgb(BORDER_SUBTLE))
+                    })
                     .child(
                         div()
-                            .pl(px(30.))
-                            .text_xs()
-                            .text_color(rgb(TEXT_PRIMARY))
-                            .child(msg.content.clone()),
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(div().flex_1().min_w_0().child(self.profile_identity(
+                                &msg.pubkey,
+                                None,
+                                24.,
+                            )))
+                            .when_some(msg.zap_amount_sats, |el, sats| {
+                                el.child(crate::components::zap_badge(sats))
+                            }),
                     )
+                    .when(has_text, |el| {
+                        el.child(
+                            div()
+                                .pl(px(30.))
+                                .text_xs()
+                                .text_color(rgb(TEXT_PRIMARY))
+                                .child(self.render_rich_text(
+                                    SharedString::from(format!("live-chat-body-{}", msg.id)),
+                                    &msg.content,
+                                    false,
+                                    cx,
+                                )),
+                        )
+                    })
                     .into_any_element(),
             );
         }
@@ -668,6 +675,8 @@ impl NosTubeApp {
                     .child(
                         div()
                             .id("live-chat-send")
+                            .self_end()
+                            .flex_shrink_0()
                             .px_3()
                             .py_1()
                             .rounded_md()

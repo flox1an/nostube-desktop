@@ -78,39 +78,6 @@ async fn run<T: Send + 'static>(
         .map_err(Error::storage)
 }
 
-#[cfg(test)]
-mod stats_tests {
-    use super::*;
-
-    #[test]
-    fn classify_kind_stats_groups_event_kinds() {
-        let counts = [
-            (21, 3),
-            (34235, 10),
-            (22, 4),
-            (34236, 6),
-            (30311, 2),
-            (0, 15),
-            (1, 5),
-            (1111, 8),
-            (1311, 12),
-            (7, 20),
-            (3, 1),
-            (10002, 4),
-            (10020, 2),
-        ];
-        let s = classify_kind_stats(&counts);
-        assert_eq!(s.video_events, 13);
-        assert_eq!(s.short_events, 10);
-        assert_eq!(s.live_events, 2);
-        assert_eq!(s.profile_events, 15);
-        assert_eq!(s.comment_events, 25);
-        assert_eq!(s.reaction_events, 20);
-        assert_eq!(s.other_events, 7);
-        assert_eq!(s.total_events, 92);
-    }
-}
-
 impl Store {
     pub async fn stats(&self, path: &Path) -> Result<RelayStats, Error> {
         let counts: Vec<(u16, u64)> = run(self.reader.clone(), |conn| {
@@ -468,5 +435,38 @@ impl NostrDatabase for Store {
         Box::pin(run(self.writer.clone(), |c| {
             c.execute_batch("BEGIN; DELETE FROM events; DELETE FROM deleted; COMMIT;")
         }))
+    }
+}
+
+#[cfg(test)]
+mod stats_tests {
+    use super::*;
+
+    #[test]
+    fn classify_kind_stats_groups_event_kinds() {
+        let counts = [
+            (21, 3),
+            (34235, 10),
+            (22, 4),
+            (34236, 6),
+            (30311, 2),
+            (0, 15),
+            (1, 5),
+            (1111, 8),
+            (1311, 12),
+            (7, 20),
+            (3, 1),
+            (10002, 4),
+            (10020, 2),
+        ];
+        let s = classify_kind_stats(&counts);
+        assert_eq!(s.video_events, 13);
+        assert_eq!(s.short_events, 10);
+        assert_eq!(s.live_events, 2);
+        assert_eq!(s.profile_events, 15);
+        assert_eq!(s.comment_events, 25);
+        assert_eq!(s.reaction_events, 20);
+        assert_eq!(s.other_events, 7);
+        assert_eq!(s.total_events, 92);
     }
 }

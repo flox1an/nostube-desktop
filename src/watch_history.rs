@@ -32,7 +32,7 @@ impl WatchEntry {
 
     pub fn progress(&self) -> f32 {
         let duration = self.effective_duration();
-        if !(duration > 0.0) || !self.position.is_finite() {
+        if !duration.is_finite() || duration <= 0.0 || !self.position.is_finite() {
             return 0.0;
         }
         (self.position / duration).clamp(0.0, 1.0) as f32
@@ -78,10 +78,10 @@ impl WatchHistory {
     }
 
     pub fn save_to(&self, path: &Path) -> Result<()> {
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                fs::create_dir_all(parent)?;
-            }
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)?;
         }
         let json = serde_json::to_string_pretty(self)?;
         let nanos = SystemTime::now()
@@ -125,10 +125,10 @@ impl WatchHistory {
         if generation < self.clear_generation {
             return false;
         }
-        if let Some(&suppressed_until) = self.removed_ids.get(&video.id) {
-            if generation < suppressed_until {
-                return false;
-            }
+        if let Some(&suppressed_until) = self.removed_ids.get(&video.id)
+            && generation < suppressed_until
+        {
+            return false;
         }
         self.record_internal(video, position_secs, duration_secs)
     }

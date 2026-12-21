@@ -367,7 +367,7 @@ pub(super) fn decode_image_bgra(
     let width = rgba.width();
     let height = rgba.height();
     let mut pixels = rgba.into_raw();
-    for px in pixels.chunks_exact_mut(4) {
+    for px in pixels.as_chunks_mut::<4>().0 {
         px.swap(0, 2);
     }
 
@@ -580,7 +580,7 @@ pub(super) fn page_cursor(
         Some(oldest) => (Some(oldest), oldest == 0),
         None => {
             let exhausted = events_empty
-                || raw_oldest.map_or(true, |oldest| oldest == 0)
+                || raw_oldest.is_none_or(|oldest| oldest == 0)
                 || matches!(
                     (until, raw_oldest),
                     (Some(limit_until), Some(oldest)) if oldest >= limit_until

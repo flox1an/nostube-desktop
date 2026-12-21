@@ -1,0 +1,5 @@
+# Keep functions readable and reviewable without fighting GPUI builder trees.
+too-many-lines-threshold = 120
+too-many-arguments-threshold = 10
+type-complexity-threshold = 300
+cognitive-complexity-threshold = 30
