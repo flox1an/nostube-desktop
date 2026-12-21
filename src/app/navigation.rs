@@ -163,6 +163,7 @@ impl NosTubeApp {
         self.community.live_playback.return_to_video_mode();
         self.community.active_live_stream = None;
         self.community.live_chat.close();
+        self._live_chat_task = None;
         self.right_sidebar_tab = RightSidebarTab::Info;
         self.description_expanded = false;
         self.info_more_menu_open = false;

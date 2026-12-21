@@ -136,6 +136,10 @@ pub(crate) struct NosTubeApp {
     grid_scroll_handle: ScrollHandle,
     author_full_scroll_handle: ScrollHandle,
     info_scroll_handle: ScrollHandle,
+    live_chat_scroll_handle: ScrollHandle,
+    live_chat_jump: Option<community_views::ChatJump>,
+    /// Receives new chat messages; dropping it ends the subscription.
+    _live_chat_task: Option<Task<()>>,
     // Feed & shared image cache
     videos: Vec<VideoItem>,
     shorts_videos: Vec<VideoItem>,
@@ -190,6 +194,7 @@ pub(crate) struct NosTubeApp {
     session_state: community::session::SessionState,
     community: community_ui::CommunityUiState,
     profiles: profiles::Profiles,
+    personal_scores: moderation::relatr::PersonalScores,
     local: local_relay::LocalState,
     account_signer_online: Option<bool>,
     login_panel_open: bool,
@@ -261,6 +266,9 @@ pub(crate) struct NosTubeApp {
     hover_seek_frac: Option<f32>,
     last_drag_seek: Instant,
     dragging_volume: bool,
+    /// While the right panel is resized: its width minus the cursor's distance to the
+    /// right window edge.
+    right_panel_drag: Option<f32>,
     // Settings state (opened in its own native macOS window)
     pub(crate) settings: AppSettings,
     settings_window: Option<WindowHandle<SettingsWindow>>,
@@ -326,6 +334,9 @@ impl NosTubeApp {
             grid_scroll_handle: ScrollHandle::new(),
             author_full_scroll_handle: ScrollHandle::new(),
             info_scroll_handle: ScrollHandle::new(),
+            live_chat_scroll_handle: ScrollHandle::new(),
+            live_chat_jump: None,
+            _live_chat_task: None,
             videos: Vec::new(),
             shorts_videos: Vec::new(),
             shorts_loading: false,
@@ -369,6 +380,7 @@ impl NosTubeApp {
             session_state: community::session::SessionState::guest(),
             community: community_ui::CommunityUiState::load(),
             profiles: Default::default(),
+            personal_scores: Default::default(),
             local: Default::default(),
             account_signer_online: None,
             login_panel_open: false,
@@ -431,6 +443,7 @@ impl NosTubeApp {
             hover_seek_frac: None,
             last_drag_seek: Instant::now(),
             dragging_volume: false,
+            right_panel_drag: None,
             settings,
             settings_window: None,
             _open_settings_task: None,

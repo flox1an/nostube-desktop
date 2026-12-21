@@ -14,6 +14,17 @@ fn should_show_bottom_transport_bar(view_mode: MainViewMode, has_active_session:
     !matches!(view_mode, MainViewMode::Shorts) && has_active_session
 }
 
+/// Speaker icon for the audible volume in percent (0 while muted), as in the web player.
+fn volume_icon(volume: f64) -> icons::Icon {
+    if volume <= 0.0 {
+        icons::Icon::VolumeX
+    } else if volume < 50.0 {
+        icons::Icon::Volume1
+    } else {
+        icons::Icon::Volume2
+    }
+}
+
 impl NosTubeApp {
     pub(crate) fn has_active_playback_session(&self) -> bool {
         playback_session_active(
@@ -358,32 +369,16 @@ impl NosTubeApp {
                                 .px_2()
                                 .py_1()
                                 .rounded_md()
-                                .bg(if state.muted {
-                                    rgba(0x8b5cf628)
-                                } else {
-                                    rgb(BG_BUTTON)
-                                })
                                 .hover(|s| s.bg(rgb(BG_BUTTON_HOVER)))
                                 .cursor_pointer()
-                                .text_xs()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(if state.muted {
-                                    rgb(ACCENT_VIOLET_TEXT)
-                                } else {
-                                    rgb(TEXT_PRIMARY)
-                                })
-                                .whitespace_nowrap()
+                                .text_color(rgb(TEXT_PRIMARY))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.player.toggle_mute();
                                     this.playback.muted = !this.playback.muted;
                                     this.note_user_activity();
                                     cx.notify();
                                 }))
-                                .child(if state.muted {
-                                    tr(lang, "transport.unmute")
-                                } else {
-                                    tr(lang, "transport.mute")
-                                }),
+                                .child(icons::icon(volume_icon(effective_vol), 18.0)),
                         )
                         .child(
                             div()
@@ -443,11 +438,7 @@ impl NosTubeApp {
                                         .h(px(4.0))
                                         .w(relative(vol_fraction))
                                         .rounded_full()
-                                        .bg(if state.muted {
-                                            rgb(TEXT_MUTED)
-                                        } else {
-                                            rgb(ACCENT_VIOLET)
-                                        }),
+                                        .bg(rgb(0xffffff)),
                                 )
                                 .child(
                                     div()
@@ -724,6 +715,13 @@ mod tests {
             MainViewMode::ShortsGrid,
             MainViewMode::Player,
         ]
+    }
+
+    #[test]
+    fn volume_icon_follows_the_audible_volume() {
+        assert_eq!(volume_icon(0.0), icons::Icon::VolumeX);
+        assert_eq!(volume_icon(49.0), icons::Icon::Volume1);
+        assert_eq!(volume_icon(50.0), icons::Icon::Volume2);
     }
 
     #[test]

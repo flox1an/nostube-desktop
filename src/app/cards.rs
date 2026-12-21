@@ -1,3 +1,4 @@
+use crate::components::ThumbnailSize;
 use crate::watch_history::WatchEntry;
 use crate::*;
 
@@ -168,7 +169,13 @@ impl NosTubeApp {
                     .iter()
                     .enumerate()
                     .map(|(idx, entry)| {
-                        self.render_continue_compact_card(idx, entry, queue.clone(), None, lang, cx)
+                        self.render_continue_compact_card(
+                            ("continue-card", idx),
+                            entry,
+                            queue.clone(),
+                            None,
+                            cx,
+                        )
                     })
                     .collect();
                 div()
@@ -186,11 +193,10 @@ impl NosTubeApp {
                     .enumerate()
                     .map(|(idx, entry)| {
                         self.render_continue_compact_card(
-                            idx,
+                            ("continue-card", idx),
                             entry,
                             queue.clone(),
                             Some(pair_w),
-                            lang,
                             cx,
                         )
                     })
@@ -258,26 +264,26 @@ impl NosTubeApp {
         )
     }
 
-    fn render_continue_compact_card(
+    /// A watched video as a row: thumbnail with progress, title, author and position.
+    pub(crate) fn render_continue_compact_card(
         &self,
-        idx: usize,
+        id: (&'static str, usize),
         entry: &WatchEntry,
         queue: ActiveQueue,
         card_width: Option<f32>,
-        lang: Language,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let lang = self.settings.language;
         let video = entry.video.clone();
         let video_id = entry.video.id.clone();
         let video_for_click = video.clone();
         let title = normalize_card_title(&video.title);
         let author = self.video_identity(&video);
-        let progress = entry.progress().clamp(0.0, 1.0);
+        let progress = entry.progress();
         let progress_label = continue_progress_label(entry);
-        let thumb = self.video_thumbnail_image(&video);
 
         let base = div()
-            .id(("continue-card", idx))
+            .id(id)
             .relative()
             .flex()
             .flex_row()
@@ -301,63 +307,10 @@ impl NosTubeApp {
 
         sized
             .child(
-                div()
-                    .relative()
+                self.video_thumbnail(&video, ThumbnailSize::Small, Some(progress))
                     .flex_shrink_0()
                     .w(px(CONTINUE_COMPACT_THUMB_W))
-                    .h(px(CONTINUE_COMPACT_THUMB_H))
-                    .rounded_lg()
-                    .bg(rgb(0x0b0b10))
-                    .overflow_hidden()
-                    .children(thumb.observer)
-                    .child(if let Some(image) = thumb.loaded {
-                        img(image)
-                            .size_full()
-                            .object_fit(ObjectFit::Cover)
-                            .into_any_element()
-                    } else {
-                        div()
-                            .size_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_xl()
-                            .text_color(rgb(TEXT_MUTED))
-                            .child(icons::icon(icons::Icon::Play, 20.0))
-                            .into_any_element()
-                    })
-                    .when_some(
-                        if video.duration_secs > 0 {
-                            Some(nostr_feed::format_duration(video.duration_secs))
-                        } else {
-                            None
-                        },
-                        |el, label| {
-                            el.child(
-                                div()
-                                    .absolute()
-                                    .bottom(px(6.0))
-                                    .right(px(6.0))
-                                    .px_1()
-                                    .rounded_sm()
-                                    .bg(rgba(0x000000cc))
-                                    .text_xs()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(0xffffff))
-                                    .child(label),
-                            )
-                        },
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .bottom(px(0.0))
-                            .left(px(0.0))
-                            .right(px(0.0))
-                            .h(px(4.0))
-                            .bg(rgba(0xffffff30))
-                            .child(div().h_full().w(relative(progress)).bg(rgb(ACCENT_VIOLET))),
-                    ),
+                    .h(px(CONTINUE_COMPACT_THUMB_H)),
             )
             .child(
                 div()
@@ -392,7 +345,7 @@ impl NosTubeApp {
                             )
                             .child(
                                 div()
-                                    .id(("continue-remove", idx))
+                                    .id("continue-remove")
                                     .flex_shrink_0()
                                     .size(px(22.0))
                                     .rounded_full()
@@ -476,8 +429,7 @@ impl NosTubeApp {
         let video_for_click = video.clone();
         let title = normalize_card_title(&video.title);
         let author = self.video_identity(&video);
-        let progress = entry.progress().clamp(0.0, 1.0);
-        let thumb = self.video_thumbnail_image(&video);
+        let progress = entry.progress();
 
         div()
             .id(("continue-card", idx))
@@ -497,63 +449,8 @@ impl NosTubeApp {
                 this.open_video(video_for_click.clone(), queue.clone(), window, cx);
             }))
             .child(
-                div()
-                    .relative()
-                    .w_full()
-                    .h(px(card_w * 9.0 / 16.0))
-                    .bg(rgb(0x0b0b10))
-                    .overflow_hidden()
-                    .children(thumb.observer)
-                    .child(if let Some(image) = thumb.loaded {
-                        img(image)
-                            .size_full()
-                            .object_fit(ObjectFit::Cover)
-                            .into_any_element()
-                    } else {
-                        div()
-                            .size_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_xl()
-                            .text_color(rgb(TEXT_MUTED))
-                            .child(icons::icon(icons::Icon::Play, 22.0))
-                            .into_any_element()
-                    })
-                    .when_some(
-                        if video.duration_secs > 0 {
-                            Some(nostr_feed::format_duration(video.duration_secs))
-                        } else {
-                            None
-                        },
-                        |el, label| {
-                            el.child(
-                                div()
-                                    .absolute()
-                                    .bottom(px(8.0))
-                                    .right(px(8.0))
-                                    .px_2()
-                                    .py_1()
-                                    .rounded_md()
-                                    .bg(rgba(0x000000cc))
-                                    .text_xs()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(0xffffff))
-                                    .child(label),
-                            )
-                        },
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .bottom(px(0.0))
-                            .left(px(0.0))
-                            .right(px(0.0))
-                            // Watched share of the video; the time is not repeated as text.
-                            .h(px(5.0))
-                            .bg(rgba(0xffffff30))
-                            .child(div().h_full().w(relative(progress)).bg(rgb(ACCENT_VIOLET))),
-                    ),
+                self.video_thumbnail(&video, ThumbnailSize::Large, Some(progress))
+                    .h(px(card_w * 9.0 / 16.0)),
             )
             .child(
                 div()

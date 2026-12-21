@@ -99,6 +99,8 @@ pub(crate) fn visible_grid_search_slots(
 mod actions;
 mod comments;
 mod live;
+mod live_chat;
+pub(crate) use live_chat::ChatJump;
 mod overlays;
 mod pages;
 mod subscriptions;

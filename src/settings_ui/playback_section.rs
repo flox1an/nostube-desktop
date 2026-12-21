@@ -52,23 +52,6 @@ pub(super) fn render_playback(
         ),
     );
 
-    let lock_window_row = setting_row(
-        tr(lang, "settings.playback.lock_window_title"),
-        Some(tr(lang, "settings.playback.lock_window_desc")),
-        toggle_switch(
-            "lock-player-size-toggle",
-            settings.lock_player_size_to_video,
-            cx.listener(|this, _, _, cx| {
-                this.main_app.update(cx, |app, cx| {
-                    app.apply_settings_change(false, cx, |s, _, _| {
-                        s.lock_player_size_to_video = !s.lock_player_size_to_video;
-                    });
-                });
-                cx.notify();
-            }),
-        ),
-    );
-
     let volume_presets: &[f64] = &[25.0, 50.0, 75.0, 100.0];
     let volume_items: Vec<SegmentItem> = volume_presets
         .iter()
@@ -337,10 +320,6 @@ pub(super) fn render_playback(
             vec![playlist_row, related_row],
         ))
         .child(setting_section(None::<&str>, vec![volume_row]))
-        // macOS only for now (see `window_fit`).
-        .when(crate::window_fit::SUPPORTED, |el| {
-            el.child(setting_section(None::<&str>, vec![lock_window_row]))
-        })
         // macOS only for now (see `file_associations`).
         .when(crate::file_associations::SUPPORTED, |el| {
             el.child(setting_section(

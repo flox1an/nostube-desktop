@@ -373,7 +373,11 @@ impl NosTubeApp {
     ) -> AnyElement {
         let lang = self.settings.language;
         let viewport = window.viewport_size();
-        let sidebar_width = if self.show_info_sidebar { 310.0 } else { 0.0 };
+        let sidebar_width = if self.show_info_sidebar {
+            self.right_panel_width(window)
+        } else {
+            0.0
+        };
         // Shorts keep the top bar visible and have no transport bar: the frame starts just
         // below the top bar and runs down to a small bottom margin. Leave room for the
         // prev/next column on the right.

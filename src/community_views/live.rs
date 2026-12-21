@@ -132,7 +132,8 @@ impl NosTubeApp {
                 // Load directly into mpv, bypassing video_proxy and MediaCache so HLS segments are never cached.
                 self.player.load_urls(vec![direct_url], Vec::new(), 0.0);
                 self.community.active_live_stream = Some(stream.clone());
-                self.load_live_chat_for_stream(stream.address.clone(), None, cx);
+                self.load_live_chat(None, cx);
+                self.follow_live_chat_stream(cx);
                 self.main_view_mode = MainViewMode::Player;
                 self.show_info_sidebar = true;
                 self.right_sidebar_tab = RightSidebarTab::Chat;
@@ -151,49 +152,6 @@ impl NosTubeApp {
             }
         }
         cx.notify();
-    }
-
-    pub(crate) fn load_live_chat_for_stream(
-        &mut self,
-        stream_address: String,
-        until: Option<u64>,
-        cx: &mut Context<Self>,
-    ) {
-        let sub_id = self.community.live_chat.open_stream(stream_address.clone());
-        let relays = self
-            .session_state
-            .relay_plan(&self.settings.relays)
-            .read_relays;
-        self.community.live_chat_loading = true;
-        let (tx, rx) = oneshot::channel();
-        self.runtime.spawn(async move {
-            let res = fetch_live_chat(stream_address, until, relays).await;
-            let _ = tx.send(res);
-        });
-        cx.spawn(async move |this, cx| {
-            let Ok(res) = rx.await else {
-                return;
-            };
-            let _ = this.update(cx, |this, cx| {
-                this.community.live_chat_loading = false;
-                if let Ok(events) = res {
-                    let blocked = this
-                        .community
-                        .moderation_policy
-                        .self_reported_illegal_pubkeys
-                        .clone();
-                    this.community.live_chat.ingest_events(
-                        sub_id,
-                        &events,
-                        now_unix_secs(),
-                        &this.community.mutes,
-                        &blocked,
-                    );
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     pub(crate) fn render_live_view(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -277,12 +235,14 @@ impl NosTubeApp {
                                 .relative()
                                 .w_full()
                                 .h(px(164.0))
+                                .rounded_t(px(crate::components::CARD_IMAGE_RADIUS))
                                 .bg(rgb(0x0b0b10))
                                 .overflow_hidden()
                                 .children(thumb.observer)
                                 .child(if let Some(image) = thumb.loaded {
                                     img(image)
                                         .size_full()
+                                        .rounded_t(px(crate::components::CARD_IMAGE_RADIUS))
                                         .object_fit(ObjectFit::Cover)
                                         .into_any_element()
                                 } else {
@@ -485,215 +445,6 @@ impl NosTubeApp {
             })
             .when(!streams.is_empty(), |el| {
                 el.child(render_group("live-card", streams))
-            })
-            .into_any_element()
-    }
-
-    pub(crate) fn render_live_chat_panel(&self, cx: &mut Context<Self>) -> AnyElement {
-        let lang = self.settings.language;
-        let chat_draft = self
-            .session_state
-            .scope
-            .pubkey()
-            .map(|pk| {
-                self.community
-                    .live_chat_drafts
-                    .get_draft(&crate::live::chat::LiveChatDraftKey {
-                        owner_pubkey: pk.to_string(),
-                        stream_address: self.community.live_chat.stream_address.clone(),
-                    })
-                    .to_string()
-            })
-            .unwrap_or_default();
-
-        let mut chat_rows = Vec::new();
-        for msg in self
-            .community
-            .live_chat
-            .messages
-            .iter()
-            .rev()
-            .take(60)
-            .rev()
-        {
-            let is_zap = msg.zap_amount_sats.is_some();
-            let has_text = !msg.content.trim().is_empty();
-            chat_rows.push(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .py_2()
-                    .flex_shrink_0()
-                    .when(is_zap, |el| {
-                        el.px_2()
-                            .rounded_md()
-                            .bg(rgba(0xf59e0b1a))
-                            .border_l_2()
-                            .border_color(rgb(0xf59e0b))
-                            .border_b_1()
-                            .border_color(rgba(0xf59e0b33))
-                    })
-                    .when(!is_zap, |el| {
-                        el.border_b_1().border_color(rgb(BORDER_SUBTLE))
-                    })
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(div().flex_1().min_w_0().child(self.profile_identity(
-                                &msg.pubkey,
-                                None,
-                                24.,
-                            )))
-                            .when_some(msg.zap_amount_sats, |el, sats| {
-                                el.child(crate::components::zap_badge(sats))
-                            }),
-                    )
-                    .when(has_text, |el| {
-                        el.child(
-                            div()
-                                .pl(px(30.))
-                                .text_xs()
-                                .text_color(rgb(TEXT_PRIMARY))
-                                .child(self.render_rich_text(
-                                    SharedString::from(format!("live-chat-body-{}", msg.id)),
-                                    &msg.content,
-                                    false,
-                                    cx,
-                                )),
-                        )
-                    })
-                    .into_any_element(),
-            );
-        }
-
-        div()
-            .flex_1()
-            .min_h(px(0.0))
-            .w_full()
-            .flex()
-            .flex_col()
-            .p_3()
-            .gap_2()
-            .when(!self.community.live_chat.stream_address.is_empty(), |el| {
-                let oldest = self.community.live_chat.oldest_cursor();
-                let addr = self.community.live_chat.stream_address.clone();
-                el.child(
-                    div().flex().flex_row().justify_end().child(
-                        div()
-                            .id("chat-load-older")
-                            .px_2()
-                            .py_0p5()
-                            .rounded_sm()
-                            .bg(rgb(BG_BUTTON))
-                            .hover(|s| s.bg(rgb(BG_BUTTON_HOVER)))
-                            .cursor_pointer()
-                            .text_xs()
-                            .text_color(rgb(TEXT_SECONDARY))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.load_live_chat_for_stream(addr.clone(), oldest, cx);
-                            }))
-                            .child(tr(lang, "live.chat_load_older")),
-                    ),
-                )
-            })
-            .child(
-                div()
-                    .id("live-chat-messages")
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(if chat_rows.is_empty() {
-                        div()
-                            .text_xs()
-                            .text_color(rgb(TEXT_MUTED))
-                            .child(tr(lang, "live.chat_empty"))
-                            .into_any_element()
-                    } else {
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .children(chat_rows)
-                            .into_any_element()
-                    }),
-            )
-            .child(if self.session_state.scope.pubkey().is_none() {
-                div()
-                    .id("chat-guest-signin")
-                    .px_2()
-                    .py_1p5()
-                    .rounded_md()
-                    .bg(rgba(0x8b5cf624))
-                    .cursor_pointer()
-                    .text_xs()
-                    .text_color(rgb(ACCENT_VIOLET_TEXT))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.open_login_panel_for(Some(LoginReason::LiveChat), cx);
-                    }))
-                    .child(tr(lang, "live.chat_guest"))
-                    .into_any_element()
-            } else {
-                let focused = matches!(self.community.active_input, ActiveCommunityInput::LiveChat);
-                let chat_in_flight = self
-                    .community
-                    .delivery
-                    .get(&format!("chat:{}", self.community.live_chat.stream_address))
-                    .is_some_and(|op| {
-                        matches!(op.phase, OperationPhase::Signing | OperationPhase::Sending)
-                    });
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child({
-                        let mut buf = self.community.live_chat_editor.clone();
-                        buf.sync_text(&chat_draft);
-                        crate::ui_controls::text_input(
-                            "live-chat-input",
-                            &buf,
-                            tr(lang, "live.chat_placeholder"),
-                            focused,
-                            true,
-                        )
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.search_focused = false;
-                            this.community.active_input = ActiveCommunityInput::LiveChat;
-                            this.focus_handle.focus(window, cx);
-                            cx.notify();
-                        }))
-                    })
-                    .child(
-                        div()
-                            .id("live-chat-send")
-                            .self_end()
-                            .flex_shrink_0()
-                            .px_3()
-                            .py_1()
-                            .rounded_md()
-                            .bg(rgb(ACCENT_VIOLET))
-                            .hover(|s| s.bg(rgb(ACCENT_VIOLET_HOVER)))
-                            .cursor_pointer()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(TEXT_PRIMARY))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.submit_live_chat(cx);
-                            }))
-                            .child(if chat_in_flight {
-                                tr(lang, "delivery.sending").to_string()
-                            } else {
-                                format!("{} ⌘↵", tr(lang, "live.chat_send"))
-                            }),
-                    )
-                    .into_any_element()
             })
             .into_any_element()
     }

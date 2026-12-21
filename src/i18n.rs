@@ -270,11 +270,11 @@ catalogue! {
         "Please enter a valid http:// or https:// URL.",
     ),
     "time.just_now" => ("gerade eben", "just now"),
-    "settings.playback.lock_window_title" => (
+    "settings.appearance.lock_window_title" => (
         "Playergröße an Video koppeln",
         "Lock player size to video",
     ),
-    "settings.playback.lock_window_desc" => (
+    "settings.appearance.lock_window_desc" => (
         "Passt das Fenster an das Seitenverhältnis des laufenden Videos an und hält es beim Vergrößern und Verkleinern. Gilt im Player ohne Seitenleisten, nicht für Shorts.",
         "Sizes the window to the playing video's aspect ratio and keeps it while you resize. Applies in the player without sidebars, not to Shorts.",
     ),
@@ -368,8 +368,6 @@ catalogue! {
 
     // Transport bar
     "transport.playlist_badge" => ("Playlist {}/{} · Auto", "Playlist {}/{} · Auto"),
-    "transport.mute" => ("Stumm", "Mute"),
-    "transport.unmute" => ("Ton an", "Unmute"),
     "transport.cc" => ("CC", "CC"),
     "transport.subtitles_off" => ("Aus", "Off"),
     "transport.subtitle_track" => ("Untertitel {}", "Subtitle {}"),
@@ -454,6 +452,23 @@ catalogue! {
     // Settings window
     "settings.window_title" => ("Einstellungen", "Settings"),
     "settings.tab.general" => ("Allgemein", "General"),
+    "settings.tab.appearance" => ("Darstellung", "Appearance"),
+    "settings.appearance.chat" => ("LIVE-CHAT", "LIVE CHAT"),
+    "settings.appearance.chat_font_size" => ("Schriftgröße", "Font size"),
+    "settings.appearance.chat_avatars" => ("Avatare", "Avatars"),
+    "settings.appearance.chat_colored_names" => ("Farbige Namen", "Colored names"),
+    "settings.appearance.chat_timestamps" => ("Uhrzeit", "Timestamps"),
+    "settings.appearance.chat_trust" => ("Vertrauens-Badges", "Trust badges"),
+    "settings.appearance.chat_trust_desc" => (
+        "Fragt den Web-of-Trust-Dienst Relatr nach den Schreibenden im Chat, ohne dein Konto zu nennen.",
+        "Asks the web-of-trust service Relatr about the people in the chat, without naming your account.",
+    ),
+    "settings.appearance.chat_min_trust" => ("Mindestvertrauen", "Minimum trust"),
+    "settings.appearance.chat_min_trust_desc" => (
+        "Blendet Konten mit niedrigerem Wert aus. Konten ohne Wert bleiben sichtbar.",
+        "Hides accounts with a lower score. Accounts without a score stay visible.",
+    ),
+    "settings.appearance.off" => ("Aus", "Off"),
     "settings.tab.playback" => ("Wiedergabe", "Playback"),
     "settings.tab.content_filter" => ("Inhalte & Moderation", "Content & Moderation"),
     "settings.tab.cache" => ("Speicher", "Storage"),
@@ -914,6 +929,9 @@ catalogue! {
     ),
     "live.chat_title" => ("Live-Chat", "Live chat"),
     "live.chat_empty" => ("Noch keine Chatnachrichten.", "No chat messages yet."),
+    "live.trust_high" => ("Hohes Vertrauen ({} %)", "High trust ({}%)"),
+    "live.trust_medium" => ("Mittleres Vertrauen ({} %)", "Medium trust ({}%)"),
+    "live.trust_low" => ("Geringes Vertrauen ({} %)", "Low trust ({}%)"),
     "live.chat_load_older" => ("Ältere laden", "Load older"),
     "live.chat_jump_latest" => ("Zu den neuesten", "Jump to latest"),
     "live.chat_placeholder" => (

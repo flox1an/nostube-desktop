@@ -296,6 +296,8 @@ impl NosTubeApp {
                     &this.community.mutes,
                     &blocked,
                 );
+                // Show the message just sent, even if the user had scrolled up.
+                this.live_chat_jump = Some(super::ChatJump::Latest);
             },
             |this, outcome, cx| {
                 if let Some(other) = outcome {

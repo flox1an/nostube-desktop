@@ -1,4 +1,6 @@
+use crate::components::{Thumbnail, ThumbnailSize, thumbnail};
 use crate::*;
+use gpui::Div;
 use nostr_feed::ImageRequest;
 use std::cell::RefCell;
 use tokio::sync::watch;
@@ -155,6 +157,24 @@ impl NosTubeApp {
             slot.loaded = Some(self.images.blurred_copy(&key, loaded));
         }
         slot
+    }
+
+    /// The thumbnail component for a video, optionally with its watched share.
+    pub(crate) fn video_thumbnail(
+        &self,
+        video: &VideoItem,
+        size: ThumbnailSize,
+        progress: Option<f32>,
+    ) -> Div {
+        let slot = self.video_thumbnail_image(video);
+        thumbnail(Thumbnail {
+            image: slot.loaded,
+            observer: slot.observer,
+            duration_label: (video.duration_secs > 0)
+                .then(|| nostr_feed::format_duration(video.duration_secs).into()),
+            progress,
+            size,
+        })
     }
 
     pub(crate) fn poll_images(&mut self) -> bool {

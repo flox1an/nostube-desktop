@@ -7,6 +7,7 @@ impl NosTubeApp {
                 cx.background_executor().timer(FRAME_POLL_INTERVAL).await;
                 let keep_running = this.update(cx, |this, cx| {
                     this.resolve_profiles(cx);
+                    this.resolve_personal_scores(cx);
                     let mut changed = this.poll_images();
 
                     let pending_files: Vec<std::path::PathBuf> = this

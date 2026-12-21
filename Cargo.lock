@@ -3417,6 +3417,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "image",
+ "jiff",
  "keyring",
  "negentropy",
  "nostr",

@@ -1,3 +1,4 @@
+use crate::components::ThumbnailSize;
 use crate::*;
 
 impl NosTubeApp {
@@ -243,12 +244,14 @@ impl NosTubeApp {
                                         .relative()
                                         .w_full()
                                         .h(px(150.0))
+                                        .rounded_t(px(crate::components::CARD_IMAGE_RADIUS))
                                         .bg(rgb(0x0b0b10))
                                         .overflow_hidden()
                                         .children(thumb.observer)
                                         .child(if let Some(image) = thumb.loaded {
                                             img(image)
                                                 .size_full()
+                                                .rounded_t(px(crate::components::CARD_IMAGE_RADIUS))
                                                 .object_fit(ObjectFit::Cover)
                                                 .into_any_element()
                                         } else {
@@ -352,12 +355,6 @@ impl NosTubeApp {
                     let mut cards = Vec::with_capacity(catalog.shorts.len());
                     for (idx, sh) in catalog.shorts.iter().enumerate() {
                         let is_current = current_id == Some(sh.id.as_str());
-                        let thumb = self.video_thumbnail_image(sh);
-                        let dur = if sh.duration_secs > 0 {
-                            Some(nostr_feed::format_duration(sh.duration_secs))
-                        } else {
-                            None
-                        };
                         let sh_click = sh.clone();
                         cards.push(
                             div()
@@ -386,44 +383,8 @@ impl NosTubeApp {
                                     );
                                 }))
                                 .child(
-                                    div()
-                                        .relative()
-                                        .w_full()
-                                        .h(px(short_width * 1.5))
-                                        .bg(rgb(0x0b0b10))
-                                        .overflow_hidden()
-                                        .children(thumb.observer)
-                                        .child(if let Some(image) = thumb.loaded {
-                                            img(image)
-                                                .size_full()
-                                                .object_fit(ObjectFit::Cover)
-                                                .into_any_element()
-                                        } else {
-                                            div()
-                                                .size_full()
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .text_xl()
-                                                .text_color(rgb(TEXT_MUTED))
-                                                .child(icons::icon(icons::Icon::Play, 22.0))
-                                                .into_any_element()
-                                        })
-                                        .when_some(dur, |el, label| {
-                                            el.child(
-                                                div()
-                                                    .absolute()
-                                                    .bottom(px(8.0))
-                                                    .right(px(8.0))
-                                                    .px_2()
-                                                    .py_1()
-                                                    .rounded_md()
-                                                    .bg(rgba(0x000000cc))
-                                                    .text_xs()
-                                                    .text_color(rgb(0xffffff))
-                                                    .child(label),
-                                            )
-                                        }),
+                                    self.video_thumbnail(sh, ThumbnailSize::Large, None)
+                                        .h(px(short_width * 1.5)),
                                 )
                                 .child(
                                     div()

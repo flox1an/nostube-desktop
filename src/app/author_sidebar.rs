@@ -160,6 +160,7 @@ impl NosTubeApp {
                         .child(if let Some(image) = thumb.loaded {
                             img(image)
                                 .size_full()
+                                .rounded(px(7.0)) // rounded_lg less the border
                                 .object_fit(ObjectFit::Cover)
                                 .into_any_element()
                         } else {
@@ -182,6 +183,7 @@ impl NosTubeApp {
                                 .px_2()
                                 .py_2()
                                 .bg(rgba(0x000000b8))
+                                .rounded_b(px(7.0))
                                 .text_xs()
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(rgb(0xffffff))

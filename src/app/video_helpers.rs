@@ -651,6 +651,8 @@ pub(crate) fn render_avatar(
         .child(if let Some(img_data) = image.loaded {
             img(img_data)
                 .size_full()
+                // The parent only clips to its rectangle.
+                .rounded_full()
                 .object_fit(ObjectFit::Cover)
                 .into_any_element()
         } else {

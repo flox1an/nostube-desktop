@@ -439,6 +439,43 @@ pub async fn fetch_live_chat(
     fetch_filters_once(&relays, vec![filter], 4).await
 }
 
+/// Sends new chat events of a stream until the receiver is dropped. The client reconnects
+/// and subscribes again by itself.
+pub async fn follow_live_chat(
+    stream_address: String,
+    relays: Vec<String>,
+    events: tokio::sync::mpsc::UnboundedSender<Event>,
+) {
+    use futures::StreamExt;
+    let client = Client::default();
+    for url in filter_ws_relays(&relays) {
+        let _ = client.add_relay(url).await;
+    }
+    client.connect().await;
+    let mut notifications = client.notifications();
+    // Overlaps with the history request; the chat drops duplicates.
+    let since = nostr_sdk::prelude::Timestamp::from(now_unix_secs().saturating_sub(60));
+    let filter = build_live_chat_filter(&stream_address, None, INITIAL_CHAT_LIMIT).since(since);
+    if let Err(err) = client.subscribe(filter).await {
+        eprintln!("[live-chat] subscription failed: {err}");
+    }
+    loop {
+        tokio::select! {
+            () = events.closed() => break,
+            notification = notifications.next() => match notification {
+                Some(nostr_sdk::prelude::ClientNotification::Event { event, .. }) => {
+                    if events.send((*event).clone()).is_err() {
+                        break;
+                    }
+                }
+                Some(_) => {}
+                None => break,
+            },
+        }
+    }
+    client.disconnect().await;
+}
+
 pub async fn fetch_subscriptions_videos_simple(
     followed_pubkeys: Vec<String>,
     relays: Vec<String>,
@@ -502,4 +539,56 @@ pub async fn publish_event_per_relay(
         crate::local_relay::ingest([&event]).await;
     }
     results
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures::{SinkExt, StreamExt};
+    use nostr_sdk::prelude::{EventBuilder, FinalizeEvent, Keys, Tag, Timestamp};
+    use tokio_tungstenite::tungstenite::Message;
+
+    /// A relay with an empty history that sends one chat message after EOSE.
+    #[tokio::test]
+    async fn chat_messages_arrive_while_the_stream_is_open() {
+        let address = "30311:abc:stream";
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let message = EventBuilder::new(Kind::from_u16(1311), "hello")
+            .tag(Tag::parse(["a", address]).unwrap())
+            .custom_created_at(Timestamp::now())
+            .finalize(&Keys::generate())
+            .unwrap();
+        let sent = serde_json::to_value(&message).unwrap();
+        let relay = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            while let Some(Ok(frame)) = socket.next().await {
+                let Message::Text(text) = frame else { continue };
+                let request: serde_json::Value = serde_json::from_str(&text).unwrap();
+                if request[0] != "REQ" {
+                    continue;
+                }
+                assert_eq!(request[2]["#a"][0], address);
+                for reply in [
+                    serde_json::json!(["EOSE", request[1]]),
+                    serde_json::json!(["EVENT", request[1], sent]),
+                ] {
+                    let frame = Message::Text(reply.to_string().into());
+                    socket.send(frame).await.unwrap();
+                }
+            }
+        });
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let follow = tokio::spawn(follow_live_chat(address.into(), vec![url], tx));
+        let limit = Duration::from_secs(10);
+        let received = tokio::time::timeout(limit, rx.recv()).await.unwrap();
+        assert_eq!(received.unwrap().id, message.id);
+
+        // Closing the stream ends the subscription and the connection.
+        drop(rx);
+        tokio::time::timeout(limit, follow).await.unwrap().unwrap();
+        tokio::time::timeout(limit, relay).await.unwrap().unwrap();
+    }
 }

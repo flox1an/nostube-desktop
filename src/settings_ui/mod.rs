@@ -1,3 +1,4 @@
+mod appearance_section;
 mod cache_section;
 mod filter_section;
 mod general_and_network;
@@ -21,6 +22,7 @@ use crate::{CloseWindow, NosTubeApp};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SettingsTab {
     General,
+    Appearance,
     Playback,
     ContentFilter,
     Cache,
@@ -253,6 +255,7 @@ impl SettingsWindow {
     fn visible_tabs(&self) -> Vec<SettingsTab> {
         let mut tabs = vec![
             SettingsTab::General,
+            SettingsTab::Appearance,
             SettingsTab::Playback,
             SettingsTab::ContentFilter,
             SettingsTab::Cache,
@@ -501,6 +504,7 @@ impl Render for SettingsWindow {
 
         let content: AnyElement = match self.tab {
             SettingsTab::General => general_and_network::render_general(self, &settings, cx),
+            SettingsTab::Appearance => appearance_section::render_appearance(&settings, cx),
             SettingsTab::Playback => playback_section::render_playback(self, &settings, cx),
             SettingsTab::ContentFilter => {
                 filter_section::render_content_filter(self, &settings, cx)
@@ -570,6 +574,15 @@ impl Render for SettingsWindow {
                 None,
                 SettingsTab::General,
                 self.tab == SettingsTab::General,
+                cx,
+            ))
+            .child(nav_item(
+                "settings-tab-appearance",
+                "◐",
+                tr(lang, "settings.tab.appearance"),
+                None,
+                SettingsTab::Appearance,
+                self.tab == SettingsTab::Appearance,
                 cx,
             ))
             .child({

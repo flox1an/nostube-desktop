@@ -1,6 +1,7 @@
 use super::cards::{
     CARD_TITLE_HEIGHT_PX, CARD_TITLE_LINE_HEIGHT_PX, CARD_TITLE_LINES, normalize_card_title,
 };
+use crate::components::ThumbnailSize;
 use crate::*;
 
 fn thumbnail_height(width: f32, portrait: bool) -> f32 {
@@ -29,12 +30,6 @@ impl NosTubeApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let lang = self.settings.language;
-        let thumb = self.video_thumbnail_image(video);
-        let duration_label = if video.duration_secs > 0 {
-            Some(nostr_feed::format_duration(video.duration_secs))
-        } else {
-            None
-        };
         let published = relative_time_label(video.published_at, lang);
         let title = truncate_chars(&single_line(&video.title), 44);
         let author = self.video_identity(video);
@@ -112,46 +107,10 @@ impl NosTubeApp {
                 )
             })
             .child(
-                div()
-                    .relative()
+                self.video_thumbnail(video, ThumbnailSize::Small, None)
                     .flex_shrink_0()
                     .w(px(thumb_w))
-                    .h(px(thumb_h))
-                    .rounded_md()
-                    .overflow_hidden()
-                    .bg(rgb(0x0b0b10))
-                    .children(thumb.observer)
-                    .child(if let Some(image) = thumb.loaded {
-                        img(image)
-                            .w_full()
-                            .h_full()
-                            .object_fit(ObjectFit::Cover)
-                            .into_any_element()
-                    } else {
-                        div()
-                            .size_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_xs()
-                            .text_color(rgb(TEXT_MUTED))
-                            .child(icons::icon(icons::Icon::Play, 14.0))
-                            .into_any_element()
-                    })
-                    .when_some(duration_label, |el, label| {
-                        el.child(
-                            div()
-                                .absolute()
-                                .bottom(px(3.0))
-                                .right(px(3.0))
-                                .px_1()
-                                .rounded_sm()
-                                .bg(rgba(0x000000d0))
-                                .text_xs()
-                                .text_color(rgb(0xffffff))
-                                .child(label),
-                        )
-                    }),
+                    .h(px(thumb_h)),
             )
             .child(
                 div()
@@ -264,12 +223,6 @@ impl NosTubeApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let lang = self.settings.language;
-        let thumb = self.video_thumbnail_image(video);
-        let duration_label = if video.duration_secs > 0 {
-            Some(nostr_feed::format_duration(video.duration_secs))
-        } else {
-            None
-        };
         let title = normalize_card_title(&video.title);
         let author = self.video_identity(video);
         // Relative publish date like nostube web ("3 days ago"); kind as fallback.
@@ -313,30 +266,8 @@ impl NosTubeApp {
                 this.open_video(video_for_click.clone(), queue.clone(), window, cx);
             }))
             .child(
-                div()
-                    .relative()
-                    .w_full()
+                self.video_thumbnail(video, ThumbnailSize::Large, progress)
                     .h(px(thumb_height))
-                    .bg(rgb(0x0b0b10))
-                    .overflow_hidden()
-                    .children(thumb.observer)
-                    .child(if let Some(image) = thumb.loaded {
-                        img(image)
-                            .w_full()
-                            .h_full()
-                            .object_fit(ObjectFit::Cover)
-                            .into_any_element()
-                    } else {
-                        div()
-                            .size_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_xl()
-                            .text_color(rgb(TEXT_MUTED))
-                            .child(icons::icon(icons::Icon::Play, 22.0))
-                            .into_any_element()
-                    })
                     .when_some(warning, |el, _| {
                         el.child(
                             div()
@@ -351,34 +282,6 @@ impl NosTubeApp {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(rgb(0xffffff))
                                 .child(tr(lang, "common.nsfw")),
-                        )
-                    })
-                    .when_some(duration_label, |el, label| {
-                        el.child(
-                            div()
-                                .absolute()
-                                .bottom(px(8.0))
-                                .right(px(8.0))
-                                .px_2()
-                                .py_1()
-                                .rounded_md()
-                                .bg(rgba(0x000000cc))
-                                .text_xs()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(0xffffff))
-                                .child(label),
-                        )
-                    })
-                    .when_some(progress, |el, value| {
-                        el.child(
-                            div()
-                                .absolute()
-                                .bottom(px(0.0))
-                                .left(px(0.0))
-                                .right(px(0.0))
-                                .h(px(3.0))
-                                .bg(rgba(0xffffff24))
-                                .child(div().h_full().w(relative(value)).bg(rgb(ACCENT_VIOLET))),
                         )
                     }),
             )

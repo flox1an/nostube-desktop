@@ -332,87 +332,18 @@ impl NosTubeApp {
             }
         }
 
+        // The same cards as "Continue watching" on the home page.
         let make_row = |id_base: &'static str,
                         idx: usize,
                         entry: &crate::watch_history::WatchEntry,
                         cx: &mut Context<Self>| {
-            let vid = entry.video.clone();
-            let remove_id = entry.video.id.clone();
-            let pct = entry.progress().clamp(0.0, 1.0);
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .p_2()
-                .rounded_md()
-                .bg(rgb(BG_ELEVATED))
-                .border_1()
-                .border_color(rgb(BORDER_SUBTLE))
-                .child(
-                    div()
-                        .id((id_base, idx))
-                        .flex_1()
-                        .min_w_0()
-                        .cursor_pointer()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.open_video_internal(vid.clone(), ActiveQueue::GlobalFeed, cx);
-                        }))
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(TEXT_PRIMARY))
-                                .truncate()
-                                .child(format!(
-                                    "{} · {}",
-                                    entry.video.title,
-                                    crate::format_time(entry.position)
-                                )),
-                        )
-                        .child(
-                            div()
-                                .w_full()
-                                .h(px(3.0))
-                                .rounded_full()
-                                .bg(rgba(0xffffff1a))
-                                .child(
-                                    div()
-                                        .h_full()
-                                        .w(gpui::relative(pct))
-                                        .rounded_full()
-                                        .bg(rgb(ACCENT_VIOLET)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(TEXT_MUTED))
-                                .child(self.video_identity(&entry.video)),
-                        ),
-                )
-                .child(
-                    div()
-                        .id((id_base, idx + 10_000))
-                        .px_2()
-                        .py_0p5()
-                        .rounded_sm()
-                        .bg(rgb(BG_BUTTON))
-                        .cursor_pointer()
-                        .text_xs()
-                        .text_color(rgb(TEXT_SECONDARY))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.history.remove(&remove_id);
-                            let _ = this.history.save();
-                            cx.notify();
-                        }))
-                        .child(tr(lang, "common.remove")),
-                )
-                .into_any_element()
+            self.render_continue_compact_card(
+                (id_base, idx),
+                entry,
+                ActiveQueue::GlobalFeed,
+                None,
+                cx,
+            )
         };
 
         let continue_count = snapshot.continue_watching.len().to_string();
@@ -456,7 +387,7 @@ impl NosTubeApp {
                             .text_color(rgb(TEXT_SECONDARY))
                             .child(tr(lang, label_key)),
                     )
-                    .child(div().flex().flex_col().gap_1().children(rows))
+                    .child(div().flex().flex_col().gap_2().children(rows))
                     .into_any_element(),
             );
         }
@@ -521,7 +452,7 @@ impl NosTubeApp {
                                 .text_color(rgb(TEXT_SECONDARY))
                                 .child(tf(lang, "library.continue", &[&continue_count])),
                         )
-                        .child(div().flex().flex_col().gap_1().children(continue_rows)),
+                        .child(div().flex().flex_col().gap_2().children(continue_rows)),
                 )
             })
             .child(if grouped_els.is_empty() {

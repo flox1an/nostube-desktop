@@ -157,6 +157,9 @@ impl NosTubeApp {
                 self.main_view_mode,
                 MainViewMode::Player | MainViewMode::Shorts
             );
+        self.follow_live_chat(
+            show_info && self.is_live_mode() && self.right_sidebar_tab == RightSidebarTab::Chat,
+        );
         self.sync_window_lock(show_feed || show_info, window, cx);
         let overlay_cinema = matches!(
             self.main_view_mode,
@@ -254,7 +257,9 @@ impl NosTubeApp {
                             })
                         }),
                 )
-                .when(show_info, |el| el.child(self.render_info_sidebar(cx)))
+                .when(show_info, |el| {
+                    el.child(self.render_right_panel(window, cx))
+                })
                 .into_any_element()
         } else {
             let show_bottom_transport = self.show_bottom_transport_bar();
@@ -363,7 +368,9 @@ impl NosTubeApp {
                             .flex()
                             .flex_row()
                             .child(self.render_shorts_stage(window, cx))
-                            .when(show_info, |el| el.child(self.render_info_sidebar(cx))),
+                            .when(show_info, |el| {
+                                el.child(self.render_right_panel(window, cx))
+                            }),
                     )
                     .into_any_element(),
                 MainViewMode::Player => div()
@@ -392,7 +399,9 @@ impl NosTubeApp {
                                 el.child(self.render_transport_bar(false, cx))
                             }),
                     )
-                    .when(show_info, |el| el.child(self.render_info_sidebar(cx)))
+                    .when(show_info, |el| {
+                        el.child(self.render_right_panel(window, cx))
+                    })
                     .into_any_element(),
             }
         };

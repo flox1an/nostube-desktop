@@ -267,6 +267,16 @@ impl LiveChatState {
         added
     }
 
+    /// Drops the oldest messages beyond `keep`, so that a long stream does not pile up.
+    /// They can be loaded again as older messages.
+    pub fn trim_to_newest(&mut self, keep: usize) {
+        let excess = self.messages.len().saturating_sub(keep);
+        for msg in self.messages.drain(..excess) {
+            self.seen_ids.remove(&msg.id);
+        }
+        self.oldest_timestamp = self.messages.first().map(|msg| msg.created_at);
+    }
+
     /// Returns the timestamp cursor for fetching older chat pages before the oldest message.
     pub fn oldest_cursor(&self) -> Option<u64> {
         self.oldest_timestamp
@@ -638,6 +648,28 @@ mod tests {
         assert_eq!(
             state.ingest_events(sub_b, &[after_close], 1_010, &mutes, &blocked),
             0
+        );
+    }
+
+    #[test]
+    fn trimmed_messages_can_be_loaded_again() {
+        let keys = Keys::generate();
+        let address = "30311:pub:stream";
+        let events: Vec<Event> = (0..4)
+            .map(|i| signed_chat_event(&keys, address, &format!("m{i}"), 1_000 + i))
+            .collect();
+        let mutes = MuteListState::guest();
+        let blocked = HashSet::new();
+        let mut state = LiveChatState::new();
+        let sub = state.open_stream(address);
+        state.ingest_events(sub, &events, 2_000, &mutes, &blocked);
+
+        state.trim_to_newest(2);
+        assert_eq!(state.messages.len(), 2);
+        assert_eq!(state.oldest_cursor(), Some(1_002));
+        assert_eq!(
+            state.ingest_events(sub, &events, 2_000, &mutes, &blocked),
+            2
         );
     }
 

@@ -5,6 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 
 const DEFAULT_VOLUME: f64 = 80.0;
+pub const DEFAULT_RIGHT_PANEL_WIDTH: f32 = 310.0;
 const DEFAULT_MAX_CACHE_SIZE_MB: u64 = 2048;
 pub const MIN_CACHE_SIZE_MB: u64 = 128;
 pub const MAX_CACHE_SIZE_MB: u64 = 102_400;
@@ -50,6 +51,48 @@ pub enum SearchMode {
     Offline,
 }
 
+/// How the live chat looks. Defaults match the web app, plus avatars.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChatAppearance {
+    pub font_size: u8,
+    pub avatars: bool,
+    pub colored_names: bool,
+    pub timestamps: bool,
+    pub trust_badges: bool,
+    /// Hides senders whose known trust score is below this percentage; 0 = off.
+    pub min_trust_percent: u8,
+}
+
+impl ChatAppearance {
+    pub const FONT_SIZES: [u8; 4] = [12, 14, 16, 18];
+    pub const MIN_TRUST_PERCENTS: [u8; 4] = [0, 20, 40, 70];
+
+    /// Replaces values the settings window does not offer by their defaults.
+    fn sanitize(&mut self) {
+        let default = Self::default();
+        if !Self::FONT_SIZES.contains(&self.font_size) {
+            self.font_size = default.font_size;
+        }
+        if !Self::MIN_TRUST_PERCENTS.contains(&self.min_trust_percent) {
+            self.min_trust_percent = default.min_trust_percent;
+        }
+    }
+}
+
+impl Default for ChatAppearance {
+    fn default() -> Self {
+        Self {
+            font_size: 14,
+            avatars: true,
+            colored_names: true,
+            timestamps: false,
+            trust_badges: true,
+            min_trust_percent: 0,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
@@ -71,6 +114,9 @@ pub struct AppSettings {
     /// macOS: size the main window to the playing video's aspect ratio and keep that
     /// ratio while resizing ("Lock player size to video").
     pub lock_player_size_to_video: bool,
+    /// Wanted width of the right panel in px; drawn narrower if the window is too small.
+    pub right_panel_width: f32,
+    pub chat: ChatAppearance,
     pub preset_pubkey: Option<String>,
     pub daily_grouping: bool,
     pub auto_advance_playlists: bool,
@@ -96,6 +142,8 @@ impl Default for AppSettings {
             use_image_proxy: false,
             image_proxy_url: crate::nostr_feed::IMGPROXY_BASE_URL.to_string(),
             lock_player_size_to_video: false,
+            right_panel_width: DEFAULT_RIGHT_PANEL_WIDTH,
+            chat: ChatAppearance::default(),
             preset_pubkey: None,
             daily_grouping: true,
             auto_advance_playlists: true,
@@ -162,6 +210,7 @@ impl AppSettings {
         settings.max_cache_size_mb = settings
             .max_cache_size_mb
             .clamp(MIN_CACHE_SIZE_MB, MAX_CACHE_SIZE_MB);
+        settings.chat.sanitize();
         settings
     }
 
@@ -239,6 +288,24 @@ mod tests {
         assert!(s.cache_thumbnails);
         assert!(s.cache_videos);
         assert_eq!(s.max_cache_size_mb, 2048);
+    }
+
+    #[test]
+    fn chat_appearance_survives_missing_and_odd_values() {
+        // Settings saved before the chat options existed.
+        let old: AppSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.chat, ChatAppearance::default());
+
+        let mut chat: ChatAppearance =
+            serde_json::from_str(r#"{"font_size": 99, "min_trust_percent": 40}"#).unwrap();
+        chat.sanitize();
+        assert_eq!(
+            chat,
+            ChatAppearance {
+                min_trust_percent: 40,
+                ..Default::default()
+            }
+        );
     }
 
     #[test]
@@ -390,6 +457,15 @@ mod tests {
             use_image_proxy: true,
             image_proxy_url: "https://img.example.test".to_string(),
             lock_player_size_to_video: true,
+            right_panel_width: 412.5,
+            chat: ChatAppearance {
+                font_size: 18,
+                avatars: false,
+                colored_names: false,
+                timestamps: true,
+                trust_badges: false,
+                min_trust_percent: 70,
+            },
             relays: vec![
                 RelayEntry {
                     url: "wss://custom.relay".to_string(),
@@ -433,6 +509,8 @@ mod tests {
             decoded.lock_player_size_to_video,
             original.lock_player_size_to_video
         );
+        assert_eq!(decoded.chat, original.chat);
+        assert_eq!(decoded.right_panel_width, original.right_panel_width);
         assert_eq!(decoded.preset_pubkey, original.preset_pubkey);
         assert_eq!(decoded.daily_grouping, original.daily_grouping);
         assert_eq!(

@@ -375,14 +375,18 @@ impl NosTubeApp {
         self.profile_identity(&video.pubkey, video.author_name.as_deref(), 20.)
     }
 
-    pub(super) fn profile_identity(&self, key: &str, hint: Option<&str>, size: f32) -> AnyElement {
-        let (name, handle) = self.profile_labels(key, hint);
+    pub(super) fn avatar_image(&self, key: &str) -> ImageSlot {
         let picture = self
             .profiles
             .known
             .get(key)
             .and_then(|p| p.picture.as_deref());
-        let image = self.image(ImageKind::Avatar, picture, key);
+        self.image(ImageKind::Avatar, picture, key)
+    }
+
+    pub(super) fn profile_identity(&self, key: &str, hint: Option<&str>, size: f32) -> AnyElement {
+        let (name, handle) = self.profile_labels(key, hint);
+        let image = self.avatar_image(key);
         let stacked = size >= 32.;
         div()
             .flex()

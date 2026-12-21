@@ -15,6 +15,7 @@ mod playback_controller;
 mod player_canvas;
 pub(crate) mod render_stats;
 mod rich_text;
+mod right_panel;
 mod search_filters;
 mod shell;
 mod shorts;

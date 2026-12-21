@@ -31,6 +31,31 @@ pub(crate) struct BuiltRichText {
     pub(crate) spans: Vec<RichLinkSpan>,
 }
 
+impl BuiltRichText {
+    /// Puts `lead` and the author's name in front, so that a chat message starts on the
+    /// author's line: "lead" + "name: text". The name links to the profile and is the
+    /// first span.
+    pub(crate) fn with_author(mut self, lead: &str, name: &str, pubkey: &str) -> Self {
+        let start = lead.len();
+        let end = start + name.len();
+        self.text = format!("{lead}{name}: {}", self.text);
+        for span in &mut self.spans {
+            span.range = span.range.start + end + 2..span.range.end + end + 2;
+        }
+        self.spans.insert(
+            0,
+            RichLinkSpan {
+                range: start..end,
+                action: RichLinkAction::Profile {
+                    pubkey_hex: pubkey.to_owned(),
+                    relays: Vec::new(),
+                },
+            },
+        );
+        self
+    }
+}
+
 /// Parses plain text containing inline timestamps (optional), `nostr:` NIP-19 URIs
 /// (`npub1`, `nprofile1`, `nevent1`, `naddr1`, `note1`), and `http(s)://` URLs.
 ///
@@ -444,6 +469,10 @@ impl NosTubeApp {
         include_timestamps: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.rich_text_element(id, self.build_rich_text(input, include_timestamps), &[], cx)
+    }
+
+    pub(crate) fn build_rich_text(&self, input: &str, include_timestamps: bool) -> BuiltRichText {
         let lang = self.settings.language;
         let nostr_video_label = tr(lang, "richtext.nostr_video");
         let lists: [&[VideoItem]; 3] = [
@@ -451,14 +480,24 @@ impl NosTubeApp {
             &self.related_videos,
             &self.community.subscriptions.items,
         ];
-        let built = build_rich_text(
+        build_rich_text(
             input,
             include_timestamps,
             nostr_video_label,
             |pk| self.profile_labels(pk, None).0,
             |bech32| find_local_video_title(bech32, &lists),
-        );
+        )
+    }
 
+    /// Text with clickable links. `lead_styles` replace the default style of whatever they
+    /// cover; they must be sorted and come before all other links.
+    pub(crate) fn rich_text_element(
+        &self,
+        id: impl Into<ElementId>,
+        built: BuiltRichText,
+        lead_styles: &[(Range<usize>, HighlightStyle)],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let ts_style = HighlightStyle {
             color: Some(rgb(ACCENT_VIOLET_TEXT).into()),
             font_weight: Some(FontWeight::MEDIUM),
@@ -482,9 +521,11 @@ impl NosTubeApp {
         };
 
         let ranges: Vec<Range<usize>> = built.spans.iter().map(|s| s.range.clone()).collect();
-        let highlights: Vec<(Range<usize>, HighlightStyle)> = built
+        let styled_to = lead_styles.last().map_or(0, |(range, _)| range.end);
+        let links = built
             .spans
             .iter()
+            .filter(|s| s.range.start >= styled_to)
             .map(|s| {
                 let style = match s.action {
                     RichLinkAction::Timestamp(_) => ts_style,
@@ -492,8 +533,9 @@ impl NosTubeApp {
                     RichLinkAction::Nip19Video(_) | RichLinkAction::Url(_) => link_style,
                 };
                 (s.range.clone(), style)
-            })
-            .collect();
+            });
+        let highlights: Vec<(Range<usize>, HighlightStyle)> =
+            lead_styles.iter().cloned().chain(links).collect();
         let actions: Vec<RichLinkAction> = built.spans.into_iter().map(|s| s.action).collect();
         let app = cx.entity().downgrade();
 
@@ -546,6 +588,25 @@ mod tests {
         let mut bytes = [0u8; 32];
         bytes[31] = seed.max(1);
         PublicKey::from_slice(&bytes).expect("valid pubkey")
+    }
+
+    #[test]
+    fn author_prefix_shifts_links_and_links_to_the_profile() {
+        let built = build_rich_text(
+            "see https://example.com/a",
+            false,
+            "",
+            |_| "".into(),
+            |_| None,
+        );
+        let built = built.with_author("  ", "Zoë", "abc");
+        assert_eq!(built.text, "  Zoë: see example.com/a");
+        assert_eq!(&built.text[built.spans[0].range.clone()], "Zoë");
+        assert!(matches!(
+            &built.spans[0].action,
+            RichLinkAction::Profile { pubkey_hex, .. } if pubkey_hex == "abc"
+        ));
+        assert_eq!(&built.text[built.spans[1].range.clone()], "example.com/a");
     }
 
     #[test]
