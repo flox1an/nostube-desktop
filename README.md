@@ -52,7 +52,7 @@ npm run docs:dev
 - Rust toolchain (Edition 2024)
 - `libmpv` development headers and library (`pkg-config`)
   - **macOS:** `brew install mpv pkg-config`
-  - **Debian / Ubuntu:** `sudo apt install libmpv-dev pkg-config`
+  - **Debian / Ubuntu:** see [`docs/guide/installation.md`](docs/guide/installation.md#linux) for the full package list
 
 ## Building & Running
 
