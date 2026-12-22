@@ -297,6 +297,7 @@ impl NosTubeApp {
             self.account_session = None;
             self.session_state.logout();
             self.on_community_logout();
+            self.leave_account_views();
             self.update_sync();
             self.read_local_comments(cx);
             self.runtime.spawn(async move {

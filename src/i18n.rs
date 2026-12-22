@@ -917,10 +917,6 @@ catalogue! {
     ),
     "library.likes" => ("Likes ({})", "Likes ({})"),
     "library.playlists" => ("Playlists ({})", "Playlists ({})"),
-    "library.guest_hint" => (
-        "Melde dich an, um deine Likes und Playlists anzuzeigen.",
-        "Sign in to view your likes and playlists.",
-    ),
     "playlists.title" => ("Playlists", "Playlists"),
     "playlists.liked" => ("Gefällt mir ({})", "Liked ({})"),
     "playlists.liked_empty" => ("Noch keine gelikten Videos.", "No liked videos yet."),

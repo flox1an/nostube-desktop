@@ -174,130 +174,65 @@ impl NosTubeApp {
             .gap_4()
             .child(
                 div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_base()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(TEXT_PRIMARY))
-                            .child(tr(lang, "playlists.title")),
-                    )
-                    .child(
-                        div()
-                            .id("playlists-open-history-btn")
-                            .px_3()
-                            .py_1()
-                            .rounded_md()
-                            .bg(rgb(BG_BUTTON))
-                            .hover(|s| s.bg(rgb(BG_BUTTON_HOVER)))
-                            .border_1()
-                            .border_color(rgb(BORDER_SUBTLE))
-                            .cursor_pointer()
-                            .text_xs()
-                            .text_color(rgb(TEXT_PRIMARY))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.push_nav_snapshot();
-                                this.open_history_view(cx);
-                            }))
-                            .child(tr(lang, "profile.history")),
-                    ),
+                    .text_base()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(TEXT_PRIMARY))
+                    .child(tr(lang, "playlists.title")),
             )
-            .when(owner.is_none(), |el| {
-                el.child(
-                    div()
-                        .p_4()
-                        .rounded_md()
-                        .bg(rgb(BG_ELEVATED))
-                        .border_1()
-                        .border_color(rgb(BORDER_SUBTLE))
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(TEXT_SECONDARY))
-                                .child(tr(lang, "library.guest_hint")),
-                        )
-                        .child(
-                            div()
-                                .id("playlists-signin-btn")
-                                .px_3()
-                                .py_1()
-                                .rounded_md()
-                                .bg(rgb(ACCENT_VIOLET))
-                                .cursor_pointer()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(0xffffff))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.open_login_panel_for(None, cx);
-                                }))
-                                .child(tr(lang, "topbar.sign_in")),
-                        ),
-                )
-            })
-            .when(owner.is_some(), |el| {
-                el.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(TEXT_SECONDARY))
-                                .child(tf(lang, "playlists.liked", &[&likes_count])),
-                        )
-                        .child(if liked_rows.is_empty() {
-                            div()
-                                .text_xs()
-                                .text_color(rgb(TEXT_MUTED))
-                                .child(tr(lang, "playlists.liked_empty"))
-                                .into_any_element()
-                        } else {
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .children(liked_rows)
-                                .into_any_element()
-                        }),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(TEXT_SECONDARY))
-                                .child(tf(lang, "playlists.own", &[&playlists_count])),
-                        )
-                        .child(if playlist_cards.is_empty() {
-                            div()
-                                .text_xs()
-                                .text_color(rgb(TEXT_MUTED))
-                                .child(tr(lang, "playlists.own_empty"))
-                                .into_any_element()
-                        } else {
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_2()
-                                .children(playlist_cards)
-                                .into_any_element()
-                        }),
-                )
-            })
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .child(tf(lang, "playlists.liked", &[&likes_count])),
+                    )
+                    .child(if liked_rows.is_empty() {
+                        div()
+                            .text_xs()
+                            .text_color(rgb(TEXT_MUTED))
+                            .child(tr(lang, "playlists.liked_empty"))
+                            .into_any_element()
+                    } else {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .children(liked_rows)
+                            .into_any_element()
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .child(tf(lang, "playlists.own", &[&playlists_count])),
+                    )
+                    .child(if playlist_cards.is_empty() {
+                        div()
+                            .text_xs()
+                            .text_color(rgb(TEXT_MUTED))
+                            .child(tr(lang, "playlists.own_empty"))
+                            .into_any_element()
+                    } else {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .children(playlist_cards)
+                            .into_any_element()
+                    }),
+            )
             .into_any_element()
     }
 

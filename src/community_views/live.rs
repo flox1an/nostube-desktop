@@ -157,8 +157,14 @@ impl NosTubeApp {
         cx.notify();
     }
 
-    pub(crate) fn render_live_view(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_live_view(
+        &self,
+        window: &gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let lang = self.settings.language;
+        // Same columns as the video grid.
+        let (card_width, _) = crate::grid_card_width(self.page_grid_width(window), 250.0, 16.0, 6);
         let now = now_unix_secs();
         let groups = self.community.live_discovery.groups(
             now,
@@ -219,7 +225,7 @@ impl NosTubeApp {
                 cards.push(
                     div()
                         .id((id_prefix, idx))
-                        .w(px(292.0))
+                        .w(px(card_width))
                         .flex_shrink_0()
                         .rounded_xl()
                         .overflow_hidden()
@@ -237,7 +243,7 @@ impl NosTubeApp {
                             div()
                                 .relative()
                                 .w_full()
-                                .h(px(164.0))
+                                .h(px(card_width * 9.0 / 16.0))
                                 .rounded_t(px(crate::components::CARD_IMAGE_RADIUS))
                                 .bg(rgb(0x0b0b10))
                                 .overflow_hidden()

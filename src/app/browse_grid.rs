@@ -128,11 +128,7 @@ impl NosTubeApp {
             None
         };
 
-        // Use the debounced grid width during live window resizes so thumbnails
-        // don't rescale/reflow on every drag frame; subtract 1 px so float rounding
-        // never wraps the last card in a row unexpectedly.
-        let grid_width = self.settled_grid_width.unwrap_or(viewport_width);
-        let available = (grid_width - 41.0).max(240.0);
+        let available = self.page_grid_width(window);
         let (video_width, video_cols) = grid_card_width(available, 250.0, 16.0, 6);
         let (short_width, short_cols) = grid_card_width(available, 170.0, 16.0, 8);
 
@@ -278,7 +274,7 @@ impl NosTubeApp {
                                     };
                                     div()
                                         .id(("home-live-card", idx))
-                                        .w(px(260.0))
+                                        .w(px(video_width))
                                         .p_3()
                                         .rounded_md()
                                         .bg(rgb(BG_ELEVATED))
@@ -358,7 +354,7 @@ impl NosTubeApp {
                                                     .child(tr(lang, "home.see_all")),
                                             ),
                                     )
-                                    .child(div().flex().flex_wrap().gap_3().children(cards)),
+                                    .child(div().flex().flex_wrap().gap_4().children(cards)),
                             )
                         })
                         .child(

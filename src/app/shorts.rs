@@ -193,14 +193,9 @@ impl NosTubeApp {
     ) -> AnyElement {
         let lang = self.settings.language;
         let shorts = &self.shorts_videos;
-        let available_w = (window.viewport_size().width.as_f32() - 64.0).max(220.0);
-        let cols = if available_w < 334. {
-            1
-        } else {
-            (available_w / 200.).floor().max(2.) as usize
-        };
-        let card_width = ((available_w - (cols.saturating_sub(1) as f32 * 14.0)) / cols as f32)
-            .clamp(160.0, 240.0);
+        const GAP: f32 = 14.0;
+        let available = self.page_grid_width(window);
+        let (card_width, cols) = grid_card_width(available, 186.0, GAP, 16);
 
         let cards: Vec<_> = shorts
             .iter()
@@ -223,7 +218,6 @@ impl NosTubeApp {
             .w_full()
             .h_full()
             .overflow_y_scroll()
-            .pb(self.mini_player_room(0.0))
             .track_scroll(&self.shorts_grid_scroll_handle)
             .on_scroll(cx.listener(|this, _, _, cx| {
                 if wants_next_page(&this.shorts_grid_scroll_handle) {
@@ -232,6 +226,7 @@ impl NosTubeApp {
             }))
             .bg(rgb(BG_SIDEBAR))
             .p_5()
+            .pb(self.mini_player_room(20.0))
             .flex()
             .flex_col()
             .gap_4()
@@ -360,7 +355,7 @@ impl NosTubeApp {
                     ActiveQueue::ShortsFeed,
                     card_width,
                     cols,
-                    14.,
+                    GAP,
                     cx,
                 )
             })

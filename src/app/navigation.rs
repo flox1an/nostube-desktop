@@ -613,17 +613,17 @@ impl NosTubeApp {
         cx.notify();
     }
 
-    pub(crate) fn push_nav_snapshot(&mut self) {
-        let snap = NavSnapshot {
+    fn nav_snapshot(&self) -> NavSnapshot {
+        NavSnapshot {
             main_view_mode: self.main_view_mode,
             browse_mode: self.browse_mode.clone(),
             active_author_pubkey: self.active_author_pubkey.clone(),
-        };
-        if let Some(last) = self.nav_back_stack.last()
-            && last.main_view_mode == snap.main_view_mode
-            && last.browse_mode == snap.browse_mode
-            && last.active_author_pubkey == snap.active_author_pubkey
-        {
+        }
+    }
+
+    pub(crate) fn push_nav_snapshot(&mut self) {
+        let snap = self.nav_snapshot();
+        if self.nav_back_stack.last() == Some(&snap) {
             return;
         }
         if self.nav_back_stack.len() >= 20 {
@@ -665,6 +665,20 @@ impl NosTubeApp {
         self.community.active_input = community_ui::ActiveCommunityInput::None;
         self.note_user_activity();
         cx.notify();
+    }
+
+    /// After signing out, views that need an account must not stay reachable.
+    pub(crate) fn leave_account_views(&mut self) {
+        self.community.notification_return_pending = false;
+        self.nav_back_stack
+            .retain(|snap| !needs_account(snap.main_view_mode));
+        self.nav_back_stack.dedup();
+        if needs_account(self.main_view_mode) {
+            self.main_view_mode = MainViewMode::BrowseGrid;
+            // Going back must not lead to the view that is already open.
+            let current = self.nav_snapshot();
+            self.nav_back_stack.pop_if(|snap| *snap == current);
+        }
     }
 
     pub(crate) fn is_gallery_mode(&self) -> bool {
@@ -717,6 +731,14 @@ impl NosTubeApp {
             self.enter_gallery(MainViewMode::BrowseGrid, cx);
         }
     }
+}
+
+/// Views whose tab is only there while signed in.
+fn needs_account(mode: MainViewMode) -> bool {
+    matches!(
+        mode,
+        MainViewMode::Subscriptions | MainViewMode::Library | MainViewMode::Notifications
+    )
 }
 
 fn is_gallery(mode: MainViewMode) -> bool {

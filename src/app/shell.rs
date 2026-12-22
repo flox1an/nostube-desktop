@@ -39,6 +39,15 @@ impl NosTubeApp {
         }
     }
 
+    /// Width for the cards of a full view with 20 px of padding on both sides.
+    ///
+    /// Debounced during a resize, so thumbnails don't rescale on every drag frame. One pixel
+    /// less than there is, so that rounding never wraps the last card of a row.
+    pub(crate) fn page_grid_width(&self, window: &Window) -> f32 {
+        let viewport_width = window.viewport_size().width.as_f32();
+        (self.settled_grid_width.unwrap_or(viewport_width) - 41.0).max(240.0)
+    }
+
     /// "Lock player size to video": locks the window to the video's aspect ratio while
     /// the video fills the whole window (player, no sidebars, not fullscreen), and releases
     /// it otherwise. Native calls run in a later tick, outside this render pass.
@@ -193,7 +202,10 @@ impl NosTubeApp {
         }
 
         let raw_viewport_width = window.viewport_size().width.as_f32();
-        if matches!(self.main_view_mode, MainViewMode::BrowseGrid) {
+        if matches!(
+            self.main_view_mode,
+            MainViewMode::BrowseGrid | MainViewMode::Live | MainViewMode::ShortsGrid
+        ) {
             self.sync_grid_resize_width(raw_viewport_width, cx);
         }
 
@@ -257,7 +269,7 @@ impl NosTubeApp {
                 MainViewMode::Subscriptions => {
                     self.render_subscriptions_view(window.viewport_size().width.as_f32(), cx)
                 }
-                MainViewMode::Live => self.render_live_view(cx),
+                MainViewMode::Live => self.render_live_view(window, cx),
                 MainViewMode::Library => self.render_library_view(cx),
                 MainViewMode::History => self.render_history_view(cx),
                 MainViewMode::Notifications => self.render_notifications_view(cx),

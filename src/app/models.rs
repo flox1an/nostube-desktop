@@ -60,7 +60,7 @@ pub(crate) enum MainViewMode {
     Notifications,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct NavSnapshot {
     pub(crate) main_view_mode: MainViewMode,
     pub(crate) browse_mode: BrowseMode,

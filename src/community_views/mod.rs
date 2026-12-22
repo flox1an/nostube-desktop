@@ -561,19 +561,22 @@ impl NosTubeApp {
                             }
                         })),
                     )
-                    .child(
-                        make_tab(
-                            "nav-tab-library",
-                            tr(lang, "nav.library").to_string(),
-                            matches!(self.main_view_mode, MainViewMode::Library),
+                    // Likes and playlists belong to an account.
+                    .when(signed_in, |el| {
+                        el.child(
+                            make_tab(
+                                "nav-tab-library",
+                                tr(lang, "nav.library").to_string(),
+                                matches!(self.main_view_mode, MainViewMode::Library),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if !matches!(this.main_view_mode, MainViewMode::Library) {
+                                    this.push_nav_snapshot();
+                                    this.open_library_view(cx);
+                                }
+                            })),
                         )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if !matches!(this.main_view_mode, MainViewMode::Library) {
-                                this.push_nav_snapshot();
-                                this.open_library_view(cx);
-                            }
-                        })),
-                    )
+                    })
                     .child(
                         make_tab(
                             "nav-tab-history",
