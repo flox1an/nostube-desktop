@@ -10,6 +10,13 @@ pub struct EmbeddedAssets;
 impl AssetSource for EmbeddedAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         let bytes: Option<&'static [u8]> = match path {
+            "flags/de.svg" => Some(include_bytes!("../assets/flags/de.svg")),
+            "flags/en.svg" => Some(include_bytes!("../assets/flags/en.svg")),
+            "flags/es.svg" => Some(include_bytes!("../assets/flags/es.svg")),
+            "flags/pt.svg" => Some(include_bytes!("../assets/flags/pt.svg")),
+            "flags/it.svg" => Some(include_bytes!("../assets/flags/it.svg")),
+            "flags/ru.svg" => Some(include_bytes!("../assets/flags/ru.svg")),
+            "flags/ja.svg" => Some(include_bytes!("../assets/flags/ja.svg")),
             "icons/menu.svg" => Some(include_bytes!("../assets/icons/menu.svg")),
             "icons/layout-grid.svg" => Some(include_bytes!("../assets/icons/layout-grid.svg")),
             "icons/message-circle.svg" => {

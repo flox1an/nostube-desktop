@@ -180,7 +180,8 @@ fn lock_unpoisoned_normal_and_poisoned_mutex() {
 
 #[test]
 fn latest_frame_is_moved_once_and_skips_superseded_images() {
-    let slot = FrameSlot::default();
+    let slot = picture::FrameSlot::default();
+    slot.load_started(slot.begin_load());
     let frame = |value| VideoFrame {
         width: 1,
         height: 1,

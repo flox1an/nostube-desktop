@@ -108,8 +108,8 @@ impl NosTubeApp {
             height,
             paused: state.paused,
             status: if is_playback_error(&state.status_text) {
-                Some(tr(lang, "player.unable_to_play"))
-            } else if !self.has_video_frame {
+                Some(tr(lang, "mini.unable_to_play"))
+            } else if awaits_picture(self.has_video_frame, &state.status_text) {
                 Some(tr(lang, "player.connecting"))
             } else {
                 None

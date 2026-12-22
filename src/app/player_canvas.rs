@@ -208,14 +208,13 @@ impl NosTubeApp {
 
         let state = &self.playback;
         let has_error = is_playback_error(&state.status_text);
-        let show_buffering = !has_error && (!self.has_video_frame || state.buffering);
-        let overlay_text: SharedString = if !self.has_video_frame {
+        let connecting = awaits_picture(self.has_video_frame, &state.status_text);
+        let show_buffering = !has_error && (connecting || state.buffering);
+        let overlay_text: SharedString = if connecting {
             tr(lang, "player.connecting").into()
         } else {
             tr(lang, "player.buffering").into()
         };
-        let error_message = state.status_text.clone();
-        let has_next = has_error && self.active_queue_videos().next().is_some();
 
         div()
             .id("video-viewport")
@@ -317,185 +316,7 @@ impl NosTubeApp {
                         ),
                 )
             })
-            .when(has_error, |el| {
-                el.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(rgba(0x000000b0))
-                        .p_6()
-                        .occlude()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                            cx.stop_propagation();
-                        })
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .items_center()
-                                .gap_3()
-                                .w(px(380.0))
-                                .p_5()
-                                .rounded_xl()
-                                .bg(rgb(BG_ELEVATED))
-                                .border_1()
-                                .border_color(rgba(0xf8717144))
-                                .occlude()
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                    cx.stop_propagation();
-                                })
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(rgb(TEXT_ERROR))
-                                        .child(tr(lang, "player.unable_to_play")),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_row()
-                                        .flex_wrap()
-                                        .items_center()
-                                        .justify_center()
-                                        .gap_2()
-                                        .child(
-                                            div()
-                                                .id("retry-same-video-btn")
-                                                .px_4()
-                                                .py_2()
-                                                .rounded_md()
-                                                .bg(rgb(ACCENT_VIOLET))
-                                                .hover(|s| s.bg(rgb(ACCENT_VIOLET_HOVER)))
-                                                .cursor_pointer()
-                                                .text_xs()
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(rgb(0xffffff))
-                                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                                    cx.stop_propagation();
-                                                })
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    cx.stop_propagation();
-                                                    this.retry_current_playback(cx);
-                                                }))
-                                                .child(tr(lang, "player.retry_same")),
-                                        )
-                                        .when(
-                                            self.selected_video
-                                                .as_ref()
-                                                .is_some_and(|v| v.video_urls.len() > 1),
-                                            |el| {
-                                                el.child(
-                                                    div()
-                                                        .id("other-source-btn")
-                                                        .px_3()
-                                                        .py_2()
-                                                        .rounded_md()
-                                                        .bg(rgb(BG_BUTTON))
-                                                        .hover(|s| s.bg(rgb(BG_BUTTON_HOVER)))
-                                                        .border_1()
-                                                        .border_color(rgb(BORDER_SUBTLE))
-                                                        .cursor_pointer()
-                                                        .text_xs()
-                                                        .font_weight(FontWeight::MEDIUM)
-                                                        .text_color(rgb(TEXT_PRIMARY))
-                                                        .on_mouse_down(
-                                                            MouseButton::Left,
-                                                            |_, _, cx| {
-                                                                cx.stop_propagation();
-                                                            },
-                                                        )
-                                                        .on_click(cx.listener(|this, _, _, cx| {
-                                                            cx.stop_propagation();
-                                                            this.open_right_sidebar_tab(
-                                                                RightSidebarTab::Info,
-                                                                cx,
-                                                            );
-                                                        }))
-                                                        .child(tr(lang, "player.other_source")),
-                                                )
-                                            },
-                                        )
-                                        .when(has_next, |el| {
-                                            el.child(
-                                                div()
-                                                    .id("try-next-video-btn")
-                                                    .px_3()
-                                                    .py_2()
-                                                    .rounded_md()
-                                                    .bg(rgb(BG_BUTTON))
-                                                    .hover(|s| s.bg(rgb(BG_BUTTON_HOVER)))
-                                                    .border_1()
-                                                    .border_color(rgb(BORDER_SUBTLE))
-                                                    .cursor_pointer()
-                                                    .text_xs()
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(rgb(TEXT_SECONDARY))
-                                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                                        cx.stop_propagation();
-                                                    })
-                                                    .on_click(cx.listener(|this, _, window, cx| {
-                                                        cx.stop_propagation();
-                                                        this.play_adjacent_video(
-                                                            1,
-                                                            Some(window),
-                                                            cx,
-                                                        );
-                                                    }))
-                                                    .child(tr(lang, "player.try_next")),
-                                            )
-                                        }),
-                                )
-                                .child(
-                                    div()
-                                        .id("error-details-toggle")
-                                        .cursor_pointer()
-                                        .text_xs()
-                                        .text_color(rgb(TEXT_MUTED))
-                                        .hover(|s| s.text_color(rgb(TEXT_SECONDARY)))
-                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                            cx.stop_propagation();
-                                        })
-                                        .flex()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap_1()
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            cx.stop_propagation();
-                                            this.error_details_open = !this.error_details_open;
-                                            cx.notify();
-                                        }))
-                                        .child(icons::icon(
-                                            if self.error_details_open {
-                                                icons::Icon::ChevronDown
-                                            } else {
-                                                icons::Icon::ChevronRight
-                                            },
-                                            12.0,
-                                        ))
-                                        .child(tr(lang, "player.technical_details")),
-                                )
-                                .when(self.error_details_open, |card| {
-                                    card.child(
-                                        div()
-                                            .w_full()
-                                            .p_2()
-                                            .rounded_md()
-                                            .bg(rgb(BG_CARD))
-                                            .border_1()
-                                            .border_color(rgb(BORDER_SUBTLE))
-                                            .text_xs()
-                                            .text_color(rgb(TEXT_SECONDARY))
-                                            .text_center()
-                                            .child(error_message),
-                                    )
-                                }),
-                        ),
-                )
-            })
+            .when(has_error, |el| el.child(self.render_playback_error(cx)))
             .into_any_element()
     }
 }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::card_nav::Cards;
 use crate::community::library::{resolve_playlist_items, unresolved_refs};
 use crate::nostr_feed::{self, PlaylistRef};
 
@@ -252,7 +253,7 @@ impl NosTubeApp {
         let lang = self.settings.language;
         let snapshot = self.library_snapshot();
         let loading = self._library_task.is_some();
-        let (width, _) = crate::grid_card_width(self.page_grid_width(window), 250.0, 16.0, 6);
+        let (width, columns) = crate::grid_card_width(self.page_grid_width(window), 250.0, 16.0, 6);
 
         // The likes come first, as a playlist of their own.
         // Missing ones are not counted: a like can just as well belong to a note.
@@ -260,6 +261,7 @@ impl NosTubeApp {
             resolve_playlist_items(&snapshot.liked_video_keys, &self.community.known_videos);
         let likes = (!snapshot.liked_video_keys.is_empty()).then(|| {
             (
+                "likes".to_string(),
                 tr(lang, "playlists.liked").to_string(),
                 String::new(),
                 None,
@@ -273,6 +275,7 @@ impl NosTubeApp {
             .into_iter()
             .chain(snapshot.playlists.into_iter().map(|playlist| {
                 (
+                    playlist.address,
                     playlist.title,
                     playlist.description,
                     playlist.image,
@@ -283,10 +286,12 @@ impl NosTubeApp {
                 )
             }));
         let owner = snapshot.owner_pubkey.unwrap_or_default();
+        let mut nav_cards = Vec::new();
         let cards: Vec<AnyElement> = lists
             .enumerate()
             .map(
-                |(idx, (title, description, image, icon, videos, missing, keys))| {
+                |(idx, (address, title, description, image, icon, videos, missing, keys))| {
+                    nav_cards.push((address, (title.clone(), keys.clone())));
                     // Without a picture of its own, a playlist shows its first video.
                     let image = match (&image, videos.first()) {
                         (None, Some(first)) => self.video_thumbnail_image(first),
@@ -341,12 +346,11 @@ impl NosTubeApp {
                     .child(tr(lang, "playlists.own_empty"))
                     .into_any_element()
             } else {
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_start()
-                    .gap_4()
-                    .children(cards)
+                let nav_cards = Cards::new(nav_cards, |this, (title, keys), _, cx| {
+                    this.open_library_list(title, keys, cx);
+                });
+                let grid = div().flex().flex_wrap().items_start().gap_4();
+                self.card_group("library-playlist", columns, nav_cards, cards, grid)
                     .into_any_element()
             })
             .into_any_element()

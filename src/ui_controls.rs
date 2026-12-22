@@ -38,11 +38,11 @@ pub(crate) const ELEVATED_CARD_BG: u32 = CARD_BG;
 pub(crate) const ELEVATED_CARD_BORDER: u32 = CARD_BORDER;
 
 const TRANSPARENT: u32 = 0x00000000;
-const HOVER_WASH: u32 = 0xffffff0a;
+pub(crate) const HOVER_WASH: u32 = 0xffffff0a;
 const TOGGLE_OFF_TRACK: u32 = 0xffffff1a;
 const TOGGLE_OFF_TRACK_HOVER: u32 = 0xffffff24;
 const TOGGLE_OFF_BORDER: u32 = 0xffffff18;
-const ACTIVE_PILL_BORDER: u32 = 0xffffff1c;
+pub(crate) const ACTIVE_PILL_BORDER: u32 = 0xffffff1c;
 const BADGE_BG: u32 = 0xffffff0f;
 const BADGE_BG_ACTIVE: u32 = 0x8b5cf633;
 const SECONDARY_BTN_HOVER: u32 = 0x343446;

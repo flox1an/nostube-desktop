@@ -166,7 +166,12 @@ impl NosTubeApp {
         f: impl FnOnce(&mut SearchOptions),
         cx: &mut Context<Self>,
     ) {
+        let old_type = self.search_options.search_type;
         f(&mut self.search_options);
+        if self.search_options.search_type != old_type {
+            // The user's own choice stays for later searches.
+            self.shorts_filter_replaced = None;
+        }
         if matches!(self.browse_mode, BrowseMode::Search(_) | BrowseMode::Tag(_)) {
             self.reload_current_list(cx);
         } else {
@@ -327,7 +332,9 @@ impl NosTubeApp {
         }
         if self.settings.search_mode == settings::SearchMode::Offline {
             let filter = nostr_sdk::prelude::Filter::new()
-                .kinds([21u16, 22u16, 34235u16, 34236u16].map(nostr_sdk::prelude::Kind::from_u16))
+                .kinds(app::search_scope::search_kinds(
+                    self.search_options.search_type,
+                ))
                 .search(query.clone());
             self.run_offline_search(BrowseMode::Search(query), filter, cx);
             return;
@@ -358,7 +365,9 @@ impl NosTubeApp {
         }
         if self.settings.search_mode == settings::SearchMode::Offline {
             let filter = nostr_sdk::prelude::Filter::new()
-                .kinds([21u16, 22u16, 34235u16, 34236u16].map(nostr_sdk::prelude::Kind::from_u16))
+                .kinds(app::search_scope::search_kinds(
+                    self.search_options.search_type,
+                ))
                 .custom_tag(
                     nostr_sdk::prelude::SingleLetterTag::from_char('t').unwrap(),
                     tag.clone(),
@@ -498,6 +507,7 @@ impl NosTubeApp {
 
     pub(crate) fn submit_search(&mut self, cx: &mut Context<Self>) {
         self.search_focused = false;
+        let origin = app::search_scope::search_origin(self.main_view_mode, &self.browse_mode);
         match parse_search_intent(&self.search_input.text) {
             SearchIntent::Empty => {
                 if !matches!(self.browse_mode, BrowseMode::Feed) {
@@ -508,11 +518,13 @@ impl NosTubeApp {
             }
             SearchIntent::Tag(tag) => {
                 self.enter_gallery(MainViewMode::BrowseGrid, cx);
+                self.begin_search_from(origin);
                 self.search_input.set_text(&format!("#{tag}"));
                 self.load_tag(tag, cx);
             }
             SearchIntent::Query(query) => {
                 self.enter_gallery(MainViewMode::BrowseGrid, cx);
+                self.begin_search_from(origin);
                 self.search_input.set_text(&query);
                 self.load_search(query, cx);
             }
@@ -537,6 +549,7 @@ impl NosTubeApp {
         self.push_nav_snapshot();
         self.search_input.set_text(&format!("#{tag}"));
         self.enter_gallery(MainViewMode::BrowseGrid, cx);
+        self.begin_search_from(app::search_scope::SearchOrigin::Elsewhere);
         self.load_tag(tag, cx);
     }
 
@@ -545,6 +558,7 @@ impl NosTubeApp {
             self.enter_gallery(MainViewMode::BrowseGrid, cx);
         }
         self.search_focused = true;
+        self.shortcuts_open = false;
         self.focus_handle.focus(window, cx);
         self.note_user_activity();
         cx.notify();

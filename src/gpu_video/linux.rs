@@ -358,9 +358,14 @@ impl GpuVideo {
         lock(&self.gate).begin_load()
     }
 
-    /// mpv has switched to the source of this load.
+    /// mpv shows a frame of this load, so all that follow belong to it.
     pub(crate) fn load_started(&self, load: u64) {
         lock(&self.gate).load_started(load);
+    }
+
+    /// Ignores frames until the next [`Self::load_started`], without dropping the picture.
+    pub(crate) fn load_ended(&self) {
+        lock(&self.gate).close();
     }
 
     /// Sets the signal that makes the render loop ask [`GpuRenderer::needs_redraw`].

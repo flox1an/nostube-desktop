@@ -3,6 +3,7 @@ use crate::*;
 impl NosTubeApp {
     pub(crate) fn open_shorts_view(&mut self, cx: &mut Context<Self>) {
         self.main_view_mode = MainViewMode::ShortsGrid;
+        self.search_input.set_text("");
         self.community.active_input = community_ui::ActiveCommunityInput::None;
         self.load_shorts_feed(cx);
         cx.notify();
@@ -364,7 +365,7 @@ impl NosTubeApp {
 
     /// What the Shorts player steps through: a playlist in its own order with videos of
     /// every shape, any other queue without its long videos.
-    fn shorts_stage_videos(&self) -> impl Iterator<Item = &VideoItem> {
+    pub(crate) fn shorts_stage_videos(&self) -> impl Iterator<Item = &VideoItem> {
         let whole_list = matches!(self.active_queue, ActiveQueue::Playlist { .. });
         self.active_queue_videos()
             .filter(move |v| whole_list || is_short_video(v))

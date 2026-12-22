@@ -1,6 +1,7 @@
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px, rgb, rgba};
 
-use crate::i18n::{Language, tf, tr};
+use crate::components::primitives::language_picker;
+use crate::i18n::{tf, tr};
 use crate::settings::{AppSettings, SearchMode};
 use crate::ui_controls::{
     ButtonVariant, DANGER_TEXT, SUCCESS, SegmentItem, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
@@ -18,34 +19,18 @@ pub(super) fn render_general(
     let lang = settings.language;
     let current = settings.language;
 
-    let language_control = segmented_control(vec![
-        SegmentItem {
-            id: "lang-de-btn".into(),
-            label: tr(lang, "language.de").into(),
-            active: current == Language::De,
-            on_click: Box::new(cx.listener(|this, _, _, cx| {
+    let pane = cx.entity();
+    let language_control = language_picker(current, |language| {
+        let pane = pane.clone();
+        Box::new(move |_, cx| {
+            pane.update(cx, |this, cx| {
                 this.main_app.update(cx, |app, cx| {
-                    app.apply_settings_change(false, cx, |s, _, _| {
-                        s.language = Language::De;
-                    });
+                    app.apply_settings_change(false, cx, |s, _, _| s.language = language);
                 });
                 cx.notify();
-            })),
-        },
-        SegmentItem {
-            id: "lang-en-btn".into(),
-            label: tr(lang, "language.en").into(),
-            active: current == Language::En,
-            on_click: Box::new(cx.listener(|this, _, _, cx| {
-                this.main_app.update(cx, |app, cx| {
-                    app.apply_settings_change(false, cx, |s, _, _| {
-                        s.language = Language::En;
-                    });
-                });
-                cx.notify();
-            })),
-        },
-    ]);
+            });
+        })
+    });
 
     let search_mode = settings.search_mode;
     let search_mode_control = segmented_control(vec![
@@ -91,11 +76,14 @@ pub(super) fn render_general(
     );
 
     let mut rows = vec![
-        setting_row(
-            tr(lang, "settings.general.language"),
-            Some(tr(lang, "settings.general.language_desc")),
-            language_control,
-        ),
+        div()
+            .child(setting_row(
+                tr(lang, "settings.general.language"),
+                Some(tr(lang, "settings.general.language_desc")),
+                div(),
+            ))
+            .child(div().px_4().pb_4().child(language_control))
+            .into_any_element(),
         setting_row(
             tr(lang, "settings.general.search_mode"),
             Some(tr(lang, "settings.general.search_mode_desc")),

@@ -1,5 +1,7 @@
 use super::*;
 
+type Lookup = fn(&str) -> Option<&'static str>;
+
 fn placeholder_count(text: &str) -> usize {
     text.matches("{}").count()
 }
@@ -28,6 +30,64 @@ fn every_key_has_both_translations_with_matching_placeholders() {
             "placeholder count mismatch for {key}: de={de:?} en={en:?}"
         );
     }
+}
+
+#[test]
+fn every_language_is_complete() {
+    for lang in [
+        Language::Es,
+        Language::Pt,
+        Language::Ru,
+        Language::Ja,
+        Language::It,
+    ] {
+        let (main, shortcuts): (Lookup, Lookup) = match lang {
+            Language::Es => (es::main, es::shortcuts),
+            Language::Pt => (pt::main, pt::shortcuts),
+            Language::Ru => (ru::main, ru::shortcuts),
+            Language::Ja => (ja::main, ja::shortcuts),
+            _ => (it::main, it::shortcuts),
+        };
+        for (keys, lookup, english) in [
+            (
+                keys(),
+                main,
+                tr as fn(Language, &'static str) -> &'static str,
+            ),
+            (shortcuts::keys(), shortcuts, shortcuts::tr),
+        ] {
+            for &key in keys {
+                let text = lookup(key).unwrap_or_else(|| panic!("{lang:?}: missing {key}"));
+                assert!(!text.trim().is_empty(), "{lang:?}: empty {key}");
+                assert_eq!(
+                    placeholder_count(text),
+                    placeholder_count(english(Language::En, key)),
+                    "{lang:?}: placeholder count of {key}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn locales_select_their_language() {
+    assert_eq!(Language::from_locale("pt_BR.UTF-8"), Some(Language::Pt));
+    assert_eq!(Language::from_locale("JA-jp"), Some(Language::Ja));
+    assert_eq!(Language::from_locale("fr-FR"), None);
+    assert_eq!(Language::from_locale(""), None);
+}
+
+#[test]
+fn ages_use_the_plural_forms_of_the_language() {
+    assert_eq!(ago(Language::De, 1, 0), "vor 1 Minute");
+    assert_eq!(ago(Language::Es, 2, 5), "hace 2 años");
+    assert_eq!(ago(Language::It, 3, 1), "3 ore fa");
+    assert_eq!(ago(Language::Ja, 5, 1), "5時間前");
+    let ru = |n| ago(Language::Ru, n, 2);
+    assert_eq!(ru(1), "1 день назад");
+    assert_eq!(ru(3), "3 дня назад");
+    assert_eq!(ru(11), "11 дней назад");
+    assert_eq!(ru(21), "21 день назад");
 }
 
 #[test]

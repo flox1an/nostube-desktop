@@ -70,31 +70,34 @@ fn target_size(width: u32, height: u32) -> (u32, u32) {
 }
 
 /// Decides whether a finished frame may be shown. Loading is asynchronous: the previous
-/// source keeps rendering until mpv has switched, and its frames must not appear as the
-/// first picture of the new one.
-#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows", test))]
+/// source keeps rendering until mpv shows the new one, and its frames must not appear as the
+/// first picture of the new one or behind an error.
 #[derive(Default)]
-struct FrameGate {
+pub(crate) struct FrameGate {
     requested_load: u64,
-    started_load: u64,
+    started_load: Option<u64>,
     has_frame: bool,
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows", test))]
 impl FrameGate {
     /// Rejects frames until this load has started; returns its number.
-    fn begin_load(&mut self) -> u64 {
+    pub(crate) fn begin_load(&mut self) -> u64 {
         self.requested_load += 1;
         self.has_frame = false;
         self.requested_load
     }
 
-    fn load_started(&mut self, load: u64) {
-        self.started_load = load;
+    pub(crate) fn load_started(&mut self, load: u64) {
+        self.started_load = Some(load);
     }
 
-    fn accepts_frames(&self) -> bool {
-        self.started_load == self.requested_load
+    /// Rejects frames until a load starts, after an error or while trying another source.
+    pub(crate) fn close(&mut self) {
+        self.started_load = None;
+    }
+
+    pub(crate) fn accepts_frames(&self) -> bool {
+        self.started_load == Some(self.requested_load)
     }
 }
 
@@ -129,13 +132,24 @@ mod tests {
     #[test]
     fn gate_rejects_frames_until_the_newest_load_has_started() {
         let mut gate = FrameGate::default();
-        assert!(gate.accepts_frames());
+        assert!(!gate.accepts_frames());
         let first = gate.begin_load();
         assert!(!gate.accepts_frames());
         let second = gate.begin_load();
         gate.load_started(first);
         assert!(!gate.accepts_frames());
         gate.load_started(second);
+        assert!(gate.accepts_frames());
+    }
+
+    #[test]
+    fn closed_gate_reopens_for_another_source_of_the_same_load() {
+        let mut gate = FrameGate::default();
+        let load = gate.begin_load();
+        gate.load_started(load);
+        gate.close();
+        assert!(!gate.accepts_frames());
+        gate.load_started(load);
         assert!(gate.accepts_frames());
     }
 

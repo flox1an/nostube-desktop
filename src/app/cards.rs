@@ -1,3 +1,4 @@
+use super::card_nav::Cards;
 use crate::components::ThumbnailSize;
 use crate::watch_history::WatchEntry;
 use crate::*;
@@ -161,6 +162,7 @@ impl NosTubeApp {
         let queue = ActiveQueue::Fixed {
             videos: queue_videos.into(),
         };
+        let nav_cards = Cards::of_queue(entries.iter().map(|e| &e.video), queue.clone());
 
         let body: AnyElement = match layout {
             ContinueWatchingLayout::Hidden => return None,
@@ -178,12 +180,8 @@ impl NosTubeApp {
                         )
                     })
                     .collect();
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .w_full()
-                    .children(cards)
+                let list = div().flex().flex_col().gap_3().w_full();
+                self.card_group("continue", 1, nav_cards, cards, list)
                     .into_any_element()
             }
             ContinueWatchingLayout::CompactPair => {
@@ -201,12 +199,8 @@ impl NosTubeApp {
                         )
                     })
                     .collect();
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap_4()
-                    .w_full()
-                    .children(cards)
+                let row = div().flex().flex_row().gap_4().w_full();
+                self.card_group("continue", 2, nav_cards, cards, row)
                     .into_any_element()
             }
             ContinueWatchingLayout::Grid => {
@@ -217,12 +211,8 @@ impl NosTubeApp {
                         self.render_continue_grid_card(idx, entry, queue.clone(), card_w, lang, cx)
                     })
                     .collect();
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap_4()
-                    .children(cards)
+                let row = div().flex().flex_row().flex_wrap().gap_4();
+                self.card_group("continue", cols, nav_cards, cards, row)
                     .into_any_element()
             }
         };

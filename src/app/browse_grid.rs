@@ -1,3 +1,4 @@
+use super::card_nav::Cards;
 use crate::*;
 
 impl NosTubeApp {
@@ -9,10 +10,8 @@ impl NosTubeApp {
         let lang = self.settings.language;
         let viewport_width = window.viewport_size().width.as_f32();
         let is_feed_mode = matches!(self.browse_mode, BrowseMode::Feed);
-        let is_browse_feed =
-            matches!(self.main_view_mode, MainViewMode::BrowseGrid) && is_feed_mode;
-        let show_header =
-            crate::community_views::should_show_browse_header(is_browse_feed, viewport_width);
+        let show_header = self.grid_search_slot(viewport_width)
+            == Some(app::search_slot::GridSearchSlot::BrowseHeader);
         let heading = match &self.browse_mode {
             BrowseMode::Feed => None,
             BrowseMode::Search(query) => {
@@ -132,6 +131,12 @@ impl NosTubeApp {
         let (video_width, video_cols) = grid_card_width(available, 250.0, 16.0, 6);
         let (short_width, short_cols) = grid_card_width(available, 170.0, 16.0, 8);
 
+        // Before the other sections: cards register from top to bottom.
+        let shelf = if is_feed_mode {
+            self.render_continue_watching(available, cx)
+        } else {
+            None
+        };
         let home_sections: Option<AnyElement> = if is_feed_mode {
             let signed_in = self.session_state.scope.pubkey().is_some();
             let sub_videos: Vec<&VideoItem> = if signed_in {
@@ -141,22 +146,22 @@ impl NosTubeApp {
             } else {
                 Vec::new()
             };
-            let sub_video_cards: Vec<AnyElement> =
-                pick_diverse_subscription_preview(&sub_videos, video_cols)
-                    .into_iter()
-                    .enumerate()
-                    .map(|(idx, v)| {
-                        self.render_grid_card(
-                            "home-sub-card",
-                            idx,
-                            v,
-                            false,
-                            ActiveQueue::GlobalFeed,
-                            video_width,
-                            cx,
-                        )
-                    })
-                    .collect();
+            let sub_preview = pick_diverse_subscription_preview(&sub_videos, video_cols);
+            let sub_video_cards: Vec<AnyElement> = sub_preview
+                .iter()
+                .enumerate()
+                .map(|(idx, v)| {
+                    self.render_grid_card(
+                        "home-sub-card",
+                        idx,
+                        v,
+                        false,
+                        ActiveQueue::GlobalFeed,
+                        video_width,
+                        cx,
+                    )
+                })
+                .collect();
             let has_subs = !sub_video_cards.is_empty();
             let live_items = self
                 .community
@@ -178,6 +183,13 @@ impl NosTubeApp {
                         .gap_4()
                         .pb_3()
                         .when(has_subs, |el| {
+                            let nav_cards = sub_preview
+                                .iter()
+                                .map(|&v| (v.id.clone(), v.clone()))
+                                .collect();
+                            let nav_cards = Cards::new(nav_cards, |this, video, window, cx| {
+                                this.open_video(video, ActiveQueue::GlobalFeed, window, cx);
+                            });
                             el.child(
                                 div()
                                     .flex()
@@ -209,14 +221,13 @@ impl NosTubeApp {
                                                     .child(tr(lang, "home.see_all")),
                                             ),
                                     )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_wrap()
-                                            .items_start()
-                                            .gap_4()
-                                            .children(sub_video_cards),
-                                    ),
+                                    .child(self.card_group(
+                                        "home-subs",
+                                        video_cols,
+                                        nav_cards,
+                                        sub_video_cards,
+                                        div().flex().flex_wrap().items_start().gap_4(),
+                                    )),
                             )
                         })
                         .when(!live_preview.is_empty(), |el| {
@@ -281,6 +292,13 @@ impl NosTubeApp {
                                         .into_any_element()
                                 })
                                 .collect();
+                            let nav_cards = live_preview
+                                .iter()
+                                .map(|stream| (stream.address.clone(), stream.clone()))
+                                .collect();
+                            let nav_cards = Cards::new(nav_cards, |this, stream, _, cx| {
+                                this.open_live_stream(stream, cx);
+                            });
                             el.child(
                                 div()
                                     .flex()
@@ -312,7 +330,13 @@ impl NosTubeApp {
                                                     .child(tr(lang, "home.see_all")),
                                             ),
                                     )
-                                    .child(div().flex().flex_wrap().gap_4().children(cards)),
+                                    .child(self.card_group(
+                                        "home-live",
+                                        video_cols,
+                                        nav_cards,
+                                        cards,
+                                        div().flex().flex_wrap().gap_4(),
+                                    )),
                             )
                         })
                         .child(
@@ -502,11 +526,6 @@ impl NosTubeApp {
                     .into_any_element()
             };
 
-        let shelf = if is_feed_mode {
-            self.render_continue_watching(available, cx)
-        } else {
-            None
-        };
         // Also fills a viewport the first page does not overflow (no scroll event then).
         let app = cx.entity().downgrade();
         cx.defer(move |cx| {

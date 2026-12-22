@@ -100,6 +100,7 @@ impl NosTubeApp {
         self.video_viewport.set(None);
         self.profiles.begin_frame();
         self.images.begin_frame();
+        self.begin_cards();
         // Drop evicted images and replaced video frames from the GPU sprite atlas before building the next tree.
         for old in self.stale_frames.drain(..) {
             let _ = window.drop_image(old);
@@ -319,6 +320,9 @@ impl NosTubeApp {
             .on_action(cx.listener(|this, _: &OpenAccountAction, window, cx| {
                 this.open_account_panel(window, cx);
             }))
+            .on_action(cx.listener(|this, _: &ShowShortcutsAction, _, cx| {
+                this.toggle_shortcuts_overlay(cx);
+            }))
             .on_action(cx.listener(|this, _: &TogglePlayPauseAction, _, cx| {
                 if this.selected_video.is_some() {
                     this.toggle_playback(cx);
@@ -347,7 +351,7 @@ impl NosTubeApp {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
-                    let mut changed = false;
+                    let mut changed = this.clear_card_selection();
                     if this.search_focused {
                         this.search_focused = false;
                         changed = true;
@@ -389,28 +393,11 @@ impl NosTubeApp {
                         ))
                     },
                 )
-                .when(
-                    self.search_focused
-                        && !matches!(
-                            self.main_view_mode,
-                            MainViewMode::BrowseGrid | MainViewMode::Player
-                        ),
-                    |el| {
-                        el.child(
-                            div()
-                                .w_full()
-                                .flex_shrink_0()
-                                .px_4()
-                                .py_2()
-                                .bg(rgb(BG_CHROME))
-                                .border_b_1()
-                                .border_color(rgb(BORDER_SUBTLE))
-                                .child(self.render_search_box("overlay-search", cx)),
-                        )
-                    },
-                )
+                .children(self.render_search_row(raw_viewport_width, cx))
                 .child(main_area);
         }
+
+        root = root.children(self.render_onboarding(cx));
 
         if self.login_panel_open || self.profile_panel_open {
             root = root.child(self.render_account_overlay(cx));

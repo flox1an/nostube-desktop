@@ -3642,9 +3642,10 @@ dependencies = [
 
 [[package]]
 name = "nostube-desktop"
-version = "0.0.4"
+version = "0.0.5"
 dependencies = [
  "anyhow",
+ "block2 0.6.2",
  "faster-hex 0.10.1",
  "futures",
  "getrandom 0.4.4",
@@ -3661,7 +3662,9 @@ dependencies = [
  "nostr-sdk",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
  "objc2-foundation 0.3.2",
+ "objc2-media-player",
  "percent-encoding",
  "pkg-config",
  "qrcode",
@@ -3672,13 +3675,16 @@ dependencies = [
  "serde_json",
  "sha2",
  "smallvec",
+ "sys-locale",
  "tokio",
  "tokio-tungstenite 0.30.0",
  "url",
  "wayland-client",
  "wayland-protocols",
  "wayland-sys",
+ "windows 0.62.2",
  "windows-sys 0.61.2",
+ "zbus 5.19.0",
 ]
 
 [[package]]
@@ -3991,6 +3997,20 @@ dependencies = [
  "bitflags 2.13.2",
  "objc2 0.6.5",
  "objc2-core-foundation",
+]
+
+[[package]]
+name = "objc2-media-player"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "85f2a98483f6e76313cb85a5a185eaa3cda86a177b13a8852d56cbd0085bf635"
+dependencies = [
+ "bitflags 2.13.2",
+ "block2 0.6.2",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
 ]
 
 [[package]]

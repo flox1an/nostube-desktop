@@ -128,6 +128,9 @@ pub struct AppSettings {
     /// Previous default handler bundle IDs per file extension (e.g. "mp4" -> "com.apple.QuickTimePlayerX"),
     /// so disabling NosTube as default restores the user's prior choice.
     pub previous_file_handlers: std::collections::BTreeMap<String, String>,
+    /// The introduction for new installations was neither finished nor skipped yet. Files
+    /// from before it existed lack this, so their users never see it.
+    pub onboarding_pending: bool,
 }
 
 impl Default for AppSettings {
@@ -153,6 +156,7 @@ impl Default for AppSettings {
             cache_videos: true,
             max_cache_size_mb: DEFAULT_MAX_CACHE_SIZE_MB,
             previous_file_handlers: std::collections::BTreeMap::new(),
+            onboarding_pending: false,
         }
     }
 }
@@ -494,6 +498,7 @@ mod tests {
                 "mp4".to_string(),
                 "com.apple.QuickTimePlayerX".to_string(),
             )]),
+            onboarding_pending: true,
         };
 
         let json = serde_json::to_string_pretty(&original).expect("serialize");
@@ -522,6 +527,14 @@ mod tests {
         assert_eq!(decoded.cache_thumbnails, original.cache_thumbnails);
         assert_eq!(decoded.cache_videos, original.cache_videos);
         assert_eq!(decoded.max_cache_size_mb, original.max_cache_size_mb);
+        assert!(decoded.onboarding_pending);
+    }
+
+    #[test]
+    fn settings_from_before_the_introduction_do_not_ask_for_it() {
+        let old: AppSettings = serde_json::from_str(r#"{"language": "De"}"#).unwrap();
+        assert!(!old.onboarding_pending);
+        assert!(!AppSettings::default().onboarding_pending);
     }
 
     #[test]

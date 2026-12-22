@@ -3,20 +3,19 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-#[cfg(target_os = "windows")]
-use super::ffi::MPV_EVENT_PLAYBACK_RESTART;
 use super::ffi::{
     MPV_END_FILE_REASON_EOF, MPV_END_FILE_REASON_ERROR, MPV_END_FILE_REASON_STOP,
-    MPV_EVENT_END_FILE, MPV_EVENT_FILE_LOADED, MPV_EVENT_NONE, MPV_EVENT_SHUTDOWN,
-    MPV_EVENT_START_FILE, MPV_EVENT_VIDEO_RECONFIG, MpvEvent, MpvEventEndFile, MpvHandle,
-    error_string, get_double_property, get_flag_property, get_i64_property, get_string_property,
-    mpv_wait_event, run_command, set_double_property, set_flag_property,
+    MPV_EVENT_END_FILE, MPV_EVENT_FILE_LOADED, MPV_EVENT_NONE, MPV_EVENT_PLAYBACK_RESTART,
+    MPV_EVENT_SHUTDOWN, MPV_EVENT_START_FILE, MPV_EVENT_VIDEO_RECONFIG, MpvEvent, MpvEventEndFile,
+    MpvHandle, error_string, get_double_property, get_flag_property, get_i64_property,
+    get_string_property, mpv_wait_event, run_command, set_double_property, set_flag_property,
 };
 use super::{
-    PlaybackState, PlayerCommand, SendMpvHandle, lock_unpoisoned, normalize_rotation_deg,
+    Picture, PlaybackState, PlayerCommand, SendMpvHandle, lock_unpoisoned, normalize_rotation_deg,
     oriented_dimensions,
 };
 
+#[cfg(target_os = "windows")]
 use crate::gpu_video::GpuVideo;
 
 // ---------------------------------------------------------------------------
@@ -29,9 +28,12 @@ struct ControlContext {
     video_w: Arc<AtomicU32>,
     video_h: Arc<AtomicU32>,
     video_rotate: Arc<AtomicU32>,
-    gpu: Option<Arc<GpuVideo>>,
-    /// Number of the newest load for `GpuVideo::load_started`.
-    gpu_load: u64,
+    picture: Arc<Picture>,
+    /// Number of the newest load for `Picture::load_started`.
+    load: u64,
+    /// Whether mpv has begun to play the current source, and its frames were let through.
+    playback_started: bool,
+    picture_shown: bool,
     #[cfg(target_os = "windows")]
     window_output: Option<super::window_output::WindowOutput>,
     fallback_urls: Vec<String>,
@@ -61,14 +63,10 @@ impl ControlContext {
         };
 
         self.file_loaded = false;
+        self.close_picture();
         self.subtitles_loaded = false;
         self.loaded_sub_sids.clear();
-        let start_position = if self.fallback_index == 0 {
-            self.pending_start_secs.unwrap_or(0.0)
-        } else {
-            self.pending_start_secs = None;
-            0.0
-        };
+        let start_position = self.pending_start_secs.unwrap_or(0.0);
 
         eprintln!(
             "[mpv] loading ({}/{}): {}",
@@ -107,9 +105,9 @@ impl ControlContext {
                 urls,
                 subtitles,
                 start_secs,
-                gpu_load,
+                load,
             } => {
-                self.gpu_load = gpu_load;
+                self.load = load;
                 let urls: Vec<String> = urls
                     .into_iter()
                     .map(|u| u.trim().to_string())
@@ -129,6 +127,7 @@ impl ControlContext {
                     self.subtitles_loaded = false;
                     self.loaded_sub_sids.clear();
                     self.file_loaded = false;
+                    self.close_picture();
                     self.switching_file = false;
                     let _ = run_command(self.mpv, &["stop"]);
                     self.video_w.store(0, Ordering::Relaxed);
@@ -145,7 +144,7 @@ impl ControlContext {
                     st.video_height = 0;
                     st.has_subtitles = false;
                     st.selected_sub_index = None;
-                    st.status_text = "No playable URL".to_string();
+                    st.status_text = "Load error: no playable URL".to_string();
                     return true;
                 }
 
@@ -177,6 +176,7 @@ impl ControlContext {
                 self.subtitles_loaded = false;
                 self.loaded_sub_sids.clear();
                 self.file_loaded = false;
+                self.close_picture();
                 self.switching_file = false;
                 let _ = run_command(self.mpv, &["stop"]);
                 self.video_w.store(0, Ordering::Relaxed);
@@ -300,9 +300,6 @@ impl ControlContext {
                 return false;
             }
             MPV_EVENT_START_FILE => {
-                if let Some(gpu) = &self.gpu {
-                    gpu.load_started(self.gpu_load);
-                }
                 self.file_loaded = false;
                 self.switching_file = false;
                 let mut st = lock_unpoisoned(&self.state);
@@ -319,8 +316,11 @@ impl ControlContext {
                 }
             }
             MPV_EVENT_FILE_LOADED => {
+                if self.switching_file {
+                    // Still the source that is being replaced.
+                    return true;
+                }
                 self.file_loaded = true;
-                self.switching_file = false;
                 let current_url = lock_unpoisoned(&self.state).current_url.clone();
                 eprintln!("[mpv] loaded: {:?}", current_url);
                 if !self.subtitles_loaded && !self.pending_subtitles.is_empty() {
@@ -334,14 +334,10 @@ impl ControlContext {
                     self.subtitles_loaded = true;
                     lock_unpoisoned(&self.state).selected_sub_index = Some(0);
                 }
-                if self.fallback_index == 0 {
-                    if let Some(secs) = self.pending_start_secs.take() {
-                        let target = format!("{secs:.3}");
-                        let _ = run_command(self.mpv, &["seek", &target, "absolute"]);
-                        lock_unpoisoned(&self.state).position = secs;
-                    }
-                } else {
-                    self.pending_start_secs = None;
+                if let Some(secs) = self.pending_start_secs.take() {
+                    let target = format!("{secs:.3}");
+                    let _ = run_command(self.mpv, &["seek", &target, "absolute"]);
+                    lock_unpoisoned(&self.state).position = secs;
                 }
                 self.poll_properties();
             }
@@ -350,14 +346,17 @@ impl ControlContext {
                 self.log_decoder();
             }
             MPV_EVENT_END_FILE => {
-                if ev.data.is_null() {
+                // While switching, this is the end of the replaced source. It must not affect
+                // the new one, nor its pending resume position.
+                if ev.data.is_null() || self.switching_file {
                     return true;
                 }
                 // SAFETY: For MPV_EVENT_END_FILE, `ev.data` points to `mpv_event_end_file`.
                 let end = unsafe { &*(ev.data as *const MpvEventEndFile) };
                 match end.reason {
                     MPV_END_FILE_REASON_ERROR => {
-                        self.file_loaded = false;
+                        let was_loaded = std::mem::take(&mut self.file_loaded);
+                        self.close_picture();
                         eprintln!(
                             "[mpv] playback error ({}): {:?}",
                             error_string(end.error),
@@ -365,6 +364,11 @@ impl ControlContext {
                         );
                         if self.fallback_index + 1 < self.fallback_urls.len() {
                             self.fallback_index += 1;
+                            // The other source goes on where this one failed.
+                            if was_loaded && self.pending_start_secs.is_none() {
+                                let position = lock_unpoisoned(&self.state).position;
+                                self.pending_start_secs = sanitize_start_secs(position);
+                            }
                             let status = format!(
                                 "Trying fallback {}/{}...",
                                 self.fallback_index + 1,
@@ -387,16 +391,12 @@ impl ControlContext {
                         st.status_text = "Ended".to_string();
                     }
                     MPV_END_FILE_REASON_STOP => {
-                        // Ignore STOP emitted for the replaced item during loadfile so the
-                        // pending resume seek for the new file survives until FILE_LOADED.
-                        if !self.switching_file {
-                            self.pending_start_secs = None;
-                            self.file_loaded = false;
-                            let mut st = lock_unpoisoned(&self.state);
-                            if st.current_url.is_none() {
-                                st.buffering = false;
-                                st.status_text = "Stopped".to_string();
-                            }
+                        self.pending_start_secs = None;
+                        self.file_loaded = false;
+                        let mut st = lock_unpoisoned(&self.state);
+                        if st.current_url.is_none() {
+                            st.buffering = false;
+                            st.status_text = "Stopped".to_string();
                         }
                     }
                     _ => {
@@ -404,15 +404,42 @@ impl ControlContext {
                     }
                 }
             }
-            #[cfg(target_os = "windows")]
-            MPV_EVENT_PLAYBACK_RESTART => {
-                if let Some(output) = &mut self.window_output {
-                    output.first_frame_shown(self.mpv);
-                }
+            // Playback has started or resumed after a seek, and mpv has shown the first frame.
+            MPV_EVENT_PLAYBACK_RESTART if self.file_loaded => {
+                self.playback_started = true;
+                self.show_picture_once_ready();
             }
             _ => {}
         }
         true
+    }
+
+    fn close_picture(&mut self) {
+        self.playback_started = false;
+        self.picture_shown = false;
+        self.picture.close();
+    }
+
+    /// Lets the frames of the current source through as soon as mpv shows one of them.
+    fn show_picture_once_ready(&mut self) {
+        if self.picture_shown || !self.playback_started {
+            return;
+        }
+        // Not (yet) in audio files.
+        if get_i64_property(self.mpv, c"video-params/w").unwrap_or(0) <= 0 {
+            return;
+        }
+        self.picture_shown = true;
+        self.picture.load_started(self.load);
+        #[cfg(target_os = "windows")]
+        if let Some(output) = &mut self.window_output {
+            output.first_frame_shown(self.mpv);
+        }
+        // The first frame came too early for the render thread; it may be the only one. An
+        // output of mpv's own needs nothing.
+        if get_string_property(self.mpv, c"current-vo").as_deref() == Some("libmpv") {
+            self.picture.request_redraw();
+        }
     }
 
     /// Reports which decoder mpv picked, whenever that changes.
@@ -478,6 +505,8 @@ impl ControlContext {
             self.video_h.store(vid_h, Ordering::Relaxed);
         }
 
+        self.show_picture_once_ready();
+
         let mut st = lock_unpoisoned(&self.state);
         if vid_w > 0 && vid_h > 0 {
             let (disp_w, disp_h) = oriented_dimensions(vid_w, vid_h, vid_rot);
@@ -500,20 +529,23 @@ impl ControlContext {
         if st.current_url.is_none() {
             return;
         }
-        if let Some(pos) = time_pos {
-            st.position = pos.max(0.0);
-        }
-        if let Some(dur) = duration {
-            st.duration = dur.max(0.0);
+        // Before that, mpv still reports the values of the previous source.
+        if self.file_loaded {
+            if let Some(pos) = time_pos {
+                st.position = pos.max(0.0);
+            }
+            if let Some(dur) = duration {
+                st.duration = dur.max(0.0);
+            }
+            if let Some(eof) = eof_reached {
+                st.eof = eof;
+            }
         }
         if let Some(p) = paused {
             st.paused = p;
         }
         if let Some(buf) = paused_for_cache {
             st.buffering = buf;
-        }
-        if let Some(eof) = eof_reached {
-            st.eof = eof;
         }
 
         if st.eof {
@@ -538,7 +570,8 @@ pub(super) fn control_loop(
     video_w: Arc<AtomicU32>,
     video_h: Arc<AtomicU32>,
     video_rotate: Arc<AtomicU32>,
-    gpu: Option<Arc<GpuVideo>>,
+    picture: Arc<Picture>,
+    #[cfg(target_os = "windows")] gpu: Option<Arc<GpuVideo>>,
 ) {
     let mut ctx = ControlContext {
         mpv: mpv_send.0,
@@ -547,9 +580,11 @@ pub(super) fn control_loop(
         video_h,
         video_rotate,
         #[cfg(target_os = "windows")]
-        window_output: gpu.clone().map(super::window_output::WindowOutput::new),
-        gpu,
-        gpu_load: 0,
+        window_output: gpu.map(super::window_output::WindowOutput::new),
+        picture,
+        load: 0,
+        playback_started: false,
+        picture_shown: false,
         fallback_urls: Vec::new(),
         fallback_index: 0,
         pending_subtitles: Vec::new(),

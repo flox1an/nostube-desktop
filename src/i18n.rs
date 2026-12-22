@@ -1,11 +1,32 @@
-//! UI translation catalogue (German + English).
+//! UI translation catalogue.
 //!
 //! Keys are stable, dot-separated identifiers. `tr` resolves a key with a
-//! single `match`, and `tf` fills `{}` placeholders in order.
+//! single `match`, and `tf` fills `{}` placeholders in order. German and English
+//! sit side by side in `catalogue!`; the other languages have a file each in
+//! `i18n/` and fall back to English.
 
 use serde::{Deserialize, Serialize};
 
+/// Texts of one language, by section of the catalogue.
+macro_rules! translations {
+    ($($section:ident { $($key:literal => $text:literal),* $(,)? })*) => {
+        $(
+            pub(super) fn $section(key: &str) -> Option<&'static str> {
+                Some(match key {
+                    $($key => $text,)*
+                    _ => return None,
+                })
+            }
+        )*
+    };
+}
+
+mod es;
+mod it;
+mod ja;
 mod languages;
+mod pt;
+mod ru;
 pub use languages::language_name;
 
 /// Interface language.
@@ -14,43 +35,95 @@ pub enum Language {
     #[default]
     De,
     En,
+    Es,
+    Pt,
+    Ru,
+    Ja,
+    It,
 }
 
 impl Language {
-    /// Human-readable name used in the language selector.
-    #[allow(dead_code)]
+    /// All languages, sorted by their own names: Latin script first.
+    pub const ALL: [Self; 7] = [
+        Self::De,
+        Self::En,
+        Self::Es,
+        Self::It,
+        Self::Pt,
+        Self::Ru,
+        Self::Ja,
+    ];
+
+    /// The language's own name, for the language selector.
     pub fn label(self) -> &'static str {
         match self {
-            Language::De => "Deutsch",
-            Language::En => "English",
+            Self::De => "Deutsch",
+            Self::En => "English",
+            Self::Es => "Español",
+            Self::Pt => "Português",
+            Self::Ru => "Русский",
+            Self::Ja => "日本語",
+            Self::It => "Italiano",
         }
     }
 
-    /// Short language code (e.g. for persistence).
-    #[allow(dead_code)]
+    /// ISO 639-1 code.
     pub fn code(self) -> &'static str {
         match self {
-            Language::De => "de",
-            Language::En => "en",
+            Self::De => "de",
+            Self::En => "en",
+            Self::Es => "es",
+            Self::Pt => "pt",
+            Self::Ru => "ru",
+            Self::Ja => "ja",
+            Self::It => "it",
         }
+    }
+
+    /// Embedded image. Emoji flags are missing on Windows.
+    pub fn flag(self) -> &'static str {
+        match self {
+            Self::De => "flags/de.svg",
+            Self::En => "flags/en.svg",
+            Self::Es => "flags/es.svg",
+            Self::Pt => "flags/pt.svg",
+            Self::Ru => "flags/ru.svg",
+            Self::Ja => "flags/ja.svg",
+            Self::It => "flags/it.svg",
+        }
+    }
+
+    /// The language of a system locale such as `pt_BR.UTF-8`, if there is one.
+    pub fn from_locale(locale: &str) -> Option<Self> {
+        let primary = locale.split(['-', '_', '.', '@']).next()?;
+        Self::ALL
+            .into_iter()
+            .find(|language| language.code().eq_ignore_ascii_case(primary))
     }
 }
 
 macro_rules! catalogue {
-    ($($key:literal => ($de:literal, $en:literal $(,)?)),* $(,)?) => {
+    ($section:ident: $($key:literal => ($de:literal, $en:literal $(,)?)),* $(,)?) => {
         /// Look up a translation. `key` is a stable dot-separated key
         /// (e.g. `"feed.title"`). Falls back to the key itself if unknown.
         ///
         /// The returned lifetime follows `key` so unknown keys can be returned
         /// without leaking memory; known keys are `'static` literals.
         pub fn tr(lang: Language, key: &str) -> &str {
+            use $crate::i18n::{es, it, ja, pt, ru};
+            let translated = match lang {
+                Language::De | Language::En => None,
+                Language::Es => es::$section(key),
+                Language::Pt => pt::$section(key),
+                Language::Ru => ru::$section(key),
+                Language::Ja => ja::$section(key),
+                Language::It => it::$section(key),
+            };
+            if let Some(text) = translated {
+                return text;
+            }
             match key {
-                $(
-                    $key => match lang {
-                        Language::De => $de,
-                        Language::En => $en,
-                    },
-                )*
+                $($key => if lang == Language::De { $de } else { $en },)*
                 _ => key,
             }
         }
@@ -63,7 +136,9 @@ macro_rules! catalogue {
     };
 }
 
-catalogue! {
+pub mod shortcuts;
+
+catalogue! { main:
     "profile.unknown" => ("Unbekannt", "Unknown"),
     "live.untitled" => ("Livestream", "Live stream"),
     "shorts.loading" => ("Shorts werden geladen…", "Loading Shorts…"),
@@ -119,6 +194,21 @@ catalogue! {
 
     // Top bar
     "topbar.sign_in" => ("Anmelden", "Sign in"),
+
+    // Introduction on the first start
+    "onboarding.title" => ("Willkommen bei nostube", "Welcome to nostube"),
+    "onboarding.language" => ("In welcher Sprache möchtest du nostube nutzen?", "Which language would you like to use?"),
+    "onboarding.account" => (
+        "Mit einem Nostr-Konto kannst du Kanäle abonnieren, kommentieren und Videos liken. Ansehen geht auch ohne.",
+        "With a Nostr account you can subscribe to channels, comment and like videos. Watching works without one.",
+    ),
+    "onboarding.shorts" => ("Shorts: kurze Videos im Hochformat, oben in der Leiste.", "Shorts: short vertical videos, in the bar at the top."),
+    "onboarding.live" => ("Live: laufende und geplante Streams mit Chat.", "Live: current and planned streams with chat."),
+    "onboarding.settings" => ("Taste S: öffnet die Einstellungen.", "S key: opens the settings."),
+    "onboarding.next" => ("Weiter", "Next"),
+    "onboarding.guest" => ("Ohne Konto weiter", "Continue without account"),
+    "onboarding.skip" => ("Überspringen (Esc)", "Skip (Esc)"),
+    "onboarding.done" => ("Loslegen", "Get started"),
 
     // Login overlay
     "login.title" => ("Mit Nostr anmelden", "Sign in with Nostr"),
@@ -361,6 +451,10 @@ catalogue! {
     "info.show_more" => ("Mehr anzeigen", "Show more"),
     "info.show_less" => ("Weniger anzeigen", "Show less"),
     "info.chapters" => ("Kapitel", "Chapters"),
+    "notice.crash_report" => (
+        "Nach einem Absturz liegt ein Bericht in {}",
+        "There is a report of a crash in {}",
+    ),
     "notice.link_copied" => ("Link kopiert", "Link copied"),
     "player.retry_same" => ("Erneut versuchen", "Try again"),
     "player.other_source" => ("Andere Quelle", "Other source"),
@@ -381,10 +475,27 @@ catalogue! {
     "player.connecting" => ("Verbinde…", "Connecting…"),
     "player.buffering" => ("Puffert…", "Buffering…"),
     "player.unable_to_play" => (
-        "Stream kann nicht abgespielt werden",
-        "Unable to play stream",
+        "Dieses Video lässt sich nicht abspielen",
+        "This video can’t be played",
     ),
-    "player.try_next" => ("Nächstes Video versuchen", "Try Next Video"),
+    "player.unable_to_play_live" => (
+        "Dieser Stream lässt sich nicht abspielen",
+        "This stream can’t be played",
+    ),
+    "player.error_unreachable" => (
+        "Die Quelle ist nicht erreichbar. Vielleicht wurde sie gelöscht, oder die Internetverbindung ist gestört.",
+        "The source can’t be reached. It may have been deleted, or there is a problem with the internet connection.",
+    ),
+    "player.error_format" => (
+        "Die Datei ist beschädigt oder hat ein Format, das nostube nicht abspielen kann.",
+        "The file is damaged or has a format that nostube can’t play.",
+    ),
+    "player.error_other" => (
+        "Beim Abspielen ist ein Fehler aufgetreten.",
+        "Something went wrong during playback.",
+    ),
+    "mini.unable_to_play" => ("Nicht abspielbar", "Can’t play"),
+    "player.try_next" => ("Nächstes Video", "Next video"),
     "player.switching_stream" => ("Wechsle Stream…", "Switching stream…"),
     "player.status_ready" => ("Bereit", "Ready"),
 
@@ -461,8 +572,6 @@ catalogue! {
         "Sprache für alle Oberflächen-Texte.",
         "Language for interface labels.",
     ),
-    "language.de" => ("Deutsch", "Deutsch"),
-    "language.en" => ("English", "English"),
     "settings.reset_defaults" => ("Standard wiederherstellen", "Reset Defaults"),
     "settings.add" => ("+ Hinzufügen", "+ Add"),
     "settings.relays.purpose" => (
@@ -951,6 +1060,88 @@ catalogue! {
     "common.sign_in" => ("Anmelden", "Sign in"),
     "common.remove" => ("Entfernen", "Remove"),
     "common.refresh" => ("Aktualisieren", "Refresh"),
+}
+
+/// "5 minutes ago". `unit` counts from minutes over hours, days, weeks and months to years.
+pub fn ago(lang: Language, n: u64, unit: usize) -> String {
+    let forms: [[&str; 3]; 6] = match lang {
+        Language::De => [
+            ["Minute", "Minuten", ""],
+            ["Stunde", "Stunden", ""],
+            ["Tag", "Tagen", ""],
+            ["Woche", "Wochen", ""],
+            ["Monat", "Monaten", ""],
+            ["Jahr", "Jahren", ""],
+        ],
+        Language::En => [
+            ["minute", "minutes", ""],
+            ["hour", "hours", ""],
+            ["day", "days", ""],
+            ["week", "weeks", ""],
+            ["month", "months", ""],
+            ["year", "years", ""],
+        ],
+        Language::Es => [
+            ["minuto", "minutos", ""],
+            ["hora", "horas", ""],
+            ["día", "días", ""],
+            ["semana", "semanas", ""],
+            ["mes", "meses", ""],
+            ["año", "años", ""],
+        ],
+        Language::Pt => [
+            ["minuto", "minutos", ""],
+            ["hora", "horas", ""],
+            ["dia", "dias", ""],
+            ["semana", "semanas", ""],
+            ["mês", "meses", ""],
+            ["ano", "anos", ""],
+        ],
+        Language::It => [
+            ["minuto", "minuti", ""],
+            ["ora", "ore", ""],
+            ["giorno", "giorni", ""],
+            ["settimana", "settimane", ""],
+            ["mese", "mesi", ""],
+            ["anno", "anni", ""],
+        ],
+        Language::Ru => [
+            ["минуту", "минуты", "минут"],
+            ["час", "часа", "часов"],
+            ["день", "дня", "дней"],
+            ["неделю", "недели", "недель"],
+            ["месяц", "месяца", "месяцев"],
+            ["год", "года", "лет"],
+        ],
+        Language::Ja => [
+            ["分", "", ""],
+            ["時間", "", ""],
+            ["日", "", ""],
+            ["週間", "", ""],
+            ["か月", "", ""],
+            ["年", "", ""],
+        ],
+    };
+    let plural = match lang {
+        Language::Ja => 0,
+        Language::Ru => match (n % 10, n % 100) {
+            (_, 11..=14) => 2,
+            (1, _) => 0,
+            (2..=4, _) => 1,
+            _ => 2,
+        },
+        _ => usize::from(n != 1),
+    };
+    let unit = forms[unit][plural];
+    match lang {
+        Language::De => format!("vor {n} {unit}"),
+        Language::Es => format!("hace {n} {unit}"),
+        Language::Pt => format!("há {n} {unit}"),
+        Language::En => format!("{n} {unit} ago"),
+        Language::It => format!("{n} {unit} fa"),
+        Language::Ru => format!("{n} {unit} назад"),
+        Language::Ja => format!("{n}{unit}前"),
+    }
 }
 
 /// Template translation: replaces each `{}` placeholder in order with `args`.

@@ -1,3 +1,4 @@
+use super::card_nav::Cards;
 use crate::community_views::playlists::{PlaylistCard, playlist_card};
 use crate::components::ThumbnailSize;
 use crate::*;
@@ -154,9 +155,10 @@ impl NosTubeApp {
 
             // This page has 24 px of padding, 4 px more on each side.
             let available = self.page_grid_width(window) - 8.0;
-            let (video_width, _) = grid_card_width(available, 250.0, 16.0, 6);
-            let (short_width, _) = grid_card_width(available, 170.0, 16.0, 8);
+            let (video_width, video_cols) = grid_card_width(available, 250.0, 16.0, 6);
+            let (short_width, short_cols) = grid_card_width(available, 170.0, 16.0, 8);
 
+            let grid = div().flex().flex_wrap().gap_4().p_6();
             let tab_content: AnyElement = match active_tab {
                 AuthorTab::Videos => {
                     let mut cards = Vec::with_capacity(catalog.videos.len());
@@ -180,12 +182,9 @@ impl NosTubeApp {
                             .child(tr(lang, "author.no_videos"))
                             .into_any_element()
                     } else {
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap_4()
-                            .p_6()
-                            .children(cards)
+                        let nav_cards =
+                            Cards::of_queue(catalog.videos.iter(), ActiveQueue::AuthorVideos);
+                        self.card_group("ch-vid", video_cols, nav_cards, cards, grid)
                             .into_any_element()
                     }
                 }
@@ -221,12 +220,12 @@ impl NosTubeApp {
                             .child(tr(lang, "author.no_playlists"))
                             .into_any_element()
                     } else {
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap_4()
-                            .p_6()
-                            .children(cards)
+                        let playlists = catalog.playlists.iter();
+                        let nav_cards = Cards::new(
+                            playlists.map(|pl| (pl.id.clone(), pl.clone())).collect(),
+                            |this, playlist, _, cx| this.open_playlist(playlist, cx),
+                        );
+                        self.card_group("ch-pl", video_cols, nav_cards, cards, grid)
                             .into_any_element()
                     }
                 }
@@ -285,12 +284,9 @@ impl NosTubeApp {
                             .child(tr(lang, "author.no_shorts"))
                             .into_any_element()
                     } else {
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap_4()
-                            .p_6()
-                            .children(cards)
+                        let nav_cards =
+                            Cards::of_queue(catalog.shorts.iter(), ActiveQueue::AuthorShorts);
+                        self.card_group("ch-short", short_cols, nav_cards, cards, grid)
                             .into_any_element()
                     }
                 }

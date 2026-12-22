@@ -378,8 +378,10 @@ pub(crate) fn published_label(
     let age = relative_time_label(published_at, lang)?;
     let at = jiff::Timestamp::from_second(i64::try_from(published_at).ok()?).ok()?;
     let format = match lang {
-        Language::De => "%d.%m.%Y",
+        Language::De | Language::Ru => "%d.%m.%Y",
         Language::En => "%b %-d, %Y",
+        Language::Es | Language::Pt | Language::It => "%d/%m/%Y",
+        Language::Ja => "%Y/%m/%d",
     };
     let date = at.to_zoned(zone.clone()).strftime(format).to_string();
     Some(format!("{date} · {age}"))
@@ -398,19 +400,16 @@ pub(crate) fn relative_age(secs: u64, lang: Language) -> String {
     const MIN: u64 = 60;
     const HOUR: u64 = 60 * MIN;
     const DAY: u64 = 24 * HOUR;
-    let (n, de_one, de_many, en) = match secs {
+    let (n, unit) = match secs {
         s if s < MIN => return tr(lang, "time.just_now").to_string(),
-        s if s < HOUR => (s / MIN, "Minute", "Minuten", "minute"),
-        s if s < DAY => (s / HOUR, "Stunde", "Stunden", "hour"),
-        s if s < 7 * DAY => (s / DAY, "Tag", "Tagen", "day"),
-        s if s < 30 * DAY => (s / (7 * DAY), "Woche", "Wochen", "week"),
-        s if s < 365 * DAY => (s / (30 * DAY), "Monat", "Monaten", "month"),
-        s => (s / (365 * DAY), "Jahr", "Jahren", "year"),
+        s if s < HOUR => (s / MIN, 0),
+        s if s < DAY => (s / HOUR, 1),
+        s if s < 7 * DAY => (s / DAY, 2),
+        s if s < 30 * DAY => (s / (7 * DAY), 3),
+        s if s < 365 * DAY => (s / (30 * DAY), 4),
+        s => (s / (365 * DAY), 5),
     };
-    match lang {
-        Language::De => format!("vor {n} {}", if n == 1 { de_one } else { de_many }),
-        Language::En => format!("{n} {en}{} ago", if n == 1 { "" } else { "s" }),
-    }
+    crate::i18n::ago(lang, n, unit)
 }
 
 pub(crate) fn video_format_label(
@@ -516,6 +515,11 @@ pub(crate) fn format_speed(speed: f64) -> String {
 pub(crate) fn is_playback_error(status: &str) -> bool {
     let trimmed = status.trim();
     trimmed.starts_with("Playback error") || trimmed.starts_with("Load error")
+}
+
+/// Whether there is no picture because it is still loading. Audio files never have one.
+pub(crate) fn awaits_picture(has_frame: bool, status: &str) -> bool {
+    !has_frame && !matches!(status, "Playing" | "Paused" | "Ended")
 }
 
 pub(crate) fn extract_nip19_token(input: &str) -> Option<String> {

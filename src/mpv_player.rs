@@ -21,6 +21,10 @@ use render_context::*;
 #[path = "mpv_window_output.rs"]
 mod window_output;
 
+#[path = "mpv_picture.rs"]
+mod picture;
+use picture::Picture;
+
 #[path = "mpv_control.rs"]
 mod control;
 use control::control_loop;
@@ -35,22 +39,6 @@ pub struct VideoFrame {
     pub width: u32,
     pub height: u32,
     pub bgra: Vec<u8>,
-}
-
-/// A slow UI skips superseded frames instead of accumulating a backlog.
-#[derive(Default)]
-struct FrameSlot(Mutex<Option<VideoFrame>>);
-
-impl FrameSlot {
-    fn publish(&self, frame: VideoFrame) {
-        // Release the lock before freeing a superseded pixel buffer.
-        let previous = lock_unpoisoned(&self.0).replace(frame);
-        drop(previous);
-    }
-
-    fn take(&self) -> Option<VideoFrame> {
-        lock_unpoisoned(&self.0).take()
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -105,8 +93,8 @@ enum PlayerCommand {
         urls: Vec<String>,
         subtitles: Vec<String>,
         start_secs: f64,
-        /// See `GpuVideo::begin_load`; 0 without GPU output.
-        gpu_load: u64,
+        /// See `Picture::begin_load`.
+        load: u64,
     },
     #[allow(dead_code)]
     Stop,
@@ -279,8 +267,8 @@ fn lock_unpoisoned<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 pub struct MpvPlayer {
     cmd_tx: Mutex<mpsc::Sender<PlayerCommand>>,
     state: Arc<Mutex<PlaybackState>>,
-    latest_frame: Arc<FrameSlot>,
-    /// Set when frames are shown on the GPU; `latest_frame` then stays empty.
+    picture: Arc<Picture>,
+    /// Set when frames are shown on the GPU; `picture.frames` then stays empty.
     gpu: Option<Arc<GpuVideo>>,
     render_wakeup: Arc<WakeupSignal>,
     shutdown: Arc<AtomicBool>,
@@ -422,7 +410,7 @@ impl MpvPlayer {
             status_text: "Ready".to_string(),
             ..Default::default()
         }));
-        let latest_frame = Arc::new(FrameSlot::default());
+        let picture = Arc::new(Picture::new(gpu.clone(), Arc::clone(&render_wakeup)));
         let shutdown = Arc::new(AtomicBool::new(false));
         let shared_video_w = Arc::new(AtomicU32::new(0));
         let shared_video_h = Arc::new(AtomicU32::new(0));
@@ -434,7 +422,7 @@ impl MpvPlayer {
             let render_ctx_send = SendRenderCtx(render_ctx);
             let wakeup = Arc::clone(&render_wakeup);
             let shutdown = Arc::clone(&shutdown);
-            let latest_frame = Arc::clone(&latest_frame);
+            let picture = Arc::clone(&picture);
             let video_w = Arc::clone(&shared_video_w);
             let video_h = Arc::clone(&shared_video_h);
             let video_rotate = Arc::clone(&shared_video_rotate);
@@ -448,7 +436,7 @@ impl MpvPlayer {
                         gpu,
                         wakeup,
                         shutdown,
-                        latest_frame,
+                        picture,
                         video_w,
                         video_h,
                         video_rotate,
@@ -475,6 +463,8 @@ impl MpvPlayer {
             let video_w = Arc::clone(&shared_video_w);
             let video_h = Arc::clone(&shared_video_h);
             let video_rotate = Arc::clone(&shared_video_rotate);
+            let picture = Arc::clone(&picture);
+            #[cfg(target_os = "windows")]
             let gpu = gpu.clone();
 
             thread::Builder::new()
@@ -488,6 +478,8 @@ impl MpvPlayer {
                         video_w,
                         video_h,
                         video_rotate,
+                        picture,
+                        #[cfg(target_os = "windows")]
                         gpu,
                     );
                 })
@@ -515,7 +507,7 @@ impl MpvPlayer {
         Ok(Self {
             cmd_tx: Mutex::new(cmd_tx),
             state,
-            latest_frame,
+            picture,
             gpu,
             render_wakeup,
             shutdown,
@@ -530,14 +522,19 @@ impl MpvPlayer {
     }
 
     pub fn load_urls(&self, urls: Vec<String>, subtitles: Vec<String>, start_secs: f64) {
-        // Discard any undelivered image from the previous source.
-        self.latest_frame.take();
-        let gpu_load = self.gpu.as_ref().map_or(0, |gpu| gpu.begin_load());
+        let load = self.picture.begin_load();
+        {
+            // Don't report an error of the previous source until the control thread gets to it.
+            let mut state = lock_unpoisoned(&self.state);
+            state.buffering = true;
+            state.eof = false;
+            state.status_text = "Loading...".to_string();
+        }
         self.send_cmd(PlayerCommand::LoadUrls {
             urls,
             subtitles,
             start_secs,
-            gpu_load,
+            load,
         });
     }
 
@@ -589,7 +586,7 @@ impl MpvPlayer {
 
     /// One consumer. Emptying the slot marks the frame as delivered.
     pub fn take_latest_frame(&self) -> Option<VideoFrame> {
-        self.latest_frame.take()
+        self.picture.frames.take()
     }
 
     /// The GPU output, if this player renders on the GPU.
@@ -672,7 +669,7 @@ fn render_loop(
     gpu: Option<Arc<GpuVideo>>,
     wakeup: Arc<WakeupSignal>,
     shutdown: Arc<AtomicBool>,
-    latest_frame: Arc<FrameSlot>,
+    picture: Arc<Picture>,
     video_w: Arc<AtomicU32>,
     video_h: Arc<AtomicU32>,
     video_rotate: Arc<AtomicU32>,
@@ -702,7 +699,8 @@ fn render_loop(
 
         // SAFETY: Render thread exclusively calls `mpv_render_*` functions on `ctx`.
         let flags = unsafe { mpv_render_context_update(ctx) };
-        let redraw = gpu_renderer.as_ref().is_some_and(GpuRenderer::needs_redraw);
+        let redraw = picture.take_redraw_request()
+            || gpu_renderer.as_ref().is_some_and(GpuRenderer::needs_redraw);
         if (flags & MPV_RENDER_UPDATE_FRAME) == 0 && !redraw {
             continue;
         }
@@ -779,7 +777,7 @@ fn render_loop(
                 }
                 None => (buf, width, height),
             };
-            latest_frame.publish(VideoFrame {
+            picture.frames.publish(VideoFrame {
                 width: out_w,
                 height: out_h,
                 bgra: final_buf,

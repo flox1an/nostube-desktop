@@ -1,3 +1,4 @@
+use super::shortcuts_overlay::is_question_mark;
 use crate::*;
 
 impl NosTubeApp {
@@ -58,6 +59,11 @@ impl NosTubeApp {
                         let new_state = this.player.state();
                         if playback_state_changed(&this.playback, &new_state) {
                             this.playback = new_state;
+                            changed = true;
+                        }
+                        // The error replaces a picture that was already playing.
+                        if this.has_video_frame && is_playback_error(&this.playback.status_text) {
+                            this.clear_video_frame(cx);
                             changed = true;
                         }
 
@@ -189,6 +195,8 @@ impl NosTubeApp {
                         }
                     }
 
+                    this.sync_system_playback(cx);
+
                     // Auto-hide player chrome after idle delay with a smooth ease-out fade
                     // (even when the chat/info sidebar stays open). Shorts have no chrome to hide.
                     if this.chrome_visible
@@ -285,7 +293,7 @@ impl NosTubeApp {
         cx: &mut Context<Self>,
     ) {
         self.last_mouse_move = Instant::now();
-        let mut changed = false;
+        let mut changed = self.clear_card_selection_on_move(event.position);
 
         if !self.chrome_visible || self.chrome_opacity < 1.0 {
             self.chrome_visible = true;
@@ -519,8 +527,19 @@ impl NosTubeApp {
         let mods = &event.keystroke.modifiers;
         let cmd_or_ctrl = mods.platform || mods.control;
 
+        let question_mark = is_question_mark(key, event.keystroke.key_char.as_deref());
+        if self.shortcuts_open {
+            if key == "escape" || question_mark {
+                self.toggle_shortcuts_overlay(cx);
+            }
+            return;
+        }
+
         if key == "escape" && (self.login_panel_open || self.profile_panel_open) {
             self.close_account_overlays(cx);
+            return;
+        }
+        if self.handle_onboarding_key(key, cmd_or_ctrl || mods.alt, cx) {
             return;
         }
 
@@ -577,6 +596,11 @@ impl NosTubeApp {
             return;
         }
 
+        if question_mark {
+            self.toggle_shortcuts_overlay(cx);
+            return;
+        }
+
         if matches!(self.main_view_mode, MainViewMode::Shorts) {
             match key {
                 "up" => {
@@ -591,7 +615,7 @@ impl NosTubeApp {
             }
         }
 
-        if self.scroll_with_key(key, cx) {
+        if self.select_card_with_key(key, window, cx) || self.scroll_with_key(key, cx) {
             return;
         }
 

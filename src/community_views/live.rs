@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::card_nav::Cards;
 
 impl NosTubeApp {
     pub(crate) fn open_live_view(&mut self, cx: &mut Context<Self>) {
@@ -164,7 +165,8 @@ impl NosTubeApp {
     ) -> AnyElement {
         let lang = self.settings.language;
         // Same columns as the video grid.
-        let (card_width, _) = crate::grid_card_width(self.page_grid_width(window), 250.0, 16.0, 6);
+        let (card_width, columns) =
+            crate::grid_card_width(self.page_grid_width(window), 250.0, 16.0, 6);
         let now = now_unix_secs();
         let groups = self.community.live_discovery.groups(
             now,
@@ -200,6 +202,10 @@ impl NosTubeApp {
         .collect();
 
         let render_group = |id_prefix: &'static str, streams: Vec<LiveStream>| {
+            let nav_cards = streams.iter().map(|s| (s.address.clone(), s.clone()));
+            let nav_cards = Cards::new(nav_cards.collect(), |this, stream, _, cx| {
+                this.open_live_stream(stream, cx);
+            });
             let mut cards = Vec::new();
             for (idx, stream) in streams.into_iter().enumerate() {
                 let is_live_now = matches!(stream.status, LiveStreamStatus::Live);
@@ -327,7 +333,8 @@ impl NosTubeApp {
                         .into_any_element(),
                 );
             }
-            div().flex().flex_wrap().gap_4().children(cards)
+            let grid = div().flex().flex_wrap().gap_4();
+            self.card_group(id_prefix, columns, nav_cards, cards, grid)
         };
 
         let menu_items: Vec<AnyElement> = filter_options

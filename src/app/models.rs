@@ -65,6 +65,8 @@ pub(crate) struct NavSnapshot {
     pub(crate) main_view_mode: MainViewMode,
     pub(crate) browse_mode: BrowseMode,
     pub(crate) active_author_pubkey: Option<String>,
+    /// The search has its "Shorts" filter from the Shorts page.
+    pub(crate) shorts_filter: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

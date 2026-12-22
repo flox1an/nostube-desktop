@@ -6,6 +6,7 @@ mod community_acceptance_tests;
 mod community_ui;
 mod community_views;
 mod components;
+mod crash_report;
 mod file_associations;
 mod gpu_video;
 mod i18n;
@@ -25,6 +26,7 @@ mod profiles;
 mod settings;
 mod settings_ui;
 mod stderr_log;
+mod system_playback;
 mod text_edit;
 mod ui_controls;
 mod video_proxy;
@@ -82,6 +84,7 @@ actions!(
         ToggleFullscreenAction,
         FocusSearchAction,
         OpenAccountAction,
+        ShowShortcutsAction,
     ]
 );
 
@@ -148,6 +151,8 @@ pub(crate) struct NosTubeApp {
     shorts_generation: u64,
     shorts_grid_scroll_handle: ScrollHandle,
     page_scroll_handles: app::keyboard_scroll::PageScrollHandles,
+    card_nav: app::card_nav::CardNav,
+    shortcuts_open: bool,
     _shorts_more_task: Option<Task<()>>,
     /// Next result offset for paging service search/tag lists; None = not pageable.
     search_offset: Option<usize>,
@@ -171,6 +176,8 @@ pub(crate) struct NosTubeApp {
     /// Opacity last applied to the native title bar buttons.
     window_buttons_opacity: f32,
     search_options: SearchOptions,
+    /// Set while the Shorts page put its filter on the search: the type it replaced.
+    shorts_filter_replaced: Option<SearchType>,
     search_filters_open: bool,
     list_generation: u64,
     // Related videos & local watch history
@@ -193,6 +200,8 @@ pub(crate) struct NosTubeApp {
     personal_scores: moderation::trust_cache::PersonalScores,
     local: local_relay::LocalState,
     account_signer_online: Option<bool>,
+    /// Open introduction for new installations.
+    onboarding: Option<app::onboarding::OnboardingStep>,
     login_panel_open: bool,
     profile_panel_open: bool,
     delivery_panel_open: bool,
@@ -214,6 +223,7 @@ pub(crate) struct NosTubeApp {
     /// Evicted thumbnails to release from the GPU atlas on the next render.
     stale_frames: Vec<Arc<RenderImage>>,
     playback: PlaybackState,
+    system: app::system_playback::SystemPlayback,
     eof_advanced: bool,
     last_video_load: Instant,
     // Hybrid Player-First navigation & author/playlist state
@@ -342,6 +352,8 @@ impl NosTubeApp {
             shorts_generation: 0,
             shorts_grid_scroll_handle: ScrollHandle::new(),
             page_scroll_handles: Default::default(),
+            card_nav: Default::default(),
+            shortcuts_open: false,
             _shorts_more_task: None,
             search_offset: None,
             offline_search_filter: None,
@@ -360,6 +372,7 @@ impl NosTubeApp {
             locked_window_aspect: None,
             window_buttons_opacity: 1.0,
             search_options: SearchOptions::default(),
+            shorts_filter_replaced: None,
             search_filters_open: false,
             list_generation: 0,
             related_videos: Arc::default(),
@@ -379,6 +392,7 @@ impl NosTubeApp {
             personal_scores: moderation::trust_cache::PersonalScores::load(),
             local: Default::default(),
             account_signer_online: None,
+            onboarding: None,
             login_panel_open: false,
             profile_panel_open: false,
             delivery_panel_open: false,
@@ -395,6 +409,7 @@ impl NosTubeApp {
             has_video_frame: false,
             stale_frames: Vec::new(),
             playback: initial_state,
+            system: app::system_playback::SystemPlayback::new(window, cx),
             eof_advanced: false,
             last_video_load: Instant::now(),
             main_view_mode: MainViewMode::BrowseGrid,
@@ -462,10 +477,12 @@ impl NosTubeApp {
             .ok()
             .map(|mut q| std::mem::take(&mut *q))
             .unwrap_or_default();
+        app.start_onboarding(!initial_files.is_empty(), cx);
         if let Some(last_path) = initial_files.into_iter().last() {
             app.open_local_file(last_path, cx);
         }
         app.start_poll_loop(cx);
+        app.announce_crash_report(cx);
         app
     }
 
@@ -532,6 +549,7 @@ macro_rules! shortcut {
 
 fn main() {
     stderr_log::init();
+    crash_report::install();
     let runtime = Arc::new(
         tokio::runtime::Builder::new_multi_thread()
             .enable_all()
@@ -539,8 +557,12 @@ fn main() {
             .expect("failed to initialize Tokio runtime"),
     );
 
+    let new_installation = app::onboarding::is_new_installation();
     local_relay::init();
-    let settings = AppSettings::load();
+    let mut settings = AppSettings::load();
+    if new_installation {
+        app::onboarding::prepare(&mut settings);
+    }
     nostr_feed::set_search_service_url(&settings.search_service_url);
     nostr_feed::set_image_proxy_url(&settings.image_proxy_url);
     let lang = settings.language;
@@ -630,6 +652,8 @@ fn main() {
                 MenuItem::action(tr(lang, "menu.toggle_browse_grid"), ToggleBrowseGridAction),
                 MenuItem::separator(),
                 MenuItem::action(tr(lang, "menu.toggle_fullscreen"), ToggleFullscreenAction),
+                MenuItem::separator(),
+                MenuItem::action(i18n::shortcuts::tr(lang, "title"), ShowShortcutsAction),
             ]),
         ]);
 
@@ -667,6 +691,14 @@ fn main() {
             let app = cx.new(|cx| {
                 NosTubeApp::new(runtime, player, settings, pending_for_window, window, cx)
             });
+            // Otherwise an open settings window would keep the video playing out of sight.
+            let main_window = window.window_handle().window_id();
+            cx.on_window_closed(move |cx, closed| {
+                if closed == main_window {
+                    cx.quit();
+                }
+            })
+            .detach();
             let layer = app.read(cx).video_layer.clone();
             cx.new(|_| app::video_layer::AppWindowRoot::new(app, layer))
         });

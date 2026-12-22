@@ -33,11 +33,11 @@ fn scrolled(key: &str, top: f32, page: f32, max: f32) -> Option<f32> {
 }
 
 impl NosTubeApp {
-    /// Returns whether the key was meant for the list on screen.
-    pub(crate) fn scroll_with_key(&self, key: &str, cx: &mut Context<Self>) -> bool {
+    /// Scroll position of the full view on screen.
+    pub(crate) fn page_scroll_handle(&self) -> Option<&ScrollHandle> {
         let pages = &self.page_scroll_handles;
-        let handle = match self.main_view_mode {
-            MainViewMode::Player | MainViewMode::Shorts => return false,
+        Some(match self.main_view_mode {
+            MainViewMode::Player | MainViewMode::Shorts => return None,
             MainViewMode::BrowseGrid => &self.grid_scroll_handle,
             MainViewMode::ShortsGrid => &self.shorts_grid_scroll_handle,
             MainViewMode::AuthorFull(_) => &self.author_full_scroll_handle,
@@ -46,6 +46,13 @@ impl NosTubeApp {
             MainViewMode::Library => &pages.library,
             MainViewMode::History => &pages.history,
             MainViewMode::Notifications => &pages.notifications,
+        })
+    }
+
+    /// Returns whether the key was meant for the list on screen.
+    pub(crate) fn scroll_with_key(&self, key: &str, cx: &mut Context<Self>) -> bool {
+        let Some(handle) = self.page_scroll_handle() else {
+            return false;
         };
         let offset = handle.offset();
         let page = handle.bounds().size.height.as_f32();

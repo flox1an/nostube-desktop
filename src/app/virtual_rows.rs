@@ -1,5 +1,6 @@
 //! Keep the enclosing scroll container, including headers and pagination. GPUI
 //! supplies its actual clip during prepaint, after sizing all preceding sections.
+use super::card_nav::{Cards, frame_card};
 use super::video_rows::grid_card_height;
 use crate::*;
 use gpui::AvailableSpace::Definite;
@@ -128,7 +129,10 @@ impl NosTubeApp {
                 && chunk.iter().any(|&idx| is_short_video(&videos[idx]));
             grid_card_height(width, portrait) + if i + 1 < n { gap } else { 0. }
         }));
-        virtual_rows(offsets, cx, move |this, row, cx| {
+        let cards = Cards::of_queue(indices.iter().map(|&i| &videos[i]), queue.clone());
+        let (selected, measure) = self.register_cards(prefix, columns, cards);
+        let row_tops = offsets.0.clone();
+        let rows = virtual_rows(offsets, cx, move |this, row, cx| {
             let videos = this.grid_source(&queue);
             let start = row * columns;
             div()
@@ -139,13 +143,14 @@ impl NosTubeApp {
                 .children(
                     indices[start..(start + columns).min(indices.len())]
                         .iter()
-                        .map(|&i| {
+                        .enumerate()
+                        .map(|(column, &i)| {
                             let video = &videos[i];
                             let current = this
                                 .selected_video
                                 .as_ref()
                                 .is_some_and(|v| v.id == video.id);
-                            this.render_grid_card(
+                            let card = this.render_grid_card(
                                 prefix,
                                 i,
                                 video,
@@ -153,19 +158,33 @@ impl NosTubeApp {
                                 queue.clone(),
                                 width,
                                 cx,
-                            )
+                            );
+                            frame_card(card, selected == Some(start + column))
                         }),
                 )
                 .into_any_element()
-        })
+        });
+        div()
+            .w_full()
+            .flex_shrink_0()
+            .child(rows)
+            .on_children_prepainted(move |bounds, _, _| {
+                let top = bounds[0].top();
+                let row = |span: &[f32]| top + px(span[0])..top + px(span[1]);
+                measure(row_tops.windows(2).map(row).collect());
+            })
+            .into_any_element()
     }
 
-    fn grid_source<'a>(&'a self, queue: &'a ActiveQueue) -> &'a [VideoItem] {
+    /// The videos behind a queue, muted ones included.
+    pub(super) fn grid_source<'a>(&'a self, queue: &'a ActiveQueue) -> &'a [VideoItem] {
         match queue {
             ActiveQueue::GlobalFeed => &self.videos,
             ActiveQueue::ShortsFeed => &self.shorts_videos,
+            ActiveQueue::AuthorVideos => self.author_catalog.as_ref().map_or(&[], |c| &c.videos),
+            ActiveQueue::AuthorShorts => self.author_catalog.as_ref().map_or(&[], |c| &c.shorts),
             ActiveQueue::Related { videos } => videos,
-            _ => unreachable!("unsupported grid source"),
+            ActiveQueue::Playlist { videos, .. } | ActiveQueue::Fixed { videos } => videos,
         }
     }
 }

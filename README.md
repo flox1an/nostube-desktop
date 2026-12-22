@@ -24,9 +24,10 @@ A native, video-focused desktop client for [NosTube](https://nostu.be) built wit
 | Key | Action |
 | --- | --- |
 | `Space` | Play / Pause |
-| `←` / `→` | Seek backward / forward |
+| `←` / `→` | Seek backward / forward (in the player) |
 | `↑` / `↓` | Previous / next Short (in Shorts view) |
-| `Page Up` / `Page Down`, `Home` / `End`, `↑` / `↓` | Scroll (in full views) |
+| Arrow keys, `Enter` | Select and open a card (in full views) |
+| `Page Up` / `Page Down`, `Home` / `End` | Scroll (in full views) |
 | `N` / `P` | Next / previous video |
 | `/` | Focus search |
 | `Esc` | Leave fullscreen / go back |
@@ -37,6 +38,7 @@ A native, video-focused desktop client for [NosTube](https://nostu.be) built wit
 | `Cmd+F` | Focus search |
 | `Cmd+R` | Refresh current feed |
 | `S` / `Cmd+,` | Open settings |
+| `?` | Show all shortcuts |
 
 On Linux and Windows, use `Ctrl` instead of `Cmd`. Settings also have a button at the top right there.
 

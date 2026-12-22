@@ -20,10 +20,11 @@ Nostube Desktop is a native desktop client for videos on [Nostr](https://nostr.c
 | Key                   | Action                                |
 | --------------------- | ------------------------------------- |
 | Space                 | Play or pause                         |
-| ← / →                 | Seek backward or forward              |
+| ← / →                 | Seek backward or forward (player)     |
 | ↑ / ↓                 | Previous or next Short (Shorts view)  |
 | Page Up / Page Down   | Scroll a page (full views)            |
-| Home / End, ↑ / ↓     | Scroll (full views)                   |
+| Home / End            | Scroll to the start or end            |
+| Arrow keys, Enter     | Select and open a card (full views)   |
 | N / P                 | Next or previous video                |
 | /                     | Focus search                          |
 | Esc                   | Leave fullscreen or go back           |
@@ -34,6 +35,7 @@ Nostube Desktop is a native desktop client for videos on [Nostr](https://nostr.c
 | Cmd+F                 | Focus search                          |
 | Cmd+R                 | Refresh the current feed              |
 | S / Cmd+,             | Open settings                         |
+| ?                     | Show all shortcuts                    |
 
 Single-key shortcuts are disabled while you type in a text field or while an overlay is open. On Linux and Windows, use Ctrl instead of Cmd. Settings also have a button at the top right there.
 

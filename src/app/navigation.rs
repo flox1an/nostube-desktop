@@ -141,6 +141,8 @@ impl NosTubeApp {
         cx: &mut Context<Self>,
     ) {
         self._playlist_task = None;
+        // Still pending: the introduction returns on the next start without a video.
+        self.onboarding = None;
         if self.right_sidebar_tab == RightSidebarTab::Chat {
             // The chat opened by itself with the live stream.
             self.show_info_sidebar = false;
@@ -560,11 +562,12 @@ impl NosTubeApp {
         cx.notify();
     }
 
-    fn nav_snapshot(&self) -> NavSnapshot {
+    pub(crate) fn nav_snapshot(&self) -> NavSnapshot {
         NavSnapshot {
             main_view_mode: self.main_view_mode,
             browse_mode: self.browse_mode.clone(),
             active_author_pubkey: self.active_author_pubkey.clone(),
+            shorts_filter: self.shorts_filter_replaced.is_some(),
         }
     }
 
@@ -589,12 +592,20 @@ impl NosTubeApp {
             MainViewMode::Player | MainViewMode::Shorts => self.stage_for_current_video(),
             view => view,
         };
-        if self.browse_mode != snap.browse_mode {
-            self.search_input.set_text(&match &snap.browse_mode {
-                BrowseMode::Feed => String::new(),
-                BrowseMode::Search(query) => query.clone(),
-                BrowseMode::Tag(tag) => format!("#{tag}"),
-            });
+        let other_list = self.browse_mode != snap.browse_mode;
+        if other_list
+            || matches!(
+                snap.main_view_mode,
+                MainViewMode::BrowseGrid | MainViewMode::ShortsGrid
+            )
+        {
+            self.search_input.set_text(&app::search_scope::search_text(
+                snap.main_view_mode,
+                &snap.browse_mode,
+            ));
+        }
+        let other_filter = self.set_shorts_filter(snap.shorts_filter);
+        if other_list || (other_filter && snap.browse_mode != BrowseMode::Feed) {
             match snap.browse_mode {
                 BrowseMode::Feed => self.refresh_feed(cx),
                 other => {
@@ -732,6 +743,7 @@ mod tests {
             main_view_mode,
             browse_mode: BrowseMode::Feed,
             active_author_pubkey: None,
+            shorts_filter: false,
         };
         let modes = [
             MainViewMode::Player,
