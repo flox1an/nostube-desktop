@@ -255,12 +255,17 @@ jobs:
           cp -R "$APP_DIR" "$DMG_STAGE/nostube.app"
           ln -s /Applications "$DMG_STAGE/Applications"
 
-          hdiutil create \
-            -volname "nostube" \
-            -srcfolder "$DMG_STAGE" \
-            -ov \
-            -format UDZO \
-            "$DMG_PATH"
+          # Fails now and then with "Resource busy" on the runners.
+          for attempt in 1 2 3 4 5; do
+            hdiutil create \
+              -volname "nostube" \
+              -srcfolder "$DMG_STAGE" \
+              -ov \
+              -format UDZO \
+              "$DMG_PATH" && break
+            [ "$attempt" -lt 5 ] || exit 1
+            sleep 10
+          done
           ls -lh "$DMG_PATH"
 
       - uses: actions/upload-artifact@v4

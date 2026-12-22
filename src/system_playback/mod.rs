@@ -144,6 +144,8 @@ pub(crate) fn change(old: Option<&NowPlaying>, elapsed: Duration, new: &NowPlayi
 pub(crate) enum MediaCommand {
     Play,
     Pause,
+    /// Windows sends the button that applies instead.
+    #[cfg_attr(target_os = "windows", allow(dead_code))]
     Toggle,
     Next,
     Previous,
