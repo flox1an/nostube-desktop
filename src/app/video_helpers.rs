@@ -272,7 +272,6 @@ pub(crate) async fn next_page_local_first(
     blossom_servers: &[String],
     hide_nsfw: bool,
     daily_grouping: bool,
-    keep: fn(&VideoItem) -> bool,
     remote: impl std::future::Future<Output = anyhow::Result<nostr_feed::VideoPage>>,
     tx: oneshot::Sender<anyhow::Result<nostr_feed::VideoPage>>,
 ) {
@@ -295,7 +294,6 @@ pub(crate) async fn next_page_local_first(
         blossom_servers,
         hide_nsfw,
         daily_grouping,
-        keep,
     );
     if !local.videos.is_empty() {
         // The local relay running low says nothing about the relays: keep paging.
@@ -320,6 +318,8 @@ pub(crate) fn wants_next_page(handle: &ScrollHandle) -> bool {
     max_y <= px(0.0) || -handle.offset().y + px(220.0) >= max_y
 }
 
+/// The kind alone decides where a video is listed and which shape its card has, whatever
+/// its real dimensions are. A portrait video posted as a normal one is cropped.
 pub(crate) fn is_short_video(video: &VideoItem) -> bool {
     matches!(video.kind, 22 | 34236)
 }
@@ -345,16 +345,6 @@ pub(crate) fn video_aspect_ratio(video: &VideoItem) -> f32 {
     } else {
         16.0 / 9.0
     }
-}
-
-pub(crate) fn is_portrait_video(video: &VideoItem) -> bool {
-    is_short_video(video) || video_aspect_ratio(video) < 1.0
-}
-
-/// The home page shows landscape videos only. A second section for portrait ones below them
-/// would move while reading, whenever the next page adds videos above it.
-pub(crate) fn belongs_on_home(video: &VideoItem) -> bool {
-    !is_portrait_video(video)
 }
 
 pub(crate) fn video_warning_text(video: &VideoItem) -> Option<String> {

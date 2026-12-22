@@ -70,17 +70,15 @@ fn grid_card_width_fills_available_width_without_remains() {
 }
 
 #[test]
-fn portrait_orientation_prefers_dimensions_and_short_kind() {
+fn only_the_kind_makes_a_video_a_short() {
     assert_eq!(parse_dimensions("1080x1920"), Some((1080, 1920)));
     assert_eq!(parse_dimensions("bad"), None);
     let portrait_dim = test_video("a", 34235, Some("1080x1920"));
-    assert!(is_portrait_video(&portrait_dim));
+    assert!(!is_short_video(&portrait_dim));
     let landscape = test_video("b", 34235, Some("1920x1080"));
-    assert!(!is_portrait_video(&landscape));
-    let short_no_dim = test_video("c", 34236, None);
-    assert!(is_portrait_video(&short_no_dim));
-    assert!(is_short_video(&short_no_dim));
     assert!(!is_short_video(&landscape));
+    let short_no_dim = test_video("c", 34236, None);
+    assert!(is_short_video(&short_no_dim));
 }
 
 #[test]

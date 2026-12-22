@@ -37,7 +37,7 @@ impl NosTubeApp {
         let can_click_author = author_clickable && is_real_author_pubkey(&pubkey_for_click);
         let video_for_click = video.clone();
 
-        let portrait = is_portrait_video(video);
+        let portrait = is_short_video(video);
         let warning = if self.settings.nsfw_filter != NsfwFilter::Show {
             self.video_nsfw_warning(video)
         } else {
@@ -225,7 +225,7 @@ impl NosTubeApp {
         let pubkey_for_click = video.pubkey.clone();
         let can_click_author = is_real_author_pubkey(&pubkey_for_click);
         let video_for_click = video.clone();
-        let portrait = is_portrait_video(video);
+        let portrait = is_short_video(video);
         let thumb_height = thumbnail_height(
             card_width,
             portrait && !matches!(self.main_view_mode, MainViewMode::Subscriptions),

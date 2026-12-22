@@ -136,7 +136,7 @@ impl NosTubeApp {
             let signed_in = self.session_state.scope.pubkey().is_some();
             let sub_videos: Vec<&VideoItem> = if signed_in {
                 filter_unmuted_videos(&self.community.subscriptions.items, |v| {
-                    !belongs_on_home(v) || self.is_muted_video(v)
+                    is_short_video(v) || self.is_muted_video(v)
                 })
             } else {
                 Vec::new()
@@ -433,7 +433,7 @@ impl NosTubeApp {
                     .iter()
                     .enumerate()
                     .filter_map(|(i, v)| (!self.is_muted_video(v)).then_some(i))
-                    .partition(|&i| is_portrait_video(&self.videos[i]));
+                    .partition(|&i| is_short_video(&self.videos[i]));
                 let both_sections = !video_cards.is_empty() && !short_cards.is_empty();
                 let footer = self.render_feed_pagination_footer("grid-load-more", cx);
                 let section_header = |label: &str, count: usize| {
@@ -735,7 +735,7 @@ mod tests {
     }
 
     #[test]
-    fn home_preview_leaves_out_muted_authors_and_portrait_videos() {
+    fn home_preview_leaves_out_muted_authors_and_shorts() {
         let data = vec![
             video("L_muted", "pk_muted", Some("Muted"), 34235),
             video("S_muted", "pk_muted", Some("Muted"), 34236),
@@ -747,19 +747,8 @@ mod tests {
             video("S_b1", "pk_b", Some("Bob"), 34236),
         ];
 
-        let mut upright = video("V_b1", "pk_b", Some("Bob"), 34235);
-        upright.variants = vec![nostr_feed::VideoVariant {
-            dimensions: Some("1080x1920".into()),
-            url: String::new(),
-            mime_type: None,
-            quality: None,
-            fallback_urls: Vec::new(),
-            is_hls: false,
-        }];
-        let data: Vec<_> = std::iter::once(upright).chain(data).collect();
-
         let sub_videos =
-            filter_unmuted_videos(&data, |v| !belongs_on_home(v) || v.pubkey == "pk_muted");
+            filter_unmuted_videos(&data, |v| is_short_video(v) || v.pubkey == "pk_muted");
 
         assert_eq!(
             ids(&pick_diverse_subscription_preview(&sub_videos, 3)),

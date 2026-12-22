@@ -1479,31 +1479,3 @@ fn disabled_proxy_excludes_event_supplied_proxy_and_keeps_raw_fallback() {
         .is_empty()
     );
 }
-
-#[test]
-fn dropped_videos_take_no_place_on_a_page() {
-    let video = |keys: &Keys, id: &str, dim: &str, at: u64| {
-        let imeta = format!("url https://example.com/{id}.mp4");
-        let tags = vec![
-            tag(&["d", id]),
-            tag(&["title", id]),
-            tag(&["imeta", &imeta, "m video/mp4", &format!("dim {dim}")]),
-        ];
-        build_event(keys, KIND_ADDRESSABLE_VIDEO, "", tags, at)
-    };
-    let (ann, ben) = (Keys::generate(), Keys::generate());
-    let day = 86_400;
-    let events = [
-        video(&ben, "tall-1", "1080x1920", 10 * day + 9),
-        video(&ben, "tall-2", "1080x1920", 9 * day + 9),
-        video(&ann, "tall-3", "1080x1920", 8 * day + 9),
-        // Same author and day as the one before.
-        video(&ann, "wide-1", "1920x1080", 8 * day + 5),
-        video(&ann, "wide-2", "1920x1080", 7 * day),
-        video(&ann, "wide-3", "1920x1080", 6 * day),
-    ];
-    let page = video_page(&events, 2, None, &[], false, true, crate::belongs_on_home);
-    let titles: Vec<_> = page.videos.iter().map(|v| v.title.as_str()).collect();
-    assert_eq!(titles, ["wide-1", "wide-2"]);
-    assert_eq!(page.oldest_created_at, Some(7 * day));
-}

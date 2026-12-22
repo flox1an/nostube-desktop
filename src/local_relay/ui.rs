@@ -225,11 +225,6 @@ impl NosTubeApp {
         };
         let hide = self.settings.nsfw_filter.hides();
         let group = feed && self.settings.daily_grouping;
-        let keep: fn(&crate::VideoItem) -> bool = if feed {
-            crate::belongs_on_home
-        } else {
-            |_| true
-        };
         let servers = self.settings.active_blossom_servers();
         let limit = if feed {
             self.videos.len().max(FETCH_VIDEO_LIMIT)
@@ -244,7 +239,7 @@ impl NosTubeApp {
                 .ok()?;
             let events = events.into_iter().collect::<Vec<_>>();
             Some(nostr_feed::video_page(
-                &events, limit, None, &servers, hide, group, keep,
+                &events, limit, None, &servers, hide, group,
             ))
         });
         self.local.feed = Some(cx.spawn(async move |this, cx| {

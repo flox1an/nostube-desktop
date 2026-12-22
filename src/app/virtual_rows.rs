@@ -85,7 +85,7 @@ impl NosTubeApp {
         let offsets = RowOffsets::new(
             videos
                 .iter()
-                .map(|v| if is_portrait_video(v) { 88. } else { 80. }),
+                .map(|v| if is_short_video(v) { 88. } else { 80. }),
         );
         let videos = videos.clone();
         let queue = ActiveQueue::Playlist {
@@ -125,7 +125,7 @@ impl NosTubeApp {
         let n = indices.len().div_ceil(columns);
         let offsets = RowOffsets::new(indices.chunks(columns).enumerate().map(|(i, chunk)| {
             let portrait = !matches!(self.main_view_mode, MainViewMode::Subscriptions)
-                && chunk.iter().any(|&idx| is_portrait_video(&videos[idx]));
+                && chunk.iter().any(|&idx| is_short_video(&videos[idx]));
             grid_card_height(width, portrait) + if i + 1 < n { gap } else { 0. }
         }));
         virtual_rows(offsets, cx, move |this, row, cx| {
