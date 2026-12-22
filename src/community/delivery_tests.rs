@@ -517,3 +517,16 @@ fn only_fully_confirmed_operations_disappear_by_themselves() {
     assert!(tracker.get("partial").is_some() && tracker.get("open").is_some());
     assert!(!tracker.expire_confirmed(later));
 }
+
+#[test]
+fn unfinished_work_is_done_once_and_only_for_its_event() {
+    let mut unfinished = Unfinished::default();
+    unfinished.keep("chat", "first".into(), 1);
+    assert_eq!(unfinished.take("chat", "other"), None);
+    assert_eq!(unfinished.take("chat", "first"), Some(1));
+    assert_eq!(unfinished.take("chat", "first"), None);
+
+    unfinished.keep("chat", "second".into(), 2);
+    unfinished.forget("chat");
+    assert_eq!(unfinished.take("chat", "second"), None);
+}

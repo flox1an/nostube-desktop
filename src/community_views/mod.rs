@@ -41,6 +41,7 @@ use crate::{
 };
 
 mod actions;
+pub(crate) use actions::FinishDelivery;
 mod comments;
 mod history;
 mod live;

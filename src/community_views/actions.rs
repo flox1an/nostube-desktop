@@ -1,5 +1,9 @@
 use super::*;
 
+/// Applies an event that reached a relay: clears the draft, shows the comment, ...
+pub(crate) type FinishDelivery =
+    Box<dyn FnOnce(&mut NosTubeApp, nostr_sdk::prelude::Event, &mut Context<NosTubeApp>)>;
+
 impl NosTubeApp {
     /// Sign a community event via NIP-46, track per-relay delivery, and invoke
     /// `on_confirmed` or `on_failed` on the GPUI thread.
@@ -23,6 +27,7 @@ impl NosTubeApp {
         {
             return false;
         }
+        self.unfinished_deliveries.forget(&key);
         let write_relays = self
             .session_state
             .relay_plan(&self.settings.relays)
@@ -67,6 +72,9 @@ impl NosTubeApp {
                                 return;
                             };
                             let _ = this.update(cx, |this, cx| {
+                                if !this.session_state.is_current(&ticket) {
+                                    return;
+                                }
                                 for (url, st) in results {
                                     this.community
                                         .delivery
@@ -80,6 +88,11 @@ impl NosTubeApp {
                                 {
                                     on_confirmed(this, event, cx);
                                 } else {
+                                    this.unfinished_deliveries.keep(
+                                        &key_inner,
+                                        event.id.to_hex(),
+                                        Box::new(on_confirmed),
+                                    );
                                     on_failed(this, None, cx);
                                 }
                                 cx.notify();
@@ -238,7 +251,18 @@ impl NosTubeApp {
                 this.community
                     .comment_drafts
                     .clear_draft_if_unchanged(&draft_key, &text);
-                this.community.comment_reply_parent = None;
+                // A retry may succeed long after another video was opened.
+                let open = this
+                    .selected_video
+                    .as_ref()
+                    .map(|v| v.video_ref().canonical_key());
+                if open != Some(video_ref.canonical_key()) {
+                    return;
+                }
+                let replying_to = this.community.comment_reply_parent.as_ref();
+                if replying_to.map(|(id, _)| id) == draft_key.parent_comment_id.as_ref() {
+                    this.community.comment_reply_parent = None;
+                }
                 this.community.comment_events.push(event);
                 let blocked = this
                     .community
@@ -298,6 +322,9 @@ impl NosTubeApp {
                 this.community
                     .live_chat_drafts
                     .clear_draft_if_unchanged(&draft_key, &text);
+                if this.community.live_chat.stream_address != stream_address {
+                    return;
+                }
                 let sub_id = this.community.live_chat.subscription_id;
                 let blocked = this
                     .community
@@ -515,6 +542,7 @@ impl NosTubeApp {
             return;
         };
         let (ptx, prx) = oneshot::channel();
+        let sent = event.clone();
         self.runtime.spawn(async move {
             let res = publish_event_per_relay(event, targets).await;
             let _ = ptx.send(res);
@@ -526,6 +554,15 @@ impl NosTubeApp {
             let _ = this.update(cx, |this, cx| {
                 for (url, st) in results {
                     this.community.delivery.record_relay_result(&key, &url, st);
+                }
+                let id = sent.id.to_hex();
+                let arrived = this
+                    .community
+                    .delivery
+                    .get(&key)
+                    .is_some_and(|op| op.event_id.as_ref() == Some(&id) && op.is_confirmed());
+                if arrived && let Some(finish) = this.unfinished_deliveries.take(&key, &id) {
+                    finish(this, sent, cx);
                 }
                 cx.notify();
             });

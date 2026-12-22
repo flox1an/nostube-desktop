@@ -323,6 +323,33 @@ impl DeliveryTracker {
     }
 }
 
+/// What is left to do once a send that reached no relay succeeds on a retry.
+pub struct Unfinished<F>(HashMap<String, (String, F)>);
+
+impl<F> Default for Unfinished<F> {
+    fn default() -> Self {
+        Self(HashMap::new())
+    }
+}
+
+impl<F> Unfinished<F> {
+    pub fn keep(&mut self, key: &str, event_id: String, finish: F) {
+        self.0.insert(key.to_owned(), (event_id, finish));
+    }
+
+    /// Hands out the work for `key` once, if it belongs to this very event.
+    pub fn take(&mut self, key: &str, event_id: &str) -> Option<F> {
+        if self.0.get(key)?.0 != event_id {
+            return None;
+        }
+        self.0.remove(key).map(|(_, finish)| finish)
+    }
+
+    pub fn forget(&mut self, key: &str) {
+        self.0.remove(key);
+    }
+}
+
 fn compute_phase(relays: &[RelayDeliveryStatus]) -> OperationPhase {
     if relays.is_empty() {
         return OperationPhase::Failed;

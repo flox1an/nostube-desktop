@@ -386,6 +386,10 @@ pub fn apply_confirmed_follow_event(snapshot: &mut FollowsSnapshot, confirmed: &
     if confirmed.pubkey.to_hex() != owner {
         return false;
     }
+    // A retry may confirm an old list after a newer one arrived.
+    if snapshot.created_at > Some(confirmed.created_at.as_secs()) {
+        return false;
+    }
 
     let existing_meta: HashMap<String, (Option<String>, Option<String>)> = snapshot
         .channels

@@ -486,6 +486,11 @@ fn kind_3_remains_completely_untouched() {
         mutable_snapshot.raw_event.as_ref().map(|e| e.id),
         Some(confirmed_10020.id)
     );
+
+    // An older list, confirmed late by a retry, does not replace the newer one.
+    let late = signed_event(&owner_keys, KIND_MEDIA_FOLLOW_SET, 199, vec![]);
+    assert!(!apply_confirmed_follow_event(&mut mutable_snapshot, &late));
+    assert!(is_following(&mutable_snapshot, &pk_media));
 }
 
 #[test]
