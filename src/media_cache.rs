@@ -248,7 +248,26 @@ impl MediaCache {
                 return Ok(bytes);
             }
         }
+        self.download_image(client, url, cache_enabled).await
+    }
 
+    /// Time since the image was downloaded, `None` if it is not cached. The modification
+    /// time cannot tell: every use renews it. Reads the disk.
+    pub fn image_age(&self, url: &str) -> Option<Duration> {
+        let path = self.find_cached_file(&classify_url(url))?;
+        let downloaded = std::fs::metadata(path).and_then(|meta| meta.created());
+        // Without a creation time the image counts as old.
+        Some(downloaded.map_or(Duration::MAX, |at| at.elapsed().unwrap_or_default()))
+    }
+
+    /// Fetches an image from the network, replacing the cached one if `store` is set.
+    pub async fn download_image(
+        &self,
+        client: &reqwest::Client,
+        url: &str,
+        store: bool,
+    ) -> Result<Vec<u8>> {
+        let target = classify_url(url);
         let response = client
             .get(url)
             .send()
@@ -269,7 +288,7 @@ impl MediaCache {
             .with_context(|| format!("failed to read image bytes: {url}"))?
             .to_vec();
 
-        if cache_enabled
+        if store
             && !bytes.is_empty()
             && let Err(err) = self
                 .store_bytes(&target, &bytes, content_type.as_deref(), MediaKind::Image)

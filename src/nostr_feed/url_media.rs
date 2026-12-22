@@ -126,6 +126,8 @@ pub(crate) struct ImageRequest {
     author: String,
     images: Vec<String>,
     frame: Option<(String, &'static str)>,
+    /// Fetch the image again when it is older; None if it never changes.
+    pub(crate) max_age: Option<std::time::Duration>,
 }
 
 impl ImageRequest {
@@ -134,7 +136,13 @@ impl ImageRequest {
             author: author.to_owned(),
             images: vec![url.to_owned()],
             frame: None,
+            max_age: None,
         }
+    }
+
+    pub(crate) fn renewed_after(mut self, max_age: std::time::Duration) -> Self {
+        self.max_age = Some(max_age);
+        self
     }
 
     pub(crate) fn video(video: &VideoItem, use_proxy: bool) -> Self {
@@ -147,6 +155,7 @@ impl ImageRequest {
                 .cloned()
                 .collect(),
             frame: if use_proxy { frame_source(video) } else { None },
+            max_age: None,
         }
     }
 
@@ -285,7 +294,8 @@ pub fn extract_author_from_nip19(input: &str) -> Option<(String, Vec<String>)> {
     }
 }
 
-/// Downloads an image (using the local media cache when `cache_enabled` is true),
+/// Downloads an image (using the local media cache when `cache_enabled` is true; with
+/// `refresh` the cached copy is only written, not read),
 /// resizes to fit within `max_w x max_h` preserving aspect ratio,
 /// and converts pixel bytes from RGBA to BGRA (matching GPUI's RenderImage format).
 pub async fn fetch_image_bgra(
@@ -294,6 +304,7 @@ pub async fn fetch_image_bgra(
     max_h: u32,
     cache_enabled: bool,
     use_proxy: bool,
+    refresh: bool,
 ) -> Result<(u32, u32, Vec<u8>)> {
     if !is_http_url(url) {
         bail!("image URL must be http or https: {url}");
@@ -324,9 +335,12 @@ pub async fn fetch_image_bgra(
                 .expect("build direct image client")
         })
     };
-    let bytes = crate::media_cache::MediaCache::global()
-        .fetch_image_bytes(client, url, cache_enabled)
-        .await?;
+    let cache = crate::media_cache::MediaCache::global();
+    let bytes = if refresh {
+        cache.download_image(client, url, cache_enabled).await?
+    } else {
+        cache.fetch_image_bytes(client, url, cache_enabled).await?
+    };
 
     tokio::task::spawn_blocking(move || decode_image_bgra(&bytes, max_w, max_h))
         .await
@@ -337,7 +351,7 @@ pub async fn fetch_image_bgra(
 /// and converts pixel bytes from RGBA to BGRA (matching GPUI's RenderImage format).
 #[allow(dead_code)]
 pub async fn fetch_thumbnail_bgra(url: &str) -> Result<(u32, u32, Vec<u8>)> {
-    fetch_image_bgra(url, THUMB_MAX_WIDTH, THUMB_MAX_HEIGHT, true, false).await
+    fetch_image_bgra(url, THUMB_MAX_WIDTH, THUMB_MAX_HEIGHT, true, false, false).await
 }
 
 pub fn format_duration(secs: u64) -> String {

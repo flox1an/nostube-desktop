@@ -747,6 +747,18 @@ async fn fetch_image_bytes_cache_disabled_miss_hit_error_and_mismatch() {
         "cache hit must not hit server"
     );
 
+    // The age counts from the download, not from the last use.
+    assert!(cache.image_age(&ext_url).unwrap() < std::time::Duration::from_secs(60));
+    assert_eq!(cache.image_age(&format!("{base_url}/unknown.png")), None);
+
+    // A refresh asks the server again and replaces the file.
+    cache
+        .download_image(&client, &ext_url, true)
+        .await
+        .expect("refresh");
+    assert_eq!(hits.load(Ordering::SeqCst), 3);
+    assert_eq!(cache.stats().external.files, 1);
+
     // 3. HTTP error returns Err
     let err = cache
         .fetch_image_bytes(&client, &format!("{base_url}/missing.png"), true)

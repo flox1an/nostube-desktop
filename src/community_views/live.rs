@@ -220,11 +220,7 @@ impl NosTubeApp {
                 } else {
                     truncate_chars(&stream.title, 72)
                 };
-                let thumb = self.image(
-                    crate::ImageKind::Poster,
-                    stream.image_url.as_deref(),
-                    &stream.host_pubkey,
-                );
+                let thumb = self.stream_image(&stream);
                 let viewers_label = stream.viewers.filter(|&v| v > 0).map(|v| v.to_string());
                 let host = self.profile_identity(&stream.host_pubkey, None, 22.);
                 let stream_click = stream.clone();

@@ -11,6 +11,9 @@ const IMAGE_BUDGET_BYTES: usize = 128 * 1024 * 1024;
 /// miss usually answers within a second, so a slower proxy should not hold up the raw URL.
 const PROXY_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// The preview of a running stream shows the current picture under an unchanging URL.
+const LIVE_IMAGE_MAX_AGE: Duration = Duration::from_secs(5 * 60);
+
 type DecodedImage = (u32, u32, Vec<u8>);
 
 /// Tries `urls` in order and returns the first image that downloads and decodes.
@@ -22,13 +25,15 @@ async fn fetch_first_image(
     max_h: u32,
     cache_thumbnails: bool,
     use_proxy: bool,
+    refresh: bool,
     semaphore: &Semaphore,
 ) -> Option<DecodedImage> {
     for (idx, url) in urls.iter().enumerate() {
         let Ok(_permit) = semaphore.acquire().await else {
             return None;
         };
-        let fetch = nostr_feed::fetch_image_bgra(url, max_w, max_h, cache_thumbnails, use_proxy);
+        let fetch =
+            nostr_feed::fetch_image_bgra(url, max_w, max_h, cache_thumbnails, use_proxy, refresh);
         let has_fallback = idx + 1 < urls.len();
         let proxy_base = nostr_feed::image_proxy_url();
         let fetched = if has_fallback && url.starts_with(&proxy_base) {
@@ -48,7 +53,23 @@ async fn fetch_first_image(
 
 type ImageKey = (ImageKind, String);
 type Cache = image_cache::ImageCache<ImageKey, Arc<RenderImage>, ImageRequest>;
-pub(crate) type ImageResult = (u64, ImageKey, Option<DecodedImage>);
+pub(crate) struct ImageResult {
+    generation: u64,
+    key: ImageKey,
+    image: Option<DecodedImage>,
+    max_age: Option<Duration>,
+}
+
+/// Whether the cached copy that `urls` lead to is older than `max_age`.
+async fn cached_copy_is_old(urls: Vec<String>, max_age: Duration) -> bool {
+    tokio::task::spawn_blocking(move || {
+        let cache = media_cache::MediaCache::global();
+        let age = urls.iter().find_map(|url| cache.image_age(url));
+        age.is_some_and(|age| age > max_age)
+    })
+    .await
+    .unwrap_or(false)
+}
 
 pub(crate) struct Images {
     cache: Rc<RefCell<Cache>>,
@@ -142,6 +163,23 @@ impl NosTubeApp {
             .slot((kind, url.to_owned()), || ImageRequest::single(url, author))
     }
 
+    /// Like [`Self::image`] for the preview of a stream, which is renewed while it runs.
+    pub(crate) fn stream_image(&self, stream: &crate::live::model::LiveStream) -> ImageSlot {
+        let url = stream.image_url.as_deref().unwrap_or_default().trim();
+        if stream.status != crate::live::model::LiveStreamStatus::Live
+            // The name of a Blossom file is its hash: it never changes.
+            || media_cache::classify_url(url).is_blossom()
+        {
+            return self.image(ImageKind::Poster, Some(url), &stream.host_pubkey);
+        }
+        if url.is_empty() {
+            return ImageSlot::default();
+        }
+        self.images.slot((ImageKind::Poster, url.to_owned()), || {
+            ImageRequest::single(url, &stream.host_pubkey).renewed_after(LIVE_IMAGE_MAX_AGE)
+        })
+    }
+
     pub(crate) fn video_thumbnail_image(&self, video: &VideoItem) -> ImageSlot {
         let Some(key) = nostr_feed::video_thumbnail_key(video, self.settings.use_image_proxy)
         else {
@@ -180,6 +218,8 @@ impl NosTubeApp {
     pub(crate) fn poll_images(&mut self) -> bool {
         let mut cache = self.images.cache.borrow_mut();
         for (key, request) in cache.take_requests() {
+            // Asked for although it is loaded: it has expired.
+            let expired = cache.peek(&key).is_some();
             let servers = self.settings.active_blossom_servers();
             let tx = self.image_result_tx.clone();
             let semaphore = self.image_semaphore.clone();
@@ -190,12 +230,34 @@ impl NosTubeApp {
             self.runtime.spawn(async move {
                 let (w, h) = key.0.bounds();
                 let urls = request.candidates(key.0, proxy, &servers);
+                let max_age = request.max_age;
+                let send = |image| {
+                    let _ = tx.send(ImageResult {
+                        generation,
+                        key: key.clone(),
+                        image,
+                        max_age,
+                    });
+                };
+                let load = async {
+                    let old = match max_age {
+                        Some(max_age) if !expired && disk => {
+                            cached_copy_is_old(urls.clone(), max_age).await
+                        }
+                        _ => false,
+                    };
+                    let fetch =
+                        |refresh| fetch_first_image(&urls, w, h, disk, proxy, refresh, &semaphore);
+                    send(fetch(expired).await);
+                    // The old picture is on screen already; replace it once the new one is here.
+                    if old && let Some(image) = fetch(true).await {
+                        send(Some(image));
+                    }
+                };
                 tokio::select! {
                     biased;
                     _ = changes.changed() => {}
-                    result = fetch_first_image(&urls, w, h, disk, proxy, &semaphore) => {
-                        let _ = tx.send((generation, key, result));
-                    }
+                    () = load => {}
                 }
             });
         }
@@ -222,20 +284,27 @@ impl NosTubeApp {
                 let updated = this.update(cx, |this, cx| {
                     let current = *this.images.generation.borrow();
                     let mut any_loaded = false;
-                    for (generation, key, payload) in batch {
+                    for ImageResult {
+                        generation,
+                        key,
+                        image,
+                        max_age,
+                    } in batch
+                    {
                         if generation != current {
                             continue;
                         }
-                        let image = payload.and_then(|(w, h, pixels)| {
+                        let image = image.and_then(|(w, h, pixels)| {
                             let bytes = pixels.len();
                             bgra_to_render_image(w, h, pixels).map(|image| (image, bytes))
                         });
                         any_loaded |= image.is_some();
-                        let evicted =
-                            this.images
-                                .cache
-                                .borrow_mut()
-                                .finish(key, image, Instant::now());
+                        let evicted = this.images.cache.borrow_mut().finish(
+                            key,
+                            image,
+                            max_age,
+                            Instant::now(),
+                        );
                         this.stale_frames.extend(evicted);
                     }
                     if any_loaded {
@@ -267,7 +336,7 @@ mod tests {
                 cache.request(key.clone(), now, || ImageRequest::single(&key.1, ""));
             }
             assert_eq!(cache.take_requests().len(), 2);
-            cache.finish(avatar.clone(), None, now);
+            cache.finish(avatar.clone(), None, None, now);
             assert!(!cache.can_request(&avatar, now));
         }
         images.settings_changed(false);

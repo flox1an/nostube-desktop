@@ -20,6 +20,16 @@ struct Entry<T> {
     value: T,
     bytes: usize,
     last_used: Cell<u64>,
+    /// When to fetch the image again; it stays on screen meanwhile. None = never.
+    expires: Option<Instant>,
+    /// Whether the app was already told that `expires` passed.
+    announced: bool,
+}
+
+impl<T> Entry<T> {
+    fn expired(&self, now: Instant) -> bool {
+        self.expires.is_some_and(|at| at <= now)
+    }
 }
 
 struct Failure {
@@ -66,7 +76,7 @@ impl<K: Clone + Eq + Hash, T: Clone, R> ImageCache<K, T, R> {
     }
 
     pub(crate) fn can_request(&self, key: &K, now: Instant) -> bool {
-        !self.loaded.contains_key(key)
+        self.loaded.get(key).is_none_or(|entry| entry.expired(now))
             && !self.in_flight.contains(key)
             && self
                 .failed
@@ -81,7 +91,7 @@ impl<K: Clone + Eq + Hash, T: Clone, R> ImageCache<K, T, R> {
         Some(entry.value.clone())
     }
 
-    /// Records that a view wants `key` but it is not loaded. Ignored while it is being
+    /// Records that a view wants `key` but it is not loaded, or expired. Ignored while it is being
     /// fetched or waiting out a failure backoff. `source` is built only when needed.
     pub(crate) fn request(&self, key: K, now: Instant, source: impl FnOnce() -> R) {
         if !self.can_request(&key, now) {
@@ -99,7 +109,7 @@ impl<K: Clone + Eq + Hash, T: Clone, R> ImageCache<K, T, R> {
         let requests: Vec<(K, R)> = std::mem::take(self.requested.get_mut());
         let mut out = Vec::with_capacity(requests.len());
         for (key, source) in requests {
-            if self.loaded.contains_key(&key) || !self.in_flight.insert(key.clone()) {
+            if !self.in_flight.insert(key.clone()) {
                 continue;
             }
             out.push((key, source));
@@ -107,9 +117,16 @@ impl<K: Clone + Eq + Hash, T: Clone, R> ImageCache<K, T, R> {
         out
     }
 
-    /// Stores a fetch result. Returns images evicted to stay within the budget; the
-    /// caller must release them from the GPU (`Window::drop_image`).
-    pub(crate) fn finish(&mut self, key: K, result: Option<(T, usize)>, now: Instant) -> Vec<T> {
+    /// Stores a fetch result, to be fetched again after `max_age` if given. A failure keeps
+    /// the image that is already there. Returns images replaced, or evicted to stay within
+    /// the budget; the caller must release them from the GPU (`Window::drop_image`).
+    pub(crate) fn finish(
+        &mut self,
+        key: K,
+        result: Option<(T, usize)>,
+        max_age: Option<Duration>,
+        now: Instant,
+    ) -> Vec<T> {
         self.in_flight.remove(&key);
         let Some((value, bytes)) = result else {
             let failure = self.failed.entry(key).or_insert(Failure {
@@ -118,25 +135,34 @@ impl<K: Clone + Eq + Hash, T: Clone, R> ImageCache<K, T, R> {
                 announced: false,
             });
             failure.attempts += 1;
+            // The preview of a running stream is never given up.
+            let last_wait = max_age.and(RETRY_BACKOFF.last());
             failure.retry_at = RETRY_BACKOFF
                 .get(failure.attempts - 1)
+                .or(last_wait)
                 .map(|wait| now + *wait);
             failure.announced = false;
             return Vec::new();
         };
         self.failed.remove(&key);
-        if let Some(old) = self.loaded.insert(
+        let replaced = self.loaded.insert(
             key,
             Entry {
                 value,
                 bytes,
                 last_used: Cell::new(self.frame),
+                expires: max_age.map(|age| now + age),
+                announced: false,
             },
-        ) {
-            self.bytes -= old.bytes;
-        }
+        );
         self.bytes += bytes;
-        self.evict_over_budget()
+        let mut released = Vec::new();
+        if let Some(old) = replaced {
+            self.bytes -= old.bytes;
+            released.push(old.value);
+        }
+        released.extend(self.evict_over_budget());
+        released
     }
 
     pub(crate) fn evict_over_budget(&mut self) -> Vec<T> {
@@ -164,13 +190,20 @@ impl<K: Clone + Eq + Hash, T: Clone, R> ImageCache<K, T, R> {
         evicted
     }
 
-    /// True once when a failed image's retry time has passed, so a screen that does not
-    /// re-render by itself can be redrawn and request it again.
+    /// True once when a failed image's retry time has passed or an image on screen expired,
+    /// so a screen that does not re-render by itself can be redrawn and request it again.
     pub(crate) fn take_due_retry(&mut self, now: Instant) -> bool {
         let mut due = false;
         for failure in self.failed.values_mut() {
             if !failure.announced && failure.retry_at.is_some_and(|at| at <= now) {
                 failure.announced = true;
+                due = true;
+            }
+        }
+        let on_screen_from = self.frame.saturating_sub(1);
+        for entry in self.loaded.values_mut() {
+            if !entry.announced && entry.expired(now) && entry.last_used.get() >= on_screen_from {
+                entry.announced = true;
                 due = true;
             }
         }
@@ -209,7 +242,7 @@ mod tests {
         // In flight: not requested again.
         cache.request("a", now, || "src-a");
         assert!(cache.take_requests().is_empty());
-        cache.finish("a", Some((1, 10)), now);
+        cache.finish("a", Some((1, 10)), None, now);
         assert_eq!(cache.get(&"a"), Some(1));
         cache.request("a", now, || "src-a");
         assert!(cache.take_requests().is_empty());
@@ -223,7 +256,7 @@ mod tests {
         for wait in RETRY_BACKOFF {
             cache.request("a", now, || "src");
             assert_eq!(cache.take_requests().len(), 1);
-            cache.finish("a", None, now);
+            cache.finish("a", None, None, now);
             cache.request("a", now, || "src");
             assert!(cache.take_requests().is_empty(), "waits out the backoff");
             assert!(!cache.take_due_retry(now));
@@ -234,12 +267,51 @@ mod tests {
         // One more failure after the last backoff gives the image up.
         cache.request("a", now, || "src");
         assert_eq!(cache.take_requests().len(), 1);
-        cache.finish("a", None, now);
+        cache.finish("a", None, None, now);
         cache.request("a", now + Duration::from_secs(3600), || "src");
         assert!(cache.take_requests().is_empty(), "given up");
         cache.clear_failures();
         cache.request("a", now, || "src");
         assert_eq!(cache.take_requests().len(), 1);
+    }
+
+    #[test]
+    fn expired_images_stay_visible_until_a_new_one_arrives() {
+        const MAX_AGE: Duration = Duration::from_secs(300);
+        let mut cache = Cache::new(100);
+        let start = Instant::now();
+        cache.request("live", start, || "src");
+        cache.take_requests();
+        cache.finish("live", Some((1, 10)), Some(MAX_AGE), start);
+        assert!(!cache.can_request(&"live", start + MAX_AGE / 2));
+        assert!(!cache.take_due_retry(start + MAX_AGE / 2));
+
+        let later = start + MAX_AGE;
+        assert!(cache.take_due_retry(later), "announced once");
+        assert!(!cache.take_due_retry(later));
+        cache.request("live", later, || "src");
+        assert_eq!(cache.take_requests().len(), 1);
+        assert_eq!(cache.get(&"live"), Some(1));
+
+        // A failed refresh keeps the old image and waits before the next attempt.
+        assert!(cache.finish("live", None, Some(MAX_AGE), later).is_empty());
+        assert_eq!(cache.get(&"live"), Some(1));
+        assert!(!cache.can_request(&"live", later));
+
+        // It keeps trying, however long the network is gone.
+        let mut retry = later + RETRY_BACKOFF[0];
+        for _ in 0..10 {
+            cache.request("live", retry, || "src");
+            assert_eq!(cache.take_requests().len(), 1);
+            cache.finish("live", None, Some(MAX_AGE), retry);
+            retry += RETRY_BACKOFF[2];
+        }
+        cache.request("live", retry, || "src");
+        assert_eq!(cache.take_requests().len(), 1);
+        let released = cache.finish("live", Some((2, 20)), Some(MAX_AGE), retry);
+        assert_eq!(released, vec![1], "the old image leaves the GPU");
+        assert_eq!(cache.loaded_bytes(), 20);
+        assert!(!cache.can_request(&"live", retry));
     }
 
     #[test]
@@ -251,7 +323,7 @@ mod tests {
         assert!(cache.take_requests().is_empty());
         cache.request("a", now, || "src");
         cache.take_requests();
-        assert!(cache.finish("a", Some((1, 2)), now).is_empty());
+        assert!(cache.finish("a", Some((1, 2)), None, now).is_empty());
         cache.begin_frame();
         assert!(cache.evict_over_budget().is_empty());
         cache.begin_frame();
@@ -266,7 +338,7 @@ mod tests {
         for (key, value) in [("a", 1), ("b", 2)] {
             cache.request(key, now, || "src");
             cache.take_requests();
-            cache.finish(key, Some((value, 10)), now);
+            cache.finish(key, Some((value, 10)), None, now);
             cache.begin_frame();
             cache.begin_frame();
         }
@@ -275,7 +347,7 @@ mod tests {
         cache.begin_frame();
         cache.request("c", now, || "src");
         cache.take_requests();
-        let evicted = cache.finish("c", Some((3, 10)), now);
+        let evicted = cache.finish("c", Some((3, 10)), None, now);
         assert_eq!(evicted, vec![2]);
         assert_eq!(cache.loaded_bytes(), 20);
         assert_eq!(cache.get(&"b"), None);
@@ -285,7 +357,7 @@ mod tests {
         cache.get(&"c");
         cache.request("d", now, || "src");
         cache.take_requests();
-        assert!(cache.finish("d", Some((4, 10)), now).is_empty());
+        assert!(cache.finish("d", Some((4, 10)), None, now).is_empty());
         assert_eq!(cache.loaded_bytes(), 30);
     }
 }
