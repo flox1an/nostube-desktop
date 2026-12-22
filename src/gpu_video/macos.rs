@@ -362,6 +362,11 @@ impl GpuRenderer {
         }
     }
 
+    /// Core Animation scales the finished picture, so a new viewport needs no new frame.
+    pub(crate) fn needs_redraw(&self) -> bool {
+        false
+    }
+
     /// Lets `draw(framebuffer, width, height)` render one frame and shows it.
     /// Returns whether a frame was drawn.
     pub(crate) fn render(

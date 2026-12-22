@@ -261,6 +261,7 @@ impl NosTubeApp {
                             bounds,
                             letterbox,
                             corner_radius,
+                            in_front: false,
                         }));
                     },
                     |_, _, _, _| {},

@@ -1,7 +1,10 @@
 //! Small picture of the running video while the user browses a full view.
 //!
 //! The picture itself is the regular [`VideoLayer`](super::video_layer::VideoLayer): the
-//! window root moves it in front of the app and gives it the frame built here.
+//! window root moves it in front of the app and gives it the frame built here. Where the
+//! video output is a surface of its own (Linux with Wayland), that surface is raised above
+//! the window instead. It covers everything the app draws there, so the controls then sit in
+//! a bar below the picture.
 
 use super::video_layer::{AppWindowRoot, SharedViewport, VideoLayer, VideoViewport};
 use crate::*;
@@ -13,6 +16,8 @@ const MAX_HEIGHT: f32 = 260.0;
 const MAX_SHARE: f32 = 0.4;
 const MARGIN: f32 = 16.0;
 const CONTROL_SIZE: f32 = 28.0;
+/// Height of the bar below a picture that covers the app.
+const BAR_HEIGHT: f32 = 36.0;
 
 /// What the window root needs to know to draw the mini player.
 pub(crate) struct MiniPlayer {
@@ -21,6 +26,7 @@ pub(crate) struct MiniPlayer {
     paused: bool,
     /// Shown while there is no picture.
     status: Option<&'static str>,
+    title: SharedString,
     lang: i18n::Language,
 }
 
@@ -81,7 +87,7 @@ impl NosTubeApp {
         let state = &self.playback;
         let unlimited = (f32::MAX, f32::MAX);
         let (_, height) = mini_size((state.video_width, state.video_height), unlimited);
-        px(height + 2.0 * MARGIN)
+        px(height + BAR_HEIGHT + 2.0 * MARGIN)
     }
 
     pub(crate) fn mini_player(&self, window: &Window, cx: &App) -> Option<MiniPlayer> {
@@ -108,6 +114,11 @@ impl NosTubeApp {
             } else {
                 None
             },
+            title: self
+                .selected_video
+                .as_ref()
+                .map(|video| single_line(&video.title).into())
+                .unwrap_or_default(),
             lang,
         })
     }
@@ -115,11 +126,12 @@ impl NosTubeApp {
 
 impl MiniPlayer {
     /// A click leads back to the player, which has all other controls. Buttons to pause and
-    /// close appear on hover, and stay while the video is paused.
+    /// close appear on hover, and stay while the video is paused. Without a `layer` the
+    /// picture covers the app, and the buttons have a bar of their own.
     pub(crate) fn render(
         self,
         app: &Entity<NosTubeApp>,
-        layer: Entity<VideoLayer>,
+        layer: Option<Entity<VideoLayer>>,
         viewport: SharedViewport,
         cx: &mut Context<AppWindowRoot>,
     ) -> AnyElement {
@@ -171,19 +183,24 @@ impl MiniPlayer {
             |app, cx| app.close_mini_player(cx),
         );
         let open = app.clone();
+        let in_front = layer.is_none();
+        let bar = if in_front { BAR_HEIGHT } else { 0.0 };
+        // Keeps the border visible.
+        let inset = px(if in_front { 1.0 } else { 0.0 });
 
         div()
             .absolute()
             .right(px(MARGIN))
             .bottom(px(MARGIN))
             .w(px(self.width))
-            .h(px(self.height))
+            .h(px(self.height + bar))
             // Strong, or it would be lost on the dark background.
             .shadow(vec![
                 gpui::BoxShadow::new(px(0.0), px(10.0), rgba(0x000000e6).into())
                     .blur_radius(px(36.0))
                     .spread_radius(px(6.0)),
             ])
+            .bg(rgb(if in_front { BG_ELEVATED } else { BG_CANVAS }))
             .child(
                 canvas(
                     move |bounds, _, _| {
@@ -191,14 +208,18 @@ impl MiniPlayer {
                             bounds,
                             letterbox: rgb(BG_CANVAS),
                             corner_radius: px(0.0),
+                            in_front,
                         }));
                     },
                     |_, _, _, _| {},
                 )
                 .absolute()
-                .inset_0(),
+                .top(inset)
+                .left(inset)
+                .right(inset)
+                .bottom(px(bar) + inset),
             )
-            .child(div().absolute().inset_0().bg(rgb(BG_CANVAS)).child(layer))
+            .children(layer.map(|layer| div().absolute().inset_0().child(layer)))
             // The layer blocks the mouse, so everything clickable is in front of it.
             .child(
                 div()
@@ -216,21 +237,46 @@ impl MiniPlayer {
                     .inset_0()
                     .border_1()
                     .border_color(rgba(0xffffff33))
-                    .flex()
-                    .items_center()
-                    .justify_center()
                     .text_xs()
                     .text_color(rgb(TEXT_SECONDARY))
-                    .children(self.status)
                     .child(
                         div()
                             .absolute()
-                            .top(px(8.0))
-                            .right(px(8.0))
+                            .inset_0()
+                            .bottom(px(bar))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .children(self.status),
+                    )
+                    .when(in_front, |el| {
+                        el.child(
+                            div()
+                                .absolute()
+                                .bottom_0()
+                                .left(px(10.0))
+                                .right(px(2.0 * CONTROL_SIZE + 18.0))
+                                .h(px(BAR_HEIGHT))
+                                .flex()
+                                .items_center()
+                                .child(div().w_full().truncate().child(self.title)),
+                        )
+                    })
+                    .child(
+                        div()
+                            .absolute()
+                            .right(px(if in_front { 4.0 } else { 8.0 }))
+                            .map(|el| {
+                                if in_front {
+                                    el.bottom(px((BAR_HEIGHT - CONTROL_SIZE) / 2.0))
+                                } else {
+                                    el.top(px(8.0))
+                                }
+                            })
                             .flex()
                             .flex_row()
                             .gap_1p5()
-                            .when(!self.paused, |el| {
+                            .when(!self.paused && !in_front, |el| {
                                 el.invisible().group_hover("mini-player", |s| s.visible())
                             })
                             .child(pause)

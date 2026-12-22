@@ -286,7 +286,8 @@ pub struct MpvPlayer {
 }
 
 impl MpvPlayer {
-    pub fn new() -> Result<Self> {
+    /// Renders into `gpu` if possible, otherwise in software.
+    pub(crate) fn new(gpu: Option<GpuVideo>) -> Result<Self> {
         // SAFETY: Creating a fresh mpv handle; requires LC_NUMERIC="C" (Rust default).
         let mpv = unsafe { mpv_create() };
         if mpv.is_null() {
@@ -295,7 +296,7 @@ impl MpvPlayer {
             ));
         }
 
-        let gpu = GpuVideo::new().map(Arc::new);
+        let gpu = gpu.map(Arc::new);
         let hwdec = if gpu.is_some() {
             HWDEC_GPU
         } else {
@@ -378,7 +379,16 @@ impl MpvPlayer {
             }
         };
 
+        eprintln!(
+            "[mpv] video output: {}",
+            if gpu.is_some() { "GPU" } else { "software" }
+        );
+
         let render_wakeup: Arc<WakeupSignal> = Arc::new((Mutex::new(false), Condvar::new()));
+        #[cfg(target_os = "linux")]
+        if let Some(gpu) = &gpu {
+            gpu.redraw_through(Arc::clone(&render_wakeup));
+        }
         let cb_ctx_box: Box<Arc<WakeupSignal>> = Box::new(Arc::clone(&render_wakeup));
         let cb_ctx_ptr = Box::into_raw(cb_ctx_box);
 
@@ -678,7 +688,8 @@ fn render_loop(
 
         // SAFETY: Render thread exclusively calls `mpv_render_*` functions on `ctx`.
         let flags = unsafe { mpv_render_context_update(ctx) };
-        if (flags & MPV_RENDER_UPDATE_FRAME) == 0 {
+        let redraw = gpu_renderer.as_ref().is_some_and(GpuRenderer::needs_redraw);
+        if (flags & MPV_RENDER_UPDATE_FRAME) == 0 && !redraw {
             continue;
         }
 

@@ -46,6 +46,9 @@ pub(super) const MPV_RENDER_PARAM_INVALID: c_int = 0;
 pub(super) const MPV_RENDER_PARAM_API_TYPE: c_int = 1;
 pub(super) const MPV_RENDER_PARAM_OPENGL_INIT_PARAMS: c_int = 2;
 pub(super) const MPV_RENDER_PARAM_OPENGL_FBO: c_int = 3;
+pub(super) const MPV_RENDER_PARAM_FLIP_Y: c_int = 4;
+#[cfg(target_os = "linux")]
+pub(super) const MPV_RENDER_PARAM_WL_DISPLAY: c_int = 9;
 pub(super) const MPV_RENDER_PARAM_SW_SIZE: c_int = 17;
 pub(super) const MPV_RENDER_PARAM_SW_FORMAT: c_int = 18;
 pub(super) const MPV_RENDER_PARAM_SW_STRIDE: c_int = 19;
@@ -120,6 +123,8 @@ unsafe extern "C" {
         format: c_int,
         data: *mut c_void,
     ) -> c_int;
+    pub(super) fn mpv_get_property_string(ctx: *mut MpvHandle, name: *const c_char) -> *mut c_char;
+    pub(super) fn mpv_free(data: *mut c_void);
     pub(super) fn mpv_wait_event(ctx: *mut MpvHandle, timeout: c_double) -> *mut MpvEvent;
 
     // render.h
@@ -196,6 +201,19 @@ pub(super) fn set_double_property(mpv: *mut MpvHandle, name: &CStr, value: f64) 
             MPV_FORMAT_DOUBLE,
             (&mut v as *mut c_double) as *mut c_void,
         )
+    }
+}
+
+pub(super) fn get_string_property(mpv: *mut MpvHandle, name: &CStr) -> Option<String> {
+    // SAFETY: mpv returns null or a NUL-terminated string that has to go back to `mpv_free`.
+    unsafe {
+        let value = mpv_get_property_string(mpv, name.as_ptr());
+        if value.is_null() {
+            return None;
+        }
+        let text = CStr::from_ptr(value).to_string_lossy().into_owned();
+        mpv_free(value.cast());
+        Some(text)
     }
 }
 

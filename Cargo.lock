@@ -3655,6 +3655,7 @@ dependencies = [
  "image",
  "jiff",
  "keyring",
+ "khronos-egl",
  "log",
  "negentropy",
  "nostr",
@@ -3676,6 +3677,9 @@ dependencies = [
  "tokio",
  "tokio-tungstenite 0.30.0",
  "url",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-sys",
 ]
 
 [[package]]
