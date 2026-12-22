@@ -105,7 +105,6 @@ impl NosTubeApp {
                 video,
                 current,
                 queue.clone(),
-                false,
                 Some(format!("{}.", row + 1)),
                 cx,
             )

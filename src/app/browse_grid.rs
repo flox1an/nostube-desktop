@@ -285,10 +285,12 @@ impl NosTubeApp {
                                                         .child(title),
                                                 ),
                                         )
-                                        .child(self.profile_identity(
+                                        .child(self.profile_link(
+                                            "live-host",
                                             &stream.host_pubkey,
                                             None,
                                             24.,
+                                            cx,
                                         ))
                                         .into_any_element()
                                 })

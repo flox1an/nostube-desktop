@@ -17,6 +17,7 @@ mod overlays;
 mod playback_controller;
 mod player_canvas;
 mod player_error;
+mod player_keys;
 pub(crate) mod render_stats;
 mod rich_text;
 mod right_panel;

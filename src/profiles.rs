@@ -1,3 +1,5 @@
+use gpui::ElementId;
+
 use super::*;
 use std::cell::RefCell;
 
@@ -373,6 +375,62 @@ impl NosTubeApp {
 
     pub(super) fn video_identity(&self, video: &VideoItem) -> AnyElement {
         self.profile_identity(&video.pubkey, video.author_name.as_deref(), 20.)
+    }
+
+    /// The author of a video, linked to their profile.
+    pub(super) fn video_author_link(&self, video: &VideoItem, cx: &Context<Self>) -> AnyElement {
+        self.profile_link(
+            "video-author",
+            &video.pubkey,
+            video.author_name.as_deref(),
+            20.,
+            cx,
+        )
+    }
+
+    /// Avatar and name that open the person's profile.
+    pub(super) fn profile_link(
+        &self,
+        id: impl Into<ElementId>,
+        key: &str,
+        hint: Option<&str>,
+        size: f32,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let identity = self.profile_identity(key, hint, size);
+        // The outer box may stretch; only the avatar and the name are clickable.
+        div()
+            .flex()
+            .min_w_0()
+            .child(self.link_to_profile(id, key, identity, cx))
+            .into_any_element()
+    }
+
+    /// Makes `content` open the person's profile, also inside a card with its own click.
+    pub(super) fn link_to_profile(
+        &self,
+        id: impl Into<ElementId>,
+        key: &str,
+        content: impl IntoElement,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        if !is_real_author_pubkey(key) {
+            return content.into_any_element();
+        }
+        let pubkey = key.to_owned();
+        div()
+            .id(id)
+            .min_w_0()
+            .cursor_pointer()
+            .hover(|s| s.text_color(rgb(accent::text())).underline())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.close_account_overlays(cx);
+                this.open_author(pubkey.clone(), vec![], cx);
+            }))
+            .child(content)
+            .into_any_element()
     }
 
     pub(super) fn avatar_image(&self, key: &str) -> ImageSlot {

@@ -230,7 +230,7 @@ impl NosTubeApp {
                         div()
                             .text_xs()
                             .text_color(rgb(TEXT_SECONDARY))
-                            .child(self.video_identity(video)),
+                            .child(self.video_author_link(video, cx)),
                     )
                     .when(!description.is_empty(), |el| {
                         el.child(

@@ -495,7 +495,12 @@ impl NosTubeApp {
                                     .justify_between()
                                     .text_xs()
                                     .text_color(rgb(accent::text()))
-                                    .child(tf(lang, "comments.replying_to", &[&label]))
+                                    .child(self.link_to_profile(
+                                        "comment-reply-author",
+                                        &key,
+                                        tf(lang, "comments.replying_to", &[&label]),
+                                        cx,
+                                    ))
                                     .child(
                                         div()
                                             .id("cancel-comment-reply")
@@ -716,7 +721,7 @@ fn flatten_comments(
                         .items_center()
                         .justify_between()
                         .gap_2()
-                        .child(app.profile_identity(&node.pubkey, None, 24.))
+                        .child(app.profile_link("comment-author", &node.pubkey, None, 24., cx))
                         .child(
                             div()
                                 .id(SharedString::from(format!("reply-{}", node.id)))

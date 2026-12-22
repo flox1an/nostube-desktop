@@ -104,6 +104,10 @@ enum PlayerCommand {
     SeekAbsolute(f64),
     SeekRelative(f64),
     SeekLiveEdge,
+    /// One picture forward or back.
+    StepFrame {
+        forward: bool,
+    },
     SetVolume(f64),
     SetSpeed(f64),
     /// Seconds by which the sound plays later than the picture, as set by the user.
@@ -555,6 +559,11 @@ impl MpvPlayer {
 
     pub fn seek_relative(&self, delta_secs: f64) {
         self.send_cmd(PlayerCommand::SeekRelative(delta_secs));
+    }
+
+    /// Shows the next or previous picture. Only useful while paused.
+    pub fn step_frame(&self, forward: bool) {
+        self.send_cmd(PlayerCommand::StepFrame { forward });
     }
 
     pub fn seek_live_edge(&self) {

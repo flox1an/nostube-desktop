@@ -56,7 +56,7 @@ impl NosTubeApp {
         let content: AnyElement = if is_live
             && let Some(stream) = &self.community.active_live_stream
         {
-            self.render_live_info_content(stream)
+            self.render_live_info_content(stream, cx)
         } else if let Some(video) = &self.selected_video {
             let state = &self.playback;
             let resolution = if state.video_width > 0 && state.video_height > 0 {
@@ -102,7 +102,6 @@ impl NosTubeApp {
                         related,
                         is_current,
                         queue.clone(),
-                        true,
                         None,
                         cx,
                     ));

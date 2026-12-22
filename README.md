@@ -23,8 +23,15 @@ A native, video-focused desktop client for [NosTube](https://nostu.be) built wit
 
 | Key | Action |
 | --- | --- |
-| `Space` | Play / Pause |
-| `←` / `→` | Seek backward / forward (in the player) |
+| `Space` / `K` | Play / Pause |
+| `←` / `→` | Back / forward 5 seconds (in the player) |
+| `J` / `L` | Back / forward 10 seconds |
+| `0` – `9` | Jump to 0% – 90% of the video |
+| `Home` / `End` | Jump to the start / end (in the player) |
+| `Option+←` / `Option+→` (macOS), `Ctrl+←` / `Ctrl+→` | Previous / next chapter |
+| `<` / `>` | Slower / faster |
+| `,` / `.` | Back / forward one frame (while paused) |
+| `↑` / `↓` | Volume up / down (in the player) |
 | `↑` / `↓` | Previous / next Short (in Shorts view) |
 | Arrow keys, `Enter` | Select and open a card (in full views) |
 | `Page Up` / `Page Down`, `Home` / `End` | Scroll (in full views) |
@@ -33,7 +40,9 @@ A native, video-focused desktop client for [NosTube](https://nostu.be) built wit
 | `Esc` | Leave fullscreen / go back |
 | `F` / `F11` / `Cmd+Ctrl+F` (macOS) | Toggle fullscreen |
 | `I` / `Cmd+I` | Toggle info / right sidebar |
-| `C` | Toggle live chat (in live mode) |
+| `D` | Toggle comments, or the live chat of a stream |
+| `C` | Toggle subtitles |
+| `M` | Mute / unmute |
 | `G` / `Cmd+G` | Toggle gallery / player view |
 | `Cmd+F` | Focus search |
 | `Cmd+R` | Refresh current feed |

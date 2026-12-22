@@ -13,16 +13,30 @@ const FULLSCREEN: &str = if cfg!(target_os = "macos") {
     "f f11"
 };
 
+const CHAPTER: &str = if cfg!(target_os = "macos") {
+    "alt+← alt+→"
+} else {
+    "mod+← mod+→"
+};
+
 /// Must match `handle_key_down` and the key bindings in `main`.
 const GROUPS: [(&str, &[Shortcut]); 4] = [
     (
         "group.playback",
         &[
-            ("space", "play_pause"),
+            ("space k", "play_pause"),
             ("← →", "seek"),
+            ("j l", "seek_long"),
+            ("0–9", "seek_part"),
+            ("home end", "start_end"),
+            (CHAPTER, "chapter"),
+            ("< >", "speed"),
+            (", .", "frame"),
             ("↑ ↓", "volume"),
             ("↑ ↓", "short"),
             ("n p", "next_previous"),
+            ("m", "mute"),
+            ("c", "subtitles"),
         ],
     ),
     (
@@ -30,7 +44,7 @@ const GROUPS: [(&str, &[Shortcut]); 4] = [
         &[
             (FULLSCREEN, "fullscreen"),
             ("i mod+i", "info"),
-            ("c", "chat"),
+            ("d", "discussion"),
         ],
     ),
     (
@@ -66,6 +80,7 @@ fn key_label(keys: &str, mac: bool, lang: Language) -> String {
         .map(|key| match key {
             "mod" | "cmd" if mac => "⌘".to_string(),
             "ctrl" if mac => "⌃".to_string(),
+            "alt" if mac => "⌥".to_string(),
             "esc" => "Esc".to_string(),
             "mod" | "space" | "enter" | "pageup" | "pagedown" | "home" | "end" => {
                 let name = match key {
@@ -256,6 +271,8 @@ mod tests {
         assert_eq!(key_label("mod+enter", false, Language::En), "Ctrl+Enter");
         assert_eq!(key_label("ctrl+cmd+f", true, Language::En), "⌃⌘F");
         assert_eq!(key_label("space", true, Language::De), "Leertaste");
+        assert_eq!(key_label("alt+←", true, Language::De), "⌥←");
+        assert_eq!(key_label("mod+←", false, Language::De), "Strg+←");
         assert_eq!(key_label("f11", false, Language::En), "F11");
     }
 

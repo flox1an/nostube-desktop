@@ -10,7 +10,39 @@ fn subtitle_label(lang: Language, (_, track_lang): &(String, String), idx: usize
     i18n::language_name(lang, tag).unwrap_or_else(|| tag.to_string())
 }
 
+/// The track to switch to, `None` for off. Turning on returns to the last track.
+fn toggled_subtitle(visible: bool, selected: Option<usize>) -> Option<usize> {
+    if visible && selected.is_some() {
+        None
+    } else {
+        Some(selected.unwrap_or(0))
+    }
+}
+
 impl NosTubeApp {
+    pub(crate) fn toggle_subtitles(&mut self, cx: &mut Context<Self>) {
+        if self.playback.has_subtitles {
+            let state = &self.playback;
+            let track = toggled_subtitle(state.sub_visible, state.selected_sub_index);
+            self.select_subtitle(track, cx);
+        } else {
+            self.note_user_activity();
+            self.set_notice(tr(self.settings.language, "notice.no_subtitles"), cx);
+        }
+    }
+
+    fn select_subtitle(&mut self, track: Option<usize>, cx: &mut Context<Self>) {
+        self.player.select_subtitle(track);
+        self.playback.sub_visible = track.is_some();
+        // "Off" keeps the track for the next time.
+        if track.is_some() {
+            self.playback.selected_sub_index = track;
+        }
+        self.subtitle_menu_open = false;
+        self.note_user_activity();
+        cx.notify();
+    }
+
     pub(super) fn render_subtitle_picker(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let video = self.selected_video.as_ref()?;
         if video.text_tracks.is_empty() {
@@ -39,14 +71,7 @@ impl NosTubeApp {
                         "subtitle-opt-off",
                         tr(lang, "transport.subtitles_off"),
                         off_active,
-                        cx.listener(|this, _, _, cx| {
-                            this.player.select_subtitle(None);
-                            this.playback.sub_visible = false;
-                            this.playback.selected_sub_index = None;
-                            this.subtitle_menu_open = false;
-                            this.note_user_activity();
-                            cx.notify();
-                        }),
+                        cx.listener(|this, _, _, cx| this.select_subtitle(None, cx)),
                     ));
                     for (idx, label) in tracks {
                         let is_sel = sub_active && selected_idx == Some(idx);
@@ -54,14 +79,7 @@ impl NosTubeApp {
                             ("subtitle-opt", idx),
                             label,
                             is_sel,
-                            cx.listener(move |this, _, _, cx| {
-                                this.player.select_subtitle(Some(idx));
-                                this.playback.sub_visible = true;
-                                this.playback.selected_sub_index = Some(idx);
-                                this.subtitle_menu_open = false;
-                                this.note_user_activity();
-                                cx.notify();
-                            }),
+                            cx.listener(move |this, _, _, cx| this.select_subtitle(Some(idx), cx)),
                         ));
                     }
                     el.child(crate::components::popup_menu(
@@ -113,6 +131,14 @@ impl NosTubeApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subtitles_return_to_the_last_track() {
+        assert_eq!(toggled_subtitle(true, Some(2)), None);
+        assert_eq!(toggled_subtitle(false, Some(2)), Some(2));
+        assert_eq!(toggled_subtitle(false, None), Some(0));
+        assert_eq!(toggled_subtitle(true, None), Some(0));
+    }
 
     #[test]
     fn subtitle_label_shows_the_language_and_never_the_url() {

@@ -353,12 +353,7 @@ impl NosTubeApp {
                                 .hover(|s| s.bg(rgb(BG_BUTTON_HOVER)))
                                 .cursor_pointer()
                                 .text_color(rgb(TEXT_PRIMARY))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.player.toggle_mute();
-                                    this.playback.muted = !this.playback.muted;
-                                    this.note_user_activity();
-                                    cx.notify();
-                                }))
+                                .on_click(cx.listener(|this, _, _, cx| this.toggle_mute(cx)))
                                 .child(icons::icon(volume_icon(effective_vol), 18.0)),
                         )
                         .child(

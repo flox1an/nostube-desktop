@@ -279,6 +279,13 @@ impl NosTubeApp {
         cx.notify();
     }
 
+    pub(crate) fn toggle_mute(&mut self, cx: &mut Context<Self>) {
+        self.player.toggle_mute();
+        self.playback.muted = !self.playback.muted;
+        self.note_user_activity();
+        cx.notify();
+    }
+
     pub(crate) fn cycle_speed(&mut self, cx: &mut Context<Self>) {
         let current = self.playback.speed;
         let idx = SPEED_STEPS
@@ -603,6 +610,18 @@ impl NosTubeApp {
             }
         }
 
+        let overlay_open = self.community_overlay_open();
+        if !self.search_focused
+            && !overlay_open
+            && !self.login_panel_open
+            && !self.profile_panel_open
+            && let Some(forward) =
+                super::player_keys::chapter_key(key, mods, cfg!(target_os = "macos"))
+        {
+            self.seek_to_chapter(forward, cx);
+            return;
+        }
+
         if cmd_or_ctrl {
             if key == "v" {
                 self.paste_and_play(window, cx);
@@ -611,6 +630,9 @@ impl NosTubeApp {
         }
 
         if mods.alt || self.login_panel_open || self.profile_panel_open {
+            return;
+        }
+        if overlay_open && key != "escape" {
             return;
         }
 
@@ -637,27 +659,17 @@ impl NosTubeApp {
             return;
         }
 
+        if self.control_video_with_key(key, event.keystroke.key_char.as_deref(), cx) {
+            return;
+        }
+
         match key {
             "/" => {
                 self.begin_search_focus(window, cx);
             }
-            "space" => {
+            "space" | "k" => {
                 if self.selected_video.is_some() || self.is_live_mode() {
                     self.toggle_playback(cx);
-                }
-            }
-            "left" => {
-                if self.selected_video.is_some() {
-                    self.player.seek_relative(-10.0);
-                    self.note_user_activity();
-                    cx.notify();
-                }
-            }
-            "right" => {
-                if self.selected_video.is_some() {
-                    self.player.seek_relative(10.0);
-                    self.note_user_activity();
-                    cx.notify();
                 }
             }
             "up" => {
@@ -682,11 +694,17 @@ impl NosTubeApp {
             "i" => {
                 self.toggle_info_sidebar(window, cx);
             }
-            "c" => {
-                if self.is_live_mode() {
-                    self.toggle_chat_sidebar(window, cx);
+            "d" => {
+                if self.selected_video.is_some() || self.is_live_mode() {
+                    self.toggle_discussion(cx);
                 }
             }
+            "c" => {
+                if self.selected_video.is_some() || self.is_live_mode() {
+                    self.toggle_subtitles(cx);
+                }
+            }
+            "m" => self.toggle_mute(cx),
             "g" => {
                 self.toggle_browse_grid(window, cx);
             }

@@ -44,6 +44,8 @@ struct ControlContext {
     loaded_sub_sids: HashMap<usize, i64>,
     file_loaded: bool,
     switching_file: bool,
+    /// mpv plays for a moment to show the next single picture. That still counts as paused.
+    stepping_frame: bool,
     /// Wanted by the user, in seconds; positive plays the sound later.
     audio_offset: f64,
     /// Delay of the output that mpv does not know about, see `audio_latency`.
@@ -59,6 +61,15 @@ pub(super) fn sanitize_start_secs(start_secs: f64) -> Option<f64> {
         Some(start_secs)
     } else {
         None
+    }
+}
+
+/// The pause state to show, and whether the single picture is still on its way.
+fn pause_while_stepping(stepping: bool, paused: Option<bool>) -> (Option<bool>, bool) {
+    if stepping {
+        (Some(true), paused != Some(true))
+    } else {
+        (paused, false)
     }
 }
 
@@ -92,6 +103,7 @@ impl ControlContext {
         };
 
         self.file_loaded = false;
+        self.stepping_frame = false;
         self.close_picture();
         self.subtitles_loaded = false;
         self.loaded_sub_sids.clear();
@@ -202,6 +214,7 @@ impl ControlContext {
                 self.fallback_index = 0;
                 self.pending_subtitles.clear();
                 self.pending_start_secs = None;
+                self.stepping_frame = false;
                 self.subtitles_loaded = false;
                 self.loaded_sub_sids.clear();
                 self.file_loaded = false;
@@ -224,10 +237,15 @@ impl ControlContext {
                 st.status_text = "Stopped".to_string();
             }
             PlayerCommand::TogglePause => {
-                let _ = run_command(self.mpv, &["cycle", "pause"]);
+                if std::mem::take(&mut self.stepping_frame) {
+                    let _ = set_flag_property(self.mpv, c"pause", false);
+                } else {
+                    let _ = run_command(self.mpv, &["cycle", "pause"]);
+                }
                 self.poll_properties();
             }
             PlayerCommand::SetPause(paused) => {
+                self.stepping_frame = false;
                 let _ = set_flag_property(self.mpv, c"pause", paused);
                 self.poll_properties();
             }
@@ -256,8 +274,19 @@ impl ControlContext {
                 self.poll_properties();
             }
             PlayerCommand::SeekLiveEdge => {
+                self.stepping_frame = false;
                 let _ = run_command(self.mpv, &["seek", "100", "absolute-percent"]);
                 let _ = set_flag_property(self.mpv, c"pause", false);
+                self.poll_properties();
+            }
+            PlayerCommand::StepFrame { forward } => {
+                let step = if forward {
+                    "frame-step"
+                } else {
+                    "frame-back-step"
+                };
+                self.stepping_frame = forward;
+                let _ = run_command(self.mpv, &[step]);
                 self.poll_properties();
             }
             PlayerCommand::SetVolume(vol) => {
@@ -287,9 +316,8 @@ impl ControlContext {
                 match index {
                     None => {
                         let _ = set_flag_property(self.mpv, c"sub-visibility", false);
-                        let mut st = lock_unpoisoned(&self.state);
-                        st.sub_visible = false;
-                        st.selected_sub_index = None;
+                        // The track stays selected, so that it can be shown again.
+                        lock_unpoisoned(&self.state).sub_visible = false;
                     }
                     Some(idx) => {
                         if let Some(sub_url) = self.pending_subtitles.get(idx).cloned() {
@@ -517,7 +545,9 @@ impl ControlContext {
     fn poll_properties(&mut self) {
         let time_pos = get_double_property(self.mpv, c"time-pos");
         let duration = get_double_property(self.mpv, c"duration");
-        let paused = get_flag_property(self.mpv, c"pause");
+        let (paused, stepping) =
+            pause_while_stepping(self.stepping_frame, get_flag_property(self.mpv, c"pause"));
+        self.stepping_frame = stepping;
         let paused_for_cache = get_flag_property(self.mpv, c"paused-for-cache");
         let eof_reached = get_flag_property(self.mpv, c"eof-reached");
         let volume = get_double_property(self.mpv, c"volume");
@@ -627,6 +657,7 @@ pub(super) fn control_loop(
         loaded_sub_sids: HashMap::new(),
         file_loaded: false,
         switching_file: false,
+        stepping_frame: false,
         audio_offset: 0.0,
         output_latency: 0.0,
         audio_delay: 0.0,
@@ -703,5 +734,16 @@ mod tests {
         assert_eq!(audio_delay(0.0, 2.0, 2.0), -4.0);
         assert_eq!(audio_delay(0.25, 2.0, 1.0), -1.75);
         assert_eq!(audio_delay(0.25, 0.0, 0.5), 0.125);
+    }
+
+    #[test]
+    fn a_single_picture_does_not_look_like_playing() {
+        assert_eq!(pause_while_stepping(true, Some(false)), (Some(true), true));
+        assert_eq!(pause_while_stepping(true, Some(true)), (Some(true), false));
+        assert_eq!(pause_while_stepping(true, None), (Some(true), true));
+        assert_eq!(
+            pause_while_stepping(false, Some(false)),
+            (Some(false), false)
+        );
     }
 }

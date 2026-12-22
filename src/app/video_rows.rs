@@ -26,7 +26,6 @@ impl NosTubeApp {
         video: &VideoItem,
         is_current: bool,
         queue: ActiveQueue,
-        author_clickable: bool,
         number_label: Option<String>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -35,7 +34,7 @@ impl NosTubeApp {
         let title = truncate_chars(&single_line(&video.title), 44);
         let author = self.video_identity(video);
         let pubkey_for_click = video.pubkey.clone();
-        let can_click_author = author_clickable && is_real_author_pubkey(&pubkey_for_click);
+        let can_click_author = is_real_author_pubkey(&pubkey_for_click);
         let video_for_click = video.clone();
 
         let portrait = is_short_video(video);

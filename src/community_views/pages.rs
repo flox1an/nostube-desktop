@@ -38,7 +38,7 @@ impl NosTubeApp {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.open_notification_target(nid.clone(), cx);
                     }))
-                    .child(self.profile_identity(&item.author_pubkey, None, 32.))
+                    .child(self.profile_link("notif-author", &item.author_pubkey, None, 32., cx))
                     .child(
                         div()
                             .pl(px(38.))

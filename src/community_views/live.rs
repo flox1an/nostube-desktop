@@ -222,7 +222,7 @@ impl NosTubeApp {
                 };
                 let thumb = self.stream_image(&stream);
                 let viewers_label = stream.viewers.filter(|&v| v > 0).map(|v| v.to_string());
-                let host = self.profile_identity(&stream.host_pubkey, None, 22.);
+                let host = self.profile_link("live-host", &stream.host_pubkey, None, 22., cx);
                 let stream_click = stream.clone();
                 cards.push(
                     div()
@@ -463,7 +463,11 @@ impl NosTubeApp {
             .into_any_element()
     }
 
-    pub(crate) fn render_live_info_content(&self, stream: &LiveStream) -> AnyElement {
+    pub(crate) fn render_live_info_content(
+        &self,
+        stream: &LiveStream,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let lang = self.settings.language;
         let st_badge = match stream.status {
             LiveStreamStatus::Live => tr(lang, "live.badge"),
@@ -523,7 +527,7 @@ impl NosTubeApp {
                     .text_color(rgb(TEXT_PRIMARY))
                     .child(title),
             )
-            .child(self.profile_identity(&stream.host_pubkey, None, 28.))
+            .child(self.profile_link("live-info-host", &stream.host_pubkey, None, 28., cx))
             .when(!stream.summary.trim().is_empty(), |el| {
                 el.child(
                     div()

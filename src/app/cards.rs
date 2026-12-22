@@ -269,7 +269,7 @@ impl NosTubeApp {
         let video_id = entry.video.id.clone();
         let video_for_click = video.clone();
         let title = normalize_card_title(&video.title);
-        let author = self.video_identity(&video);
+        let author = self.video_author_link(&video, cx);
         let progress = entry.progress();
         let progress_label = continue_progress_label(entry);
 
@@ -419,7 +419,7 @@ impl NosTubeApp {
         let video_id = entry.video.id.clone();
         let video_for_click = video.clone();
         let title = normalize_card_title(&video.title);
-        let author = self.video_identity(&video);
+        let author = self.video_author_link(&video, cx);
         let progress = entry.progress();
 
         div()

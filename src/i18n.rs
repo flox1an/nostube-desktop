@@ -288,6 +288,10 @@ catalogue! { main:
     ),
     "notice.login_link_copied" => ("Login-Link kopiert", "Login link copied"),
     "notice.npub_copied" => ("npub kopiert", "npub copied"),
+    "notice.no_subtitles" => (
+        "Dieses Video hat keine Untertitel",
+        "This video has no subtitles",
+    ),
     "notice.keychain_delete_failed" => (
         "Keychain-Löschen fehlgeschlagen: {}",
         "Failed to delete from keychain: {}",

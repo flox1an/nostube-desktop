@@ -530,38 +530,6 @@ impl NosTubeApp {
         cx.notify();
     }
 
-    pub(crate) fn toggle_info_sidebar(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_gallery_mode() {
-            self.exit_gallery_to_player(cx);
-            self.open_right_sidebar_tab(RightSidebarTab::Info, cx);
-            return;
-        }
-        if self.show_info_sidebar && self.right_sidebar_tab == RightSidebarTab::Info {
-            self.show_info_sidebar = false;
-        } else {
-            self.show_info_sidebar = true;
-            self.right_sidebar_tab = RightSidebarTab::Info;
-        }
-        self.note_user_activity();
-        cx.notify();
-    }
-
-    pub(crate) fn toggle_chat_sidebar(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_gallery_mode() {
-            self.exit_gallery_to_player(cx);
-            self.open_right_sidebar_tab(RightSidebarTab::Chat, cx);
-            return;
-        }
-        if self.show_info_sidebar && self.right_sidebar_tab == RightSidebarTab::Chat {
-            self.show_info_sidebar = false;
-        } else {
-            self.show_info_sidebar = true;
-            self.right_sidebar_tab = RightSidebarTab::Chat;
-        }
-        self.note_user_activity();
-        cx.notify();
-    }
-
     pub(crate) fn nav_snapshot(&self) -> NavSnapshot {
         NavSnapshot {
             main_view_mode: self.main_view_mode,

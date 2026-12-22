@@ -10,16 +10,10 @@ impl NosTubeApp {
     ) -> AnyElement {
         let lang = self.settings.language;
         let notice_text = self.notice.as_ref().map(|(msg, _)| msg.clone());
-        let is_browse = matches!(self.main_view_mode, MainViewMode::BrowseGrid);
-        let is_author_full = matches!(self.main_view_mode, MainViewMode::AuthorFull(_));
         let is_live = self.is_live_mode();
-        let info_active = self.show_info_sidebar
-            && !is_browse
-            && !is_author_full
-            && (!is_live || self.right_sidebar_tab == RightSidebarTab::Info);
+        let info_active = self.info_panel_open() && !self.is_gallery_mode();
         let chat_active = self.show_info_sidebar
-            && !is_browse
-            && !is_author_full
+            && !self.is_gallery_mode()
             && is_live
             && self.right_sidebar_tab == RightSidebarTab::Chat;
 
@@ -217,7 +211,7 @@ impl NosTubeApp {
                 }),
         )
         .child(
-            // Right: delivery queue pill + account chip + quiet info sidebar toggle [ⓘ]
+            // Right: delivery queue pill + account chip + quiet side panel toggle
             div()
                 .flex()
                 .flex_row()
@@ -349,16 +343,14 @@ impl NosTubeApp {
                         16.0,
                         chat_active,
                         Some(chat_tip),
-                        cx.listener(|this, _, window, cx| {
-                            this.toggle_chat_sidebar(window, cx);
-                        }),
+                        cx.listener(|this, _, _, cx| this.toggle_discussion(cx)),
                     ))
                 })
                 .child({
-                    let info_tip: SharedString = tr(lang, "info.title_video").into();
+                    let info_tip: SharedString = tr(lang, "menu.toggle_info_sidebar").into();
                     crate::components::icon_toggle_button(
                         "toggle-info-btn",
-                        icons::Icon::Info,
+                        icons::Icon::PanelRight,
                         16.0,
                         info_active,
                         Some(info_tip),

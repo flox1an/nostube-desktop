@@ -366,7 +366,7 @@ impl NosTubeApp {
                     .flex_row()
                     .items_center()
                     .gap_3()
-                    .child(self.profile_identity(key, None, 56.))
+                    .child(self.profile_link("own-profile", key, None, 56., cx))
                     .child(
                         div().flex().flex_1().min_w_0().justify_end().child(
                             div()

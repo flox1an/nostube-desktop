@@ -174,12 +174,18 @@ impl NosTubeApp {
                     .items_center()
                     .when(appearance.avatars, |el| {
                         let size = em * 1.25;
-                        el.child(div().w(px(em * 1.5)).child(crate::render_avatar(
+                        let avatar = crate::render_avatar(
                             &msg.pubkey,
                             self.avatar_image(&msg.pubkey),
                             &name,
                             size,
                             false,
+                        );
+                        el.child(div().w(px(em * 1.5)).flex().child(self.link_to_profile(
+                            SharedString::from(format!("live-chat-avatar-{}", msg.id)),
+                            &msg.pubkey,
+                            avatar,
+                            cx,
                         )))
                     })
                     .when_some(badge, |el, score| {
@@ -231,10 +237,12 @@ impl NosTubeApp {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().min_w_0().child(self.profile_identity(
+                    .child(div().flex_1().min_w_0().child(self.profile_link(
+                        SharedString::from(format!("live-chat-zap-author-{}", msg.id)),
                         &msg.pubkey,
                         None,
                         em * 1.25,
+                        cx,
                     )))
                     .when(appearance.timestamps, |el| {
                         el.child(

@@ -36,7 +36,52 @@ pub(super) fn render_info_title(
         )
 }
 
+fn info_panel_open(shown: bool, tab: RightSidebarTab, is_live: bool) -> bool {
+    shown && !(is_live && tab == RightSidebarTab::Chat)
+}
+
 impl NosTubeApp {
+    /// Whether the side panel is open with one of its tabs. A live stream's chat has its own
+    /// button and does not count.
+    pub(crate) fn info_panel_open(&self) -> bool {
+        info_panel_open(
+            self.show_info_sidebar,
+            self.right_sidebar_tab,
+            self.is_live_mode(),
+        )
+    }
+
+    /// Opens or closes the whole side panel. The open tab is kept for the next time.
+    pub(crate) fn toggle_info_sidebar(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_gallery_mode() {
+            self.exit_gallery_to_player(cx);
+            self.open_right_sidebar_tab(self.info_tab(), cx);
+            return;
+        }
+        self.show_info_sidebar = !self.info_panel_open();
+        self.right_sidebar_tab = self.info_tab();
+        self.note_user_activity();
+        cx.notify();
+    }
+
+    /// Opens or closes the live chat, or the comments of a video.
+    pub(crate) fn toggle_discussion(&mut self, cx: &mut Context<Self>) {
+        let tab = if self.is_live_mode() {
+            RightSidebarTab::Chat
+        } else {
+            RightSidebarTab::Comments
+        };
+        if self.is_gallery_mode() {
+            self.exit_gallery_to_player(cx);
+            self.open_right_sidebar_tab(tab, cx);
+            return;
+        }
+        self.show_info_sidebar = !(self.show_info_sidebar && self.right_sidebar_tab == tab);
+        self.right_sidebar_tab = tab;
+        self.note_user_activity();
+        cx.notify();
+    }
+
     /// The tab to show. Chat belongs to live streams, and the playlist to a playing playlist.
     pub(crate) fn info_tab(&self) -> RightSidebarTab {
         match self.right_sidebar_tab {
@@ -170,5 +215,22 @@ impl NosTubeApp {
             )
             .child(self.virtual_playlist(title, videos, cx))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn info_panel_is_open_with_any_tab_but_the_live_chat() {
+        use RightSidebarTab::{Chat, Comments, Info, Playlist, Related};
+        for tab in [Info, Comments, Related, Playlist] {
+            assert!(info_panel_open(true, tab, false));
+            assert!(info_panel_open(true, tab, true));
+            assert!(!info_panel_open(false, tab, false));
+        }
+        assert!(!info_panel_open(true, Chat, true));
+        assert!(info_panel_open(true, Chat, false));
     }
 }
