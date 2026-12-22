@@ -2,6 +2,14 @@
 
 translations! {
     main {
+        "update.button" => "Versão {}",
+        "update.title" => "A versão {} está disponível",
+        "update.installed" => "Você tem a versão {}.",
+        "update.skip" => "Pular esta versão",
+        "update.later" => "Mais tarde",
+        "update.download" => "Baixar",
+        "settings.general.updates" => "Buscar atualizações",
+        "settings.general.updates_desc" => "Você tem a versão {}. Consulta o GitHub uma vez por dia para saber se há uma nova versão. Nada é instalado automaticamente.",
         "notice.crash_report" => "Há um relatório de falha em {}",
         "profile.unknown" => "Desconhecido",
         "live.untitled" => "Transmissão ao vivo",

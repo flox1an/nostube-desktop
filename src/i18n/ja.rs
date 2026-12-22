@@ -2,6 +2,14 @@
 
 translations! {
     main {
+        "update.button" => "バージョン {}",
+        "update.title" => "バージョン {} が利用できます",
+        "update.installed" => "現在のバージョンは {} です。",
+        "update.skip" => "このバージョンをスキップ",
+        "update.later" => "後で",
+        "update.download" => "ダウンロード",
+        "settings.general.updates" => "アップデートを確認",
+        "settings.general.updates_desc" => "現在のバージョンは {} です。1日1回、新しいバージョンがあるかGitHubに問い合わせます。自動でインストールされることはありません。",
         "notice.crash_report" => "クラッシュレポートの保存先: {}",
         "profile.unknown" => "不明",
         "live.untitled" => "ライブ配信",

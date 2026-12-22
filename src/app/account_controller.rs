@@ -231,6 +231,7 @@ impl NosTubeApp {
     }
 
     pub(crate) fn open_account_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_update_dialog(cx);
         if self.account_session.is_none() {
             self.open_login_panel(cx);
             return;

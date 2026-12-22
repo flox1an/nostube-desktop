@@ -223,6 +223,7 @@ impl NosTubeApp {
                 .items_center()
                 .flex_shrink_0()
                 .gap_2()
+                .children(self.render_update_button(cx))
                 .when(!self.community.delivery.is_empty(), |el| {
                     let (in_flight, problems, confirmed) = self.community.delivery.summary();
                     let tip: SharedString = tr(lang, "delivery.queue_title").into();

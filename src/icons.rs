@@ -14,6 +14,7 @@ impl AssetSource for EmbeddedAssets {
             "flags/en.svg" => Some(include_bytes!("../assets/flags/en.svg")),
             "flags/es.svg" => Some(include_bytes!("../assets/flags/es.svg")),
             "flags/pt.svg" => Some(include_bytes!("../assets/flags/pt.svg")),
+            "flags/fr.svg" => Some(include_bytes!("../assets/flags/fr.svg")),
             "flags/it.svg" => Some(include_bytes!("../assets/flags/it.svg")),
             "flags/ru.svg" => Some(include_bytes!("../assets/flags/ru.svg")),
             "flags/ja.svg" => Some(include_bytes!("../assets/flags/ja.svg")),

@@ -128,6 +128,8 @@ pub struct AppSettings {
     /// Previous default handler bundle IDs per file extension (e.g. "mp4" -> "com.apple.QuickTimePlayerX"),
     /// so disabling NosTube as default restores the user's prior choice.
     pub previous_file_handlers: std::collections::BTreeMap<String, String>,
+    /// Ask GitHub once a day for a newer release.
+    pub check_updates: bool,
     /// The introduction for new installations was neither finished nor skipped yet. Files
     /// from before it existed lack this, so their users never see it.
     pub onboarding_pending: bool,
@@ -156,6 +158,7 @@ impl Default for AppSettings {
             cache_videos: true,
             max_cache_size_mb: DEFAULT_MAX_CACHE_SIZE_MB,
             previous_file_handlers: std::collections::BTreeMap::new(),
+            check_updates: true,
             onboarding_pending: false,
         }
     }
@@ -498,6 +501,7 @@ mod tests {
                 "mp4".to_string(),
                 "com.apple.QuickTimePlayerX".to_string(),
             )]),
+            check_updates: false,
             onboarding_pending: true,
         };
 
@@ -510,6 +514,7 @@ mod tests {
         assert_eq!(decoded.nsfw_filter, original.nsfw_filter);
         assert_eq!(decoded.search_mode, original.search_mode);
         assert_eq!(decoded.use_image_proxy, original.use_image_proxy);
+        assert_eq!(decoded.check_updates, original.check_updates);
         assert_eq!(
             decoded.lock_player_size_to_video,
             original.lock_player_size_to_video
@@ -572,6 +577,7 @@ mod tests {
         assert_eq!(legacy.default_volume, 55.0);
         assert!(legacy.cache_thumbnails);
         assert!(!legacy.use_image_proxy);
+        assert!(legacy.check_updates);
         assert!(legacy.cache_videos);
         assert_eq!(legacy.max_cache_size_mb, 2048);
     }

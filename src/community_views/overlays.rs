@@ -300,6 +300,7 @@ impl NosTubeApp {
             || self.community.report_dialog_target.is_some()
             || self.community.contact_import.is_some()
             || self.shortcuts_open
+            || self.update_dialog_open()
     }
 
     pub(crate) fn render_community_overlays(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -732,6 +733,7 @@ impl NosTubeApp {
         if self.shortcuts_open {
             out.push(self.render_shortcuts_overlay(cx));
         }
+        out.extend(self.render_update_dialog(cx));
 
         out
     }

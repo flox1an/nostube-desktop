@@ -245,6 +245,30 @@ pub(super) fn render_general(
         );
     }
 
+    if crate::update_check::is_supported() {
+        rows.push(setting_row(
+            tr(lang, "settings.general.updates"),
+            Some(tf(
+                lang,
+                "settings.general.updates_desc",
+                &[crate::update_check::CURRENT_VERSION],
+            )),
+            toggle_switch(
+                "check-updates-toggle",
+                settings.check_updates,
+                cx.listener(|this, _, _, cx| {
+                    this.main_app.update(cx, |app, cx| {
+                        app.apply_settings_change(false, cx, |s, _, _| {
+                            s.check_updates = !s.check_updates;
+                        });
+                        app.close_update_dialog(cx);
+                    });
+                    cx.notify();
+                }),
+            ),
+        ));
+    }
+
     div()
         .flex()
         .flex_col()

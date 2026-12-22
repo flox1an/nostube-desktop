@@ -559,6 +559,7 @@ impl NosTubeApp {
         }
         self.search_focused = true;
         self.shortcuts_open = false;
+        self.close_update_dialog(cx);
         self.focus_handle.focus(window, cx);
         self.note_user_activity();
         cx.notify();

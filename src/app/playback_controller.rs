@@ -534,6 +534,12 @@ impl NosTubeApp {
             }
             return;
         }
+        if self.update_dialog_open() {
+            if key == "escape" {
+                self.close_update_dialog(cx);
+            }
+            return;
+        }
 
         if key == "escape" && (self.login_panel_open || self.profile_panel_open) {
             self.close_account_overlays(cx);

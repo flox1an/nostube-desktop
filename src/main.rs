@@ -29,6 +29,7 @@ mod stderr_log;
 mod system_playback;
 mod text_edit;
 mod ui_controls;
+mod update_check;
 mod video_proxy;
 mod video_ref;
 mod watch_history;
@@ -153,6 +154,7 @@ pub(crate) struct NosTubeApp {
     page_scroll_handles: app::keyboard_scroll::PageScrollHandles,
     card_nav: app::card_nav::CardNav,
     shortcuts_open: bool,
+    updates: app::update_notice::UpdateNotice,
     _shorts_more_task: Option<Task<()>>,
     /// Next result offset for paging service search/tag lists; None = not pageable.
     search_offset: Option<usize>,
@@ -354,6 +356,7 @@ impl NosTubeApp {
             page_scroll_handles: Default::default(),
             card_nav: Default::default(),
             shortcuts_open: false,
+            updates: app::update_notice::UpdateNotice::load(),
             _shorts_more_task: None,
             search_offset: None,
             offline_search_filter: None,
@@ -483,6 +486,7 @@ impl NosTubeApp {
         }
         app.start_poll_loop(cx);
         app.announce_crash_report(cx);
+        app.start_update_checks(cx);
         app
     }
 

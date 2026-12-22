@@ -22,6 +22,7 @@ macro_rules! translations {
 }
 
 mod es;
+mod fr;
 mod it;
 mod ja;
 mod languages;
@@ -40,14 +41,16 @@ pub enum Language {
     Ru,
     Ja,
     It,
+    Fr,
 }
 
 impl Language {
     /// All languages, sorted by their own names: Latin script first.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::De,
         Self::En,
         Self::Es,
+        Self::Fr,
         Self::It,
         Self::Pt,
         Self::Ru,
@@ -64,6 +67,7 @@ impl Language {
             Self::Ru => "Русский",
             Self::Ja => "日本語",
             Self::It => "Italiano",
+            Self::Fr => "Français",
         }
     }
 
@@ -77,6 +81,7 @@ impl Language {
             Self::Ru => "ru",
             Self::Ja => "ja",
             Self::It => "it",
+            Self::Fr => "fr",
         }
     }
 
@@ -90,6 +95,7 @@ impl Language {
             Self::Ru => "flags/ru.svg",
             Self::Ja => "flags/ja.svg",
             Self::It => "flags/it.svg",
+            Self::Fr => "flags/fr.svg",
         }
     }
 
@@ -110,7 +116,7 @@ macro_rules! catalogue {
         /// The returned lifetime follows `key` so unknown keys can be returned
         /// without leaking memory; known keys are `'static` literals.
         pub fn tr(lang: Language, key: &str) -> &str {
-            use $crate::i18n::{es, it, ja, pt, ru};
+            use $crate::i18n::{es, fr, it, ja, pt, ru};
             let translated = match lang {
                 Language::De | Language::En => None,
                 Language::Es => es::$section(key),
@@ -118,6 +124,7 @@ macro_rules! catalogue {
                 Language::Ru => ru::$section(key),
                 Language::Ja => ja::$section(key),
                 Language::It => it::$section(key),
+                Language::Fr => fr::$section(key),
             };
             if let Some(text) = translated {
                 return text;
@@ -139,6 +146,14 @@ macro_rules! catalogue {
 pub mod shortcuts;
 
 catalogue! { main:
+    "update.button" => ("Version {}", "Version {}"),
+    "update.title" => ("Version {} ist da", "Version {} is available"),
+    "update.installed" => ("Installiert ist Version {}.", "You have version {}."),
+    "update.skip" => ("Diese Version überspringen", "Skip this version"),
+    "update.later" => ("Später", "Later"),
+    "update.download" => ("Herunterladen", "Download"),
+    "settings.general.updates" => ("Nach Updates suchen", "Check for updates"),
+    "settings.general.updates_desc" => ("Installiert ist Version {}. Fragt einmal am Tag bei GitHub nach einer neuen Version. Installiert wird nichts automatisch.", "You have version {}. Asks GitHub once a day for a new version. Nothing is installed automatically."),
     "profile.unknown" => ("Unbekannt", "Unknown"),
     "live.untitled" => ("Livestream", "Live stream"),
     "shorts.loading" => ("Shorts werden geladen…", "Loading Shorts…"),
@@ -1105,6 +1120,14 @@ pub fn ago(lang: Language, n: u64, unit: usize) -> String {
             ["mese", "mesi", ""],
             ["anno", "anni", ""],
         ],
+        Language::Fr => [
+            ["minute", "minutes", ""],
+            ["heure", "heures", ""],
+            ["jour", "jours", ""],
+            ["semaine", "semaines", ""],
+            ["mois", "mois", ""],
+            ["an", "ans", ""],
+        ],
         Language::Ru => [
             ["минуту", "минуты", "минут"],
             ["час", "часа", "часов"],
@@ -1136,6 +1159,7 @@ pub fn ago(lang: Language, n: u64, unit: usize) -> String {
     match lang {
         Language::De => format!("vor {n} {unit}"),
         Language::Es => format!("hace {n} {unit}"),
+        Language::Fr => format!("il y a {n} {unit}"),
         Language::Pt => format!("há {n} {unit}"),
         Language::En => format!("{n} {unit} ago"),
         Language::It => format!("{n} {unit} fa"),

@@ -380,7 +380,7 @@ pub(crate) fn published_label(
     let format = match lang {
         Language::De | Language::Ru => "%d.%m.%Y",
         Language::En => "%b %-d, %Y",
-        Language::Es | Language::Pt | Language::It => "%d/%m/%Y",
+        Language::Es | Language::Fr | Language::Pt | Language::It => "%d/%m/%Y",
         Language::Ja => "%Y/%m/%d",
     };
     let date = at.to_zoned(zone.clone()).strftime(format).to_string();

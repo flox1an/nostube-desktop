@@ -267,11 +267,12 @@ mod tests {
     }
 
     #[test]
-    fn system_language_is_german_or_english() {
+    fn unsupported_system_languages_become_english() {
         for locale in ["de", "de-DE", "de_AT.UTF-8", "DE-ch", "de@euro"] {
             assert_eq!(language_for_locale(Some(locale)), Language::De, "{locale}");
         }
-        for locale in ["en-US", "fr-FR", "den", "C", ""] {
+        assert_eq!(language_for_locale(Some("fr-CA")), Language::Fr);
+        for locale in ["en-US", "nl-NL", "den", "C", ""] {
             assert_eq!(language_for_locale(Some(locale)), Language::En, "{locale}");
         }
         assert_eq!(language_for_locale(None), Language::En);

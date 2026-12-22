@@ -40,13 +40,15 @@ fn every_language_is_complete() {
         Language::Ru,
         Language::Ja,
         Language::It,
+        Language::Fr,
     ] {
         let (main, shortcuts): (Lookup, Lookup) = match lang {
             Language::Es => (es::main, es::shortcuts),
             Language::Pt => (pt::main, pt::shortcuts),
             Language::Ru => (ru::main, ru::shortcuts),
             Language::Ja => (ja::main, ja::shortcuts),
-            _ => (it::main, it::shortcuts),
+            Language::It => (it::main, it::shortcuts),
+            _ => (fr::main, fr::shortcuts),
         };
         for (keys, lookup, english) in [
             (
@@ -73,7 +75,8 @@ fn every_language_is_complete() {
 fn locales_select_their_language() {
     assert_eq!(Language::from_locale("pt_BR.UTF-8"), Some(Language::Pt));
     assert_eq!(Language::from_locale("JA-jp"), Some(Language::Ja));
-    assert_eq!(Language::from_locale("fr-FR"), None);
+    assert_eq!(Language::from_locale("fr-CA"), Some(Language::Fr));
+    assert_eq!(Language::from_locale("nl-NL"), None);
     assert_eq!(Language::from_locale(""), None);
 }
 
@@ -82,6 +85,7 @@ fn ages_use_the_plural_forms_of_the_language() {
     assert_eq!(ago(Language::De, 1, 0), "vor 1 Minute");
     assert_eq!(ago(Language::Es, 2, 5), "hace 2 años");
     assert_eq!(ago(Language::It, 3, 1), "3 ore fa");
+    assert_eq!(ago(Language::Fr, 2, 4), "il y a 2 mois");
     assert_eq!(ago(Language::Ja, 5, 1), "5時間前");
     let ru = |n| ago(Language::Ru, n, 2);
     assert_eq!(ru(1), "1 день назад");

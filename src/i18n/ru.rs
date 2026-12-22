@@ -2,6 +2,14 @@
 
 translations! {
     main {
+        "update.button" => "Версия {}",
+        "update.title" => "Доступна версия {}",
+        "update.installed" => "У вас установлена версия {}.",
+        "update.skip" => "Пропустить эту версию",
+        "update.later" => "Позже",
+        "update.download" => "Скачать",
+        "settings.general.updates" => "Проверять обновления",
+        "settings.general.updates_desc" => "У вас установлена версия {}. Раз в день проверяет на GitHub, есть ли новая версия. Автоматически ничего не устанавливается.",
         "notice.crash_report" => "Отчёт о сбое находится в {}",
         "profile.unknown" => "Неизвестно",
         "live.untitled" => "Прямой эфир",

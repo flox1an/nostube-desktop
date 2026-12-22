@@ -29,6 +29,7 @@ mod shorts;
 pub(crate) mod system_playback;
 mod top_bar;
 mod transport_bar;
+pub(crate) mod update_notice;
 pub(crate) mod video_helpers;
 pub(crate) mod video_layer;
 mod video_rows;
