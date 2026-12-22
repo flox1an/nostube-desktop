@@ -50,6 +50,7 @@ impl NosTubeApp {
                 &blossom_servers,
                 hide_nsfw,
                 daily_grouping,
+                belongs_on_home,
             )
             .await;
             let _ = tx.send(result);
@@ -286,8 +287,15 @@ impl NosTubeApp {
                 filter = filter.until(nostr_sdk::prelude::Timestamp::from(ts));
             }
             let events = local_relay::cached(filter).await;
-            let mut page =
-                nostr_feed::video_page(&events, SEARCH_RESULT_LIMIT, until, &servers, hide, false);
+            let mut page = nostr_feed::video_page(
+                &events,
+                SEARCH_RESULT_LIMIT,
+                until,
+                &servers,
+                hide,
+                false,
+                |_| true,
+            );
             Self::apply_local_search_options(&mut page.videos, &options, now_secs);
             let _ = tx.send(page);
         });
@@ -475,6 +483,17 @@ impl NosTubeApp {
         self.search_input.set_text("");
         self.search_focused = false;
         self.refresh_feed(cx);
+    }
+
+    /// Puts a video opened by link at the top of the list, where it belongs there.
+    pub(crate) fn add_linked_video(&mut self, video: &VideoItem) {
+        if self.videos.iter().any(|v| v.id == video.id) {
+            return;
+        }
+        self.remember_video_profiles(std::slice::from_ref(video));
+        if self.browse_mode != BrowseMode::Feed || belongs_on_home(video) {
+            self.videos.insert(0, video.clone());
+        }
     }
 
     pub(crate) fn reload_current_list(&mut self, cx: &mut Context<Self>) {
@@ -675,6 +694,7 @@ impl NosTubeApp {
                 &blossom_servers,
                 hide_nsfw,
                 daily_grouping,
+                belongs_on_home,
             );
             next_page_local_first(
                 &[21, 34235],
@@ -682,6 +702,7 @@ impl NosTubeApp {
                 &blossom_servers,
                 hide_nsfw,
                 daily_grouping,
+                belongs_on_home,
                 remote,
                 tx,
             )

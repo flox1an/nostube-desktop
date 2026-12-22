@@ -32,6 +32,7 @@ impl NosTubeApp {
                 &cache_servers,
                 hide_nsfw,
                 daily_grouping,
+                |_| true,
             );
             let _ = cache_tx.send(page);
         });
@@ -144,6 +145,7 @@ impl NosTubeApp {
                 &blossom_servers,
                 hide_nsfw,
                 daily_grouping,
+                |_| true,
                 remote,
                 tx,
             )

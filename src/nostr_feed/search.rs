@@ -31,6 +31,7 @@ pub async fn fetch_videos_page(
     blossom_servers: &[String],
     hide_nsfw: bool,
     daily_grouping: bool,
+    keep: fn(&VideoItem) -> bool,
 ) -> Result<VideoPage> {
     fetch_kinds_page(
         &[KIND_ADDRESSABLE_VIDEO, KIND_REGULAR_VIDEO],
@@ -40,6 +41,7 @@ pub async fn fetch_videos_page(
         blossom_servers,
         hide_nsfw,
         daily_grouping,
+        keep,
     )
     .await
 }
@@ -60,6 +62,7 @@ pub async fn fetch_shorts_page(
         blossom_servers,
         hide_nsfw,
         daily_grouping,
+        |_| true,
     )
     .await
 }
@@ -72,6 +75,7 @@ async fn fetch_kinds_page(
     blossom_servers: &[String],
     hide_nsfw: bool,
     daily_grouping: bool,
+    keep: fn(&VideoItem) -> bool,
 ) -> Result<VideoPage> {
     if limit == 0 {
         return Ok(VideoPage {
@@ -135,12 +139,15 @@ async fn fetch_kinds_page(
         blossom_servers,
         hide_nsfw,
         daily_grouping,
+        keep,
     );
     populate_author_names(&client, &mut page.videos).await;
     client.disconnect().await;
     Ok(page)
 }
 
+/// Newest `limit` videos of `events` that `keep` accepts. What it drops takes neither a
+/// place on the page nor an author's place for the day.
 pub(crate) fn video_page(
     events: &[Event],
     limit: usize,
@@ -148,6 +155,7 @@ pub(crate) fn video_page(
     blossom_servers: &[String],
     hide_nsfw: bool,
     daily_grouping: bool,
+    keep: fn(&VideoItem) -> bool,
 ) -> VideoPage {
     let raw_oldest_created_at = events.iter().map(|e| e.created_at.as_secs()).min();
 
@@ -161,7 +169,10 @@ pub(crate) fn video_page(
         insert_deduped_video(&mut deduped, item, created_at);
     }
 
-    let mut entries: Vec<(VideoItem, u64)> = deduped.into_values().collect();
+    let mut entries: Vec<(VideoItem, u64)> = deduped
+        .into_values()
+        .filter(|(item, _)| keep(item))
+        .collect();
     entries.sort_by(|(a, a_created), (b, b_created)| {
         b.published_at
             .cmp(&a.published_at)

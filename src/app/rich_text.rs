@@ -443,10 +443,7 @@ impl NosTubeApp {
                 Ok(video) => {
                     let _ = cx.update_window(window_handle, |_, window, cx| {
                         let _ = this.update(cx, |this, cx| {
-                            if !this.videos.iter().any(|v| v.id == video.id) {
-                                this.remember_video_profiles(std::slice::from_ref(&video));
-                                this.videos.insert(0, video.clone());
-                            }
+                            this.add_linked_video(&video);
                             this.open_video(video, ActiveQueue::GlobalFeed, window, cx);
                         });
                     });

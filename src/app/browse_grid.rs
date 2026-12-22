@@ -134,15 +134,12 @@ impl NosTubeApp {
 
         let home_sections: Option<AnyElement> = if is_feed_mode {
             let signed_in = self.session_state.scope.pubkey().is_some();
-            // Portrait and landscape need different grid dimensions: one row each, max.
-            let (sub_shorts, sub_videos): (Vec<&VideoItem>, Vec<&VideoItem>) = if signed_in {
+            let sub_videos: Vec<&VideoItem> = if signed_in {
                 filter_unmuted_videos(&self.community.subscriptions.items, |v| {
-                    self.is_muted_video(v)
+                    !belongs_on_home(v) || self.is_muted_video(v)
                 })
-                .into_iter()
-                .partition(|v| is_portrait_video(v))
             } else {
-                Default::default()
+                Vec::new()
             };
             let sub_video_cards: Vec<AnyElement> =
                 pick_diverse_subscription_preview(&sub_videos, video_cols)
@@ -160,24 +157,7 @@ impl NosTubeApp {
                         )
                     })
                     .collect();
-            let sub_short_cards: Vec<AnyElement> =
-                pick_diverse_subscription_preview(&sub_shorts, short_cols)
-                    .into_iter()
-                    .enumerate()
-                    .map(|(idx, v)| {
-                        self.render_grid_card(
-                            "home-sub-short",
-                            idx,
-                            v,
-                            false,
-                            ActiveQueue::GlobalFeed,
-                            short_width,
-                            cx,
-                        )
-                    })
-                    .collect();
-            let has_subs = !sub_video_cards.is_empty() || !sub_short_cards.is_empty();
-            let both_sub_kinds = !sub_video_cards.is_empty() && !sub_short_cards.is_empty();
+            let has_subs = !sub_video_cards.is_empty();
             let live_items = self
                 .community
                 .live_discovery
@@ -229,36 +209,14 @@ impl NosTubeApp {
                                                     .child(tr(lang, "home.see_all")),
                                             ),
                                     )
-                                    .when(!sub_video_cards.is_empty(), |el| {
-                                        el.child(
-                                            div()
-                                                .flex()
-                                                .flex_wrap()
-                                                .items_start()
-                                                .gap_4()
-                                                .children(sub_video_cards),
-                                        )
-                                    })
-                                    .when(!sub_short_cards.is_empty(), |el| {
-                                        el.when(both_sub_kinds, |el| {
-                                            el.child(
-                                                div()
-                                                    .pt_2()
-                                                    .text_xs()
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(rgb(TEXT_MUTED))
-                                                    .child(tr(lang, "grid.section.shorts")),
-                                            )
-                                        })
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .flex_wrap()
-                                                .items_start()
-                                                .gap_4()
-                                                .children(sub_short_cards),
-                                        )
-                                    }),
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_wrap()
+                                            .items_start()
+                                            .gap_4()
+                                            .children(sub_video_cards),
+                                    ),
                             )
                         })
                         .when(!live_preview.is_empty(), |el| {
@@ -379,169 +337,170 @@ impl NosTubeApp {
             None
         };
 
-        let content: AnyElement = if self.feed_loading && self.videos.is_empty() {
-            let message = match &self.browse_mode {
-                BrowseMode::Feed => tr(lang, "feed.fetching"),
-                BrowseMode::Search(_) => tr(lang, "search.searching"),
-                BrowseMode::Tag(_) => tr(lang, "search.loading_tagged"),
-            };
-            div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_2()
-                .py_16()
-                .child(
-                    div()
-                        .text_base()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(TEXT_PRIMARY))
-                        .child(message),
-                )
-                .into_any_element()
-        } else if let Some(err) = &self.feed_error
-            && self.videos.is_empty()
-        {
-            let title = match &self.browse_mode {
-                BrowseMode::Feed => tr(lang, "error.feed_load"),
-                BrowseMode::Search(_) => tr(lang, "error.search_load"),
-                BrowseMode::Tag(_) => tr(lang, "error.tag_load"),
-            };
-            div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_3()
-                .p_6()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(TEXT_ERROR))
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(TEXT_SECONDARY))
-                        .child(err.clone()),
-                )
-                .child(
-                    div()
-                        .id("grid-retry-btn")
-                        .px_4()
-                        .py_2()
-                        .rounded_md()
-                        .bg(rgb(ACCENT_VIOLET))
-                        .hover(|s| s.bg(rgb(ACCENT_VIOLET_HOVER)))
-                        .cursor_pointer()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(0xffffff))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.reload_current_list(cx);
-                        }))
-                        .child(tr(lang, "common.try_again")),
-                )
-                .into_any_element()
-        } else if self.videos.is_empty() {
-            let message = match &self.browse_mode {
-                BrowseMode::Feed => tr(lang, "feed.empty").to_string(),
-                BrowseMode::Search(query) => {
-                    let query = truncate_chars(query, 60);
-                    tf(lang, "search.no_results", &[&query])
-                }
-                BrowseMode::Tag(tag) => tf(lang, "search.no_tag_results", &[tag.as_str()]),
-            };
-            div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .py_16()
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(TEXT_SECONDARY))
-                        .child(message),
-                )
-                .into_any_element()
-        } else {
-            let (short_cards, video_cards): (Vec<_>, Vec<_>) = self
-                .videos
-                .iter()
-                .enumerate()
-                .filter_map(|(i, v)| (!self.is_muted_video(v)).then_some(i))
-                .partition(|&i| is_portrait_video(&self.videos[i]));
-            let both_sections = !video_cards.is_empty() && !short_cards.is_empty();
-            let footer = self.render_feed_pagination_footer("grid-load-more", cx);
-            let section_header = |label: &str, count: usize| {
-                let count = count.to_string();
+        let content: AnyElement =
+            if (self.feed_loading || self.feed_loading_more) && self.videos.is_empty() {
+                let message = match &self.browse_mode {
+                    BrowseMode::Feed => tr(lang, "feed.fetching"),
+                    BrowseMode::Search(_) => tr(lang, "search.searching"),
+                    BrowseMode::Tag(_) => tr(lang, "search.loading_tagged"),
+                };
                 div()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(TEXT_MUTED))
-                    .child(tf(lang, "common.section_count", &[label, &count]))
-            };
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .py_16()
+                    .child(
+                        div()
+                            .text_base()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .child(message),
+                    )
+                    .into_any_element()
+            } else if let Some(err) = &self.feed_error
+                && self.videos.is_empty()
+            {
+                let title = match &self.browse_mode {
+                    BrowseMode::Feed => tr(lang, "error.feed_load"),
+                    BrowseMode::Search(_) => tr(lang, "error.search_load"),
+                    BrowseMode::Tag(_) => tr(lang, "error.tag_load"),
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .p_6()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(TEXT_ERROR))
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .child(err.clone()),
+                    )
+                    .child(
+                        div()
+                            .id("grid-retry-btn")
+                            .px_4()
+                            .py_2()
+                            .rounded_md()
+                            .bg(rgb(ACCENT_VIOLET))
+                            .hover(|s| s.bg(rgb(ACCENT_VIOLET_HOVER)))
+                            .cursor_pointer()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(0xffffff))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.reload_current_list(cx);
+                            }))
+                            .child(tr(lang, "common.try_again")),
+                    )
+                    .into_any_element()
+            } else if self.videos.is_empty() {
+                let message = match &self.browse_mode {
+                    BrowseMode::Feed => tr(lang, "feed.empty").to_string(),
+                    BrowseMode::Search(query) => {
+                        let query = truncate_chars(query, 60);
+                        tf(lang, "search.no_results", &[&query])
+                    }
+                    BrowseMode::Tag(tag) => tf(lang, "search.no_tag_results", &[tag.as_str()]),
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .py_16()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .child(message),
+                    )
+                    .into_any_element()
+            } else {
+                let (short_cards, video_cards): (Vec<_>, Vec<_>) = self
+                    .videos
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, v)| (!self.is_muted_video(v)).then_some(i))
+                    .partition(|&i| is_portrait_video(&self.videos[i]));
+                let both_sections = !video_cards.is_empty() && !short_cards.is_empty();
+                let footer = self.render_feed_pagination_footer("grid-load-more", cx);
+                let section_header = |label: &str, count: usize| {
+                    let count = count.to_string();
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(TEXT_MUTED))
+                        .child(tf(lang, "common.section_count", &[label, &count]))
+                };
 
-            div()
-                .flex()
-                .flex_col()
-                .w_full()
-                .gap_6()
-                .when(!video_cards.is_empty(), |el| {
-                    el.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_3()
-                            .w_full()
-                            .when(both_sections, |el| {
-                                el.child(section_header(
-                                    tr(lang, "grid.section.videos"),
-                                    video_cards.len(),
-                                ))
-                            })
-                            .child(self.virtual_grid(
-                                video_cards,
-                                "grid-video",
-                                ActiveQueue::GlobalFeed,
-                                video_width,
-                                video_cols,
-                                16.,
-                                cx,
-                            )),
-                    )
-                })
-                .when(!short_cards.is_empty(), |el| {
-                    el.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_3()
-                            .w_full()
-                            .when(both_sections, |el| {
-                                el.child(section_header(
-                                    tr(lang, "grid.section.shorts"),
-                                    short_cards.len(),
-                                ))
-                            })
-                            .child(self.virtual_grid(
-                                short_cards,
-                                "grid-short",
-                                ActiveQueue::GlobalFeed,
-                                short_width,
-                                short_cols,
-                                16.,
-                                cx,
-                            )),
-                    )
-                })
-                .when_some(footer, |el, f| el.child(f))
-                .into_any_element()
-        };
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .gap_6()
+                    .when(!video_cards.is_empty(), |el| {
+                        el.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_3()
+                                .w_full()
+                                .when(both_sections, |el| {
+                                    el.child(section_header(
+                                        tr(lang, "grid.section.videos"),
+                                        video_cards.len(),
+                                    ))
+                                })
+                                .child(self.virtual_grid(
+                                    video_cards,
+                                    "grid-video",
+                                    ActiveQueue::GlobalFeed,
+                                    video_width,
+                                    video_cols,
+                                    16.,
+                                    cx,
+                                )),
+                        )
+                    })
+                    .when(!short_cards.is_empty(), |el| {
+                        el.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_3()
+                                .w_full()
+                                .when(both_sections, |el| {
+                                    el.child(section_header(
+                                        tr(lang, "grid.section.shorts"),
+                                        short_cards.len(),
+                                    ))
+                                })
+                                .child(self.virtual_grid(
+                                    short_cards,
+                                    "grid-short",
+                                    ActiveQueue::GlobalFeed,
+                                    short_width,
+                                    short_cols,
+                                    16.,
+                                    cx,
+                                )),
+                        )
+                    })
+                    .when_some(footer, |el, f| el.child(f))
+                    .into_any_element()
+            };
 
         let shelf = if is_feed_mode {
             self.render_continue_watching(available, cx)
@@ -776,7 +735,7 @@ mod tests {
     }
 
     #[test]
-    fn muted_authors_are_filtered_for_both_landscape_and_portrait_rows() {
+    fn home_preview_leaves_out_muted_authors_and_portrait_videos() {
         let data = vec![
             video("L_muted", "pk_muted", Some("Muted"), 34235),
             video("S_muted", "pk_muted", Some("Muted"), 34236),
@@ -788,18 +747,23 @@ mod tests {
             video("S_b1", "pk_b", Some("Bob"), 34236),
         ];
 
-        let (sub_shorts, sub_videos): (Vec<&VideoItem>, Vec<&VideoItem>) =
-            filter_unmuted_videos(&data, |v| v.pubkey == "pk_muted")
-                .into_iter()
-                .partition(|v| is_portrait_video(v));
+        let mut upright = video("V_b1", "pk_b", Some("Bob"), 34235);
+        upright.variants = vec![nostr_feed::VideoVariant {
+            dimensions: Some("1080x1920".into()),
+            url: String::new(),
+            mime_type: None,
+            quality: None,
+            fallback_urls: Vec::new(),
+            is_hls: false,
+        }];
+        let data: Vec<_> = std::iter::once(upright).chain(data).collect();
+
+        let sub_videos =
+            filter_unmuted_videos(&data, |v| !belongs_on_home(v) || v.pubkey == "pk_muted");
 
         assert_eq!(
             ids(&pick_diverse_subscription_preview(&sub_videos, 3)),
             vec!["L_a1", "L_b1", "L_a2"]
-        );
-        assert_eq!(
-            ids(&pick_diverse_subscription_preview(&sub_shorts, 3)),
-            vec!["S_a1", "S_b1", "S_a2"]
         );
     }
 }

@@ -400,7 +400,7 @@ async fn cached_page_is_playable_after_reopen_and_respects_nsfw() {
     drop(db);
     let reopened = dir.db();
     let events = query(&reopened, json!({"kinds":[21,34235]})).await;
-    let page = crate::nostr_feed::video_page(&events, 20, None, &[], true, false);
+    let page = crate::nostr_feed::video_page(&events, 20, None, &[], true, false, |_| true);
     assert_eq!(page.videos.len(), 1);
     assert_eq!(page.videos[0].id, safe.id.to_hex());
 }
