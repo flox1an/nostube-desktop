@@ -104,7 +104,8 @@ impl TempDir {
     }
 
     fn write(&self, name: &str, bytes: &[u8]) -> String {
-        let path = self.0.join(name);
+        // mpv returns paths the way the system writes them, on Windows with backslashes.
+        let path = self.0.join(name.split('/').collect::<PathBuf>());
         std::fs::write(&path, bytes).unwrap();
         path.to_str().unwrap().to_string()
     }
