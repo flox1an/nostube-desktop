@@ -7,6 +7,6 @@ pub(crate) mod primitives;
 
 pub(crate) use nostr::{SubscribeButtonSize, subscribe_button, zap_badge};
 pub(crate) use primitives::{
-    BadgeTone, CARD_IMAGE_RADIUS, MenuPlacement, Thumbnail, ThumbnailSize, icon_toggle_button,
-    popup_menu, popup_menu_item, tag_badge, thumbnail,
+    CARD_IMAGE_RADIUS, MenuPlacement, Thumbnail, ThumbnailSize, icon_toggle_button, popup_menu,
+    popup_menu_item, thumbnail,
 };

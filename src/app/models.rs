@@ -65,7 +65,6 @@ pub(crate) struct NavSnapshot {
     pub(crate) main_view_mode: MainViewMode,
     pub(crate) browse_mode: BrowseMode,
     pub(crate) active_author_pubkey: Option<String>,
-    pub(crate) label: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -473,6 +473,14 @@ impl NosTubeApp {
             }),
             window_background: WindowBackgroundAppearance::Opaque,
             focus: true,
+            // Tiling window managers let a window with a parent float above it.
+            kind: if cfg!(target_os = "linux") {
+                gpui::WindowKind::Floating
+            } else {
+                gpui::WindowKind::Normal
+            },
+            #[cfg(target_os = "linux")]
+            app_id: Some("be.nostu.native".into()),
             ..Default::default()
         };
 
@@ -576,6 +584,10 @@ impl NosTubeApp {
             }
         }
 
+        if self.scroll_with_key(key, cx) {
+            return;
+        }
+
         match key {
             "/" => {
                 self.begin_search_focus(window, cx);
@@ -629,6 +641,7 @@ impl NosTubeApp {
             "g" => {
                 self.toggle_browse_grid(window, cx);
             }
+            "s" => self.open_settings(cx),
             "escape" => {
                 if window.is_fullscreen() {
                     window.toggle_fullscreen();
@@ -639,8 +652,6 @@ impl NosTubeApp {
                     cx.notify();
                 } else if !self.nav_back_stack.is_empty() {
                     self.go_back(cx);
-                } else if self.is_gallery_mode() {
-                    self.exit_gallery_to_player(cx);
                 }
             }
             _ => {}

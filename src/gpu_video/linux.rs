@@ -375,7 +375,7 @@ impl GpuVideo {
 
     /// Moves the picture to `viewport` (window coordinates from the top left), or hides it.
     /// Called on every repaint of the video layer.
-    pub(crate) fn place(&self, viewport: Option<VideoViewport>, window: &Window) {
+    pub(crate) fn place(self: &Arc<Self>, viewport: Option<VideoViewport>, window: &Window) {
         let wanted = viewport.and_then(|v| Placement::new(&v, window.scale_factor()));
         let mut layout = lock(&self.layout);
         let old = layout.placement;
@@ -387,6 +387,13 @@ impl GpuVideo {
         self.subsurface.role.set_position(x, y);
         let was_in_front = old.is_some_and(|p| p.in_front);
         if was_in_front != layout.in_front() {
+            if old.is_some() && wanted.is_some() {
+                // Between player and mini player the size changes a lot. Hold it back until
+                // the window's commit, which also applies the position, order and hole.
+                self.subsurface.role.set_sync();
+                let video = self.clone();
+                window.on_next_frame(move |_, _| video.subsurface.role.set_desync());
+            }
             if was_in_front {
                 self.subsurface.role.place_below(&self.subsurface.parent);
             } else {

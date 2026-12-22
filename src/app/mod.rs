@@ -7,6 +7,7 @@ mod file_drop;
 pub(crate) mod image_loader;
 mod info_sidebar;
 mod info_tabs;
+pub(crate) mod keyboard_scroll;
 mod mini_player;
 pub(crate) mod models;
 mod navigation;

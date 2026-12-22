@@ -136,6 +136,7 @@ impl NosTubeApp {
                 self.community.active_live_stream = Some(stream.clone());
                 self.load_live_chat(None, cx);
                 self.follow_live_chat_stream(cx);
+                self.remember_gallery();
                 self.main_view_mode = MainViewMode::Player;
                 self.show_info_sidebar = true;
                 self.right_sidebar_tab = RightSidebarTab::Chat;
@@ -387,6 +388,7 @@ impl NosTubeApp {
             .w_full()
             .h_full()
             .overflow_y_scroll()
+            .track_scroll(&self.page_scroll_handles.live)
             .bg(rgb(BG_SIDEBAR))
             .p_5()
             .pb(self.mini_player_room(20.0))

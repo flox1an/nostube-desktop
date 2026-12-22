@@ -11,6 +11,11 @@ impl NosTubeApp {
             return;
         }
 
+        let is_open = matches!(self.main_view_mode, MainViewMode::AuthorFull(_))
+            && self.active_author_pubkey.as_ref() == Some(&pubkey_hex);
+        if is_open {
+            return;
+        }
         // From one channel to another the view stays the same, but "back" must return.
         self.push_nav_snapshot();
         self.enter_gallery(MainViewMode::AuthorFull(AuthorTab::Videos), cx);
@@ -140,9 +145,7 @@ impl NosTubeApp {
             // The chat opened by itself with the live stream.
             self.show_info_sidebar = false;
         }
-        if self.is_gallery_mode() {
-            self.push_nav_snapshot();
-        }
+        self.remember_gallery();
         let short = is_short_video(&video);
         self.start_video(video, queue, cx);
         self.main_view_mode = if short {
@@ -610,33 +613,11 @@ impl NosTubeApp {
         cx.notify();
     }
 
-    fn current_nav_label(&self) -> String {
-        let lang = self.settings.language;
-        match &self.main_view_mode {
-            MainViewMode::BrowseGrid => match &self.browse_mode {
-                BrowseMode::Feed => tr(lang, "nav.feed").to_string(),
-                BrowseMode::Search(_) | BrowseMode::Tag(_) => tr(lang, "search.title").to_string(),
-            },
-            MainViewMode::Subscriptions => tr(lang, "nav.subscriptions").to_string(),
-            MainViewMode::Live => tr(lang, "nav.live").to_string(),
-            MainViewMode::Shorts | MainViewMode::ShortsGrid => tr(lang, "nav.shorts").to_string(),
-            MainViewMode::Library => tr(lang, "nav.library").to_string(),
-            MainViewMode::History => tr(lang, "history.title").to_string(),
-            MainViewMode::Notifications => tr(lang, "nav.notifications").to_string(),
-            MainViewMode::AuthorFull(_) => tr(lang, "nav.channel").to_string(),
-            MainViewMode::Player => match &self.browse_mode {
-                BrowseMode::Search(_) | BrowseMode::Tag(_) => tr(lang, "search.title").to_string(),
-                BrowseMode::Feed => tr(lang, "nav.playback").to_string(),
-            },
-        }
-    }
-
     pub(crate) fn push_nav_snapshot(&mut self) {
         let snap = NavSnapshot {
             main_view_mode: self.main_view_mode,
             browse_mode: self.browse_mode.clone(),
             active_author_pubkey: self.active_author_pubkey.clone(),
-            label: self.current_nav_label(),
         };
         if let Some(last) = self.nav_back_stack.last()
             && last.main_view_mode == snap.main_view_mode
@@ -649,12 +630,6 @@ impl NosTubeApp {
             self.nav_back_stack.remove(0);
         }
         self.nav_back_stack.push(snap);
-    }
-
-    pub(crate) fn nav_back_label(&self) -> Option<String> {
-        let last = self.nav_back_stack.last()?;
-        let lang = self.settings.language;
-        Some(tf(lang, "nav.back_to", &[&last.label]))
     }
 
     pub(crate) fn go_back(&mut self, cx: &mut Context<Self>) {
@@ -693,10 +668,7 @@ impl NosTubeApp {
     }
 
     pub(crate) fn is_gallery_mode(&self) -> bool {
-        !matches!(
-            self.main_view_mode,
-            MainViewMode::Player | MainViewMode::Shorts
-        )
+        is_gallery(self.main_view_mode)
     }
 
     pub(crate) fn enter_gallery(&mut self, target: MainViewMode, cx: &mut Context<Self>) {
@@ -717,28 +689,48 @@ impl NosTubeApp {
         }
     }
 
-    pub(crate) fn exit_gallery_to_player(&mut self, cx: &mut Context<Self>) {
-        // "Back" would only lead to the player, where the user is now.
-        while self.nav_back_stack.last().is_some_and(|snap| {
-            matches!(
-                snap.main_view_mode,
-                MainViewMode::Player | MainViewMode::Shorts
-            )
-        }) {
-            self.nav_back_stack.pop();
+    /// Call before a full view gives way to the player, whose overview button leads back.
+    pub(crate) fn remember_gallery(&mut self) {
+        if self.is_gallery_mode() {
+            drop_player_entries(&mut self.nav_back_stack);
+            self.push_nav_snapshot();
         }
+    }
+
+    pub(crate) fn exit_gallery_to_player(&mut self, cx: &mut Context<Self>) {
+        self.remember_gallery();
         self.main_view_mode = self.stage_for_current_video();
         self.note_user_activity();
         cx.notify();
     }
 
+    /// Switches between the player and the full view it was opened from.
     pub(crate) fn toggle_browse_grid(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         if self.is_gallery_mode() {
             self.exit_gallery_to_player(cx);
+            return;
+        }
+        drop_player_entries(&mut self.nav_back_stack);
+        if !self.nav_back_stack.is_empty() {
+            self.go_back(cx);
         } else {
             self.enter_gallery(MainViewMode::BrowseGrid, cx);
         }
     }
+}
+
+fn is_gallery(mode: MainViewMode) -> bool {
+    !matches!(mode, MainViewMode::Player | MainViewMode::Shorts)
+}
+
+/// Removes the player from the end of the history. Going back and forth between it and the
+/// same full view would otherwise fill the history.
+fn drop_player_entries(history: &mut Vec<NavSnapshot>) {
+    let kept = history
+        .iter()
+        .rposition(|snap| is_gallery(snap.main_view_mode))
+        .map_or(0, |last| last + 1);
+    history.truncate(kept);
 }
 
 /// The right panel's tab after a video change: starting a playlist shows its list, and
@@ -759,6 +751,29 @@ fn tab_for_new_video(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn player_is_dropped_from_the_end_of_the_history_only() {
+        let snap = |main_view_mode| NavSnapshot {
+            main_view_mode,
+            browse_mode: BrowseMode::Feed,
+            active_author_pubkey: None,
+        };
+        let modes = [
+            MainViewMode::Player,
+            MainViewMode::BrowseGrid,
+            MainViewMode::Player,
+            MainViewMode::Shorts,
+        ];
+        let mut history: Vec<_> = modes.into_iter().map(snap).collect();
+        drop_player_entries(&mut history);
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[1].main_view_mode, MainViewMode::BrowseGrid);
+
+        let mut only_player = vec![snap(MainViewMode::Player)];
+        drop_player_entries(&mut only_player);
+        assert!(only_player.is_empty());
+    }
 
     #[test]
     fn playlist_tab_opens_with_a_playlist_and_stays_while_it_plays() {

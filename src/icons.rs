@@ -47,6 +47,7 @@ impl AssetSource for EmbeddedAssets {
             "icons/search.svg" => Some(include_bytes!("../assets/icons/search.svg")),
             "icons/zap.svg" => Some(include_bytes!("../assets/icons/zap.svg")),
             "icons/list-video.svg" => Some(include_bytes!("../assets/icons/list-video.svg")),
+            "icons/settings.svg" => Some(include_bytes!("../assets/icons/settings.svg")),
             "icons/sparkles.svg" => Some(include_bytes!("../assets/icons/sparkles.svg")),
             _ => None,
         };
@@ -92,6 +93,7 @@ impl AssetSource for EmbeddedAssets {
                 "icons/zap.svg".into(),
                 "icons/sparkles.svg".into(),
                 "icons/list-video.svg".into(),
+                "icons/settings.svg".into(),
             ]);
         }
         Ok(Vec::new())
@@ -135,6 +137,7 @@ pub enum Icon {
     Radio,
     Search,
     ListVideo,
+    Settings,
     Sparkles,
     Zap,
 }
@@ -176,6 +179,7 @@ impl Icon {
             Self::Radio => "icons/radio.svg",
             Self::Search => "icons/search.svg",
             Self::ListVideo => "icons/list-video.svg",
+            Self::Settings => "icons/settings.svg",
             Self::Sparkles => "icons/sparkles.svg",
             Self::Zap => "icons/zap.svg",
         }

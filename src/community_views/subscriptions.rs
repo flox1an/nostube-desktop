@@ -295,6 +295,7 @@ impl NosTubeApp {
                                             .flex_1()
                                             .min_h_0()
                                             .overflow_y_scroll()
+                                            .track_scroll(&self.page_scroll_handles.subscriptions)
                                             .pb(self.mini_player_room(0.0))
                                             .child(self.virtual_grid(
                                                 video_rows,

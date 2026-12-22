@@ -22,15 +22,20 @@ Nostube Desktop is a native desktop client for videos on [Nostr](https://nostr.c
 | Space                 | Play or pause                         |
 | ← / →                 | Seek backward or forward              |
 | ↑ / ↓                 | Previous or next Short (Shorts view)  |
-| F / Cmd+Ctrl+F        | Toggle fullscreen                     |
+| Page Up / Page Down   | Scroll a page (full views)            |
+| Home / End, ↑ / ↓     | Scroll (full views)                   |
+| N / P                 | Next or previous video                |
+| /                     | Focus search                          |
+| Esc                   | Leave fullscreen or go back           |
+| F / F11               | Toggle fullscreen                     |
 | I / Cmd+I             | Toggle the info sidebar               |
 | C                     | Toggle the live chat (live streams)   |
 | G / Cmd+G             | Switch between gallery and player     |
 | Cmd+F                 | Focus search                          |
 | Cmd+R                 | Refresh the current feed              |
-| Cmd+,                 | Open settings                         |
+| S / Cmd+,             | Open settings                         |
 
-Single-key shortcuts are disabled while you type in a text field or while an overlay is open. The Cmd shortcuts are written for macOS and have not been checked on Linux or Windows yet.
+Single-key shortcuts are disabled while you type in a text field or while an overlay is open. On Linux and Windows, use Ctrl instead of Cmd. Settings also have a button at the top right there.
 
 ## Next steps
 

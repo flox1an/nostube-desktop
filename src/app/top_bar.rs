@@ -33,24 +33,13 @@ impl NosTubeApp {
             } else {
                 truncate_chars(&single_line(&stream.title), 54)
             };
+            // The transport bar has the LIVE badge.
             div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .min_w_0()
-                .child(crate::components::tag_badge(
-                    crate::components::BadgeTone::Live,
-                    tr(lang, "live.badge"),
-                ))
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(TEXT_PRIMARY))
-                        .truncate()
-                        .child(title),
-                )
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(TEXT_PRIMARY))
+                .truncate()
+                .child(title)
                 .into_any_element()
         } else if let Some(video) = &self.selected_video {
             let title = truncate_chars(&single_line(&video.title), 54);
@@ -126,7 +115,12 @@ impl NosTubeApp {
             .flex_shrink_0()
             .w_full()
             .h(px(38.0))
-            .pl(if is_fullscreen { px(14.0) } else { px(78.0) })
+            // Room for the window buttons, which only macOS puts into the bar.
+            .pl(if is_fullscreen || cfg!(not(target_os = "macos")) {
+                px(14.0)
+            } else {
+                px(78.0)
+            })
             .pr(px(14.0))
             .gap_3()
             .bg(if overlay {
@@ -176,25 +170,6 @@ impl NosTubeApp {
                         cx.listener(|this, _, window, cx| {
                             this.toggle_browse_grid(window, cx);
                         }),
-                    )
-                })
-                .when_some(self.nav_back_label(), |el, label| {
-                    el.child(
-                        div()
-                            .id("top-bar-back-btn")
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .hover(|s| s.bg(rgba(0xffffff12)))
-                            .cursor_pointer()
-                            .text_xs()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(TEXT_SECONDARY))
-                            .whitespace_nowrap()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.go_back(cx);
-                            }))
-                            .child(format!("← {label}")),
                     )
                 }),
         )
@@ -389,6 +364,18 @@ impl NosTubeApp {
                             this.toggle_info_sidebar(window, cx);
                         }),
                     )
+                })
+                // macOS has them in the application menu.
+                .when(cfg!(not(target_os = "macos")), |el| {
+                    let tip: SharedString = tr(lang, "menu.settings").into();
+                    el.child(crate::components::icon_toggle_button(
+                        "open-settings-btn",
+                        icons::Icon::Settings,
+                        16.0,
+                        false,
+                        Some(tip),
+                        cx.listener(|this, _, _, cx| this.open_settings(cx)),
+                    ))
                 }),
         )
         .into_any_element()

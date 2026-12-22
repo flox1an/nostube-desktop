@@ -147,6 +147,7 @@ pub(crate) struct NosTubeApp {
     /// Bumped whenever the Shorts list is replaced, so stale next-page results are dropped.
     shorts_generation: u64,
     shorts_grid_scroll_handle: ScrollHandle,
+    page_scroll_handles: app::keyboard_scroll::PageScrollHandles,
     _shorts_more_task: Option<Task<()>>,
     /// Next result offset for paging service search/tag lists; None = not pageable.
     search_offset: Option<usize>,
@@ -333,6 +334,7 @@ impl NosTubeApp {
             shorts_exhausted: false,
             shorts_generation: 0,
             shorts_grid_scroll_handle: ScrollHandle::new(),
+            page_scroll_handles: Default::default(),
             _shorts_more_task: None,
             search_offset: None,
             offline_search_filter: None,
@@ -506,6 +508,20 @@ impl Render for NosTubeApp {
 #[path = "main_tests.rs"]
 mod tests;
 
+/// Key combination with Cmd on macOS and Ctrl elsewhere, where Super belongs to the desktop.
+#[cfg(target_os = "macos")]
+macro_rules! shortcut {
+    ($key:literal) => {
+        concat!("cmd-", $key)
+    };
+}
+#[cfg(not(target_os = "macos"))]
+macro_rules! shortcut {
+    ($key:literal) => {
+        concat!("ctrl-", $key)
+    };
+}
+
 fn main() {
     stderr_log::init();
     let runtime = Arc::new(
@@ -567,15 +583,17 @@ fn main() {
         // State files are written on a background thread; finish them before exiting.
         cx.on_app_quit(|_| async { persist::flush() }).detach();
         cx.bind_keys([
-            KeyBinding::new("cmd-,", OpenSettings, None),
-            KeyBinding::new("cmd-.", OpenSettings, None),
-            KeyBinding::new("cmd-w", CloseWindow, None),
-            KeyBinding::new("cmd-q", QuitApp, None),
-            KeyBinding::new("cmd-r", RefreshFeedAction, None),
-            KeyBinding::new("cmd-f", FocusSearchAction, None),
-            KeyBinding::new("cmd-i", ToggleInfoSidebarAction, None),
-            KeyBinding::new("cmd-g", ToggleBrowseGridAction, None),
+            KeyBinding::new(shortcut!(","), OpenSettings, None),
+            KeyBinding::new(shortcut!("."), OpenSettings, None),
+            KeyBinding::new(shortcut!("w"), CloseWindow, None),
+            KeyBinding::new(shortcut!("q"), QuitApp, None),
+            KeyBinding::new(shortcut!("r"), RefreshFeedAction, None),
+            KeyBinding::new(shortcut!("f"), FocusSearchAction, None),
+            KeyBinding::new(shortcut!("i"), ToggleInfoSidebarAction, None),
+            KeyBinding::new(shortcut!("g"), ToggleBrowseGridAction, None),
+            #[cfg(target_os = "macos")]
             KeyBinding::new("cmd-ctrl-f", ToggleFullscreenAction, None),
+            KeyBinding::new("f11", ToggleFullscreenAction, None),
         ]);
         cx.set_menus([
             Menu::new(APP_NAME).items([

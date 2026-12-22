@@ -514,7 +514,8 @@ impl NosTubeApp {
                         .on_click(cx.listener(|this, _, _, cx| {
                             if !matches!(this.main_view_mode, MainViewMode::BrowseGrid) {
                                 this.enter_gallery(MainViewMode::BrowseGrid, cx);
-                            } else if !matches!(this.browse_mode, BrowseMode::Feed) {
+                            }
+                            if !matches!(this.browse_mode, BrowseMode::Feed) {
                                 this.show_feed(cx);
                             }
                         })),

@@ -2,6 +2,21 @@ use crate::components::ThumbnailSize;
 use crate::*;
 
 impl NosTubeApp {
+    /// Leads to the view before the channel.
+    fn author_back_button(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let tip: SharedString = tr(self.settings.language, "nav.back").into();
+        (!self.nav_back_stack.is_empty()).then(|| {
+            crate::components::icon_toggle_button(
+                "author-back-btn",
+                icons::Icon::ArrowLeft,
+                18.0,
+                false,
+                Some(tip),
+                cx.listener(|this, _, _, cx| this.go_back(cx)),
+            )
+        })
+    }
+
     pub(crate) fn render_author_full_view(
         &self,
         active_tab: AuthorTab,
@@ -17,6 +32,7 @@ impl NosTubeApp {
                 .items_center()
                 .justify_center()
                 .gap_2()
+                .children(self.author_back_button(cx))
                 .child(
                     div()
                         .text_base()
@@ -34,6 +50,7 @@ impl NosTubeApp {
                 .justify_center()
                 .gap_3()
                 .p_6()
+                .children(self.author_back_button(cx))
                 .child(
                     div()
                         .text_sm()
@@ -436,6 +453,7 @@ impl NosTubeApp {
                                                         .items_center()
                                                         .gap_2()
                                                         .min_w_0()
+                                                        .children(self.author_back_button(cx))
                                                         .child(self.profile_identity(
                                                             &catalog.profile.pubkey,
                                                             None,

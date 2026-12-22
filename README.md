@@ -26,13 +26,19 @@ A native, video-focused desktop client for [NosTube](https://nostu.be) built wit
 | `Space` | Play / Pause |
 | `←` / `→` | Seek backward / forward |
 | `↑` / `↓` | Previous / next Short (in Shorts view) |
-| `F` / `Cmd+Ctrl+F` | Toggle fullscreen |
+| `Page Up` / `Page Down`, `Home` / `End`, `↑` / `↓` | Scroll (in full views) |
+| `N` / `P` | Next / previous video |
+| `/` | Focus search |
+| `Esc` | Leave fullscreen / go back |
+| `F` / `F11` / `Cmd+Ctrl+F` (macOS) | Toggle fullscreen |
 | `I` / `Cmd+I` | Toggle info / right sidebar |
 | `C` | Toggle live chat (in live mode) |
 | `G` / `Cmd+G` | Toggle gallery / player view |
 | `Cmd+F` | Focus search |
 | `Cmd+R` | Refresh current feed |
-| `Cmd+,` | Open settings |
+| `S` / `Cmd+,` | Open settings |
+
+On Linux and Windows, use `Ctrl` instead of `Cmd`. Settings also have a button at the top right there.
 
 Single-key shortcuts are automatically disabled while typing in text inputs or when overlays are open.
 

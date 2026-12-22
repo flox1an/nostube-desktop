@@ -1,5 +1,5 @@
 use gpui::{
-    AnyElement, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, px, rgb, rgba,
+    AnyElement, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, rgb, rgba,
 };
 
 use crate::{ACCENT_VIOLET_TEXT, TEXT_SECONDARY, icons};
@@ -67,23 +67,6 @@ pub(crate) fn badge(
     }
 
     el.child(label.into()).into_any_element()
-}
-
-/// Non-wrapping compact badge with square-ish corners for media labels (e.g. `LIVE`).
-pub(crate) fn tag_badge(tone: BadgeTone, label: impl Into<SharedString>) -> AnyElement {
-    let colors = badge_colors(tone);
-    div()
-        .flex_shrink_0()
-        .px(px(6.0))
-        .py(px(2.0))
-        .rounded_sm()
-        .bg(rgba(colors.bg_rgba))
-        .text_xs()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(rgb(colors.fg_rgb))
-        .whitespace_nowrap()
-        .child(label.into())
-        .into_any_element()
 }
 
 #[cfg(test)]
