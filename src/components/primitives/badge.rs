@@ -1,8 +1,9 @@
+use crate::accent;
 use gpui::{
     AnyElement, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, rgb, rgba,
 };
 
-use crate::{ACCENT_VIOLET_TEXT, TEXT_SECONDARY, icons};
+use crate::{TEXT_SECONDARY, icons};
 
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,8 +27,8 @@ pub(crate) fn badge_colors(tone: BadgeTone) -> BadgeColors {
             fg_rgb: TEXT_SECONDARY,
         },
         BadgeTone::Accent => BadgeColors {
-            bg_rgba: 0x8b5cf624,
-            fg_rgb: ACCENT_VIOLET_TEXT,
+            bg_rgba: accent::tint(0x24),
+            fg_rgb: accent::text(),
         },
         BadgeTone::Amber => BadgeColors {
             bg_rgba: 0xf59e0b2e,

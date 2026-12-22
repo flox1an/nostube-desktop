@@ -1,3 +1,4 @@
+use crate::accent;
 use std::sync::Arc;
 
 use gpui::{
@@ -5,7 +6,7 @@ use gpui::{
     Styled, StyledImage, div, img, prelude::FluentBuilder, px, relative, rgb, rgba,
 };
 
-use crate::{ACCENT_VIOLET, TEXT_MUTED, icons};
+use crate::{TEXT_MUTED, icons};
 
 /// Radius of an image at the edge of a `rounded_xl` card: 12 px less the 1 px border.
 /// GPUI clips children to a rectangle only, so images must round their own corners.
@@ -108,7 +109,7 @@ pub(crate) fn thumbnail(content: Thumbnail) -> Div {
                             .h_full()
                             .when(!large, |fill| fill.rounded_full())
                             .w(relative(progress.clamp(0.0, 1.0)))
-                            .bg(rgb(ACCENT_VIOLET)),
+                            .bg(rgb(accent::fill())),
                     ),
             )
         })

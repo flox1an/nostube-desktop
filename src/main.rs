@@ -1,3 +1,4 @@
+mod accent;
 mod app;
 mod blossom;
 mod community;
@@ -118,10 +119,6 @@ const BG_ACTIVE_ROW: u32 = 0x1e1e2b;
 const BG_BUTTON: u32 = 0x1d1d27;
 const BG_BUTTON_HOVER: u32 = 0x282836;
 const BORDER_SUBTLE: u32 = 0x23232f;
-const BORDER_VIOLET: u32 = 0x3b2f63;
-const ACCENT_VIOLET: u32 = ui_controls::ACCENT;
-const ACCENT_VIOLET_HOVER: u32 = ui_controls::ACCENT_HOVER;
-const ACCENT_VIOLET_TEXT: u32 = ui_controls::ACCENT_TEXT;
 const TEXT_PRIMARY: u32 = ui_controls::TEXT_PRIMARY;
 const TEXT_SECONDARY: u32 = ui_controls::TEXT_SECONDARY;
 const TEXT_MUTED: u32 = ui_controls::TEXT_MUTED;
@@ -569,6 +566,7 @@ fn main() {
     }
     nostr_feed::set_search_service_url(&settings.search_service_url);
     nostr_feed::set_image_proxy_url(&settings.image_proxy_url);
+    accent::set(settings.accent());
     let lang = settings.language;
 
     let player = (!gpu_video::NEEDS_WINDOW).then(|| create_player(&settings, None));

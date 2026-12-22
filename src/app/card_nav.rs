@@ -3,6 +3,7 @@
 //! While rendering, every group of cards registers itself with its columns, its keys and
 //! what a click does. The key handler only works with what is on screen.
 
+use crate::accent;
 use crate::*;
 use gpui::Point;
 use std::cell::RefCell;
@@ -188,7 +189,7 @@ pub(super) fn frame_card(card: AnyElement, selected: bool) -> AnyElement {
                 .inset_0()
                 .rounded_xl()
                 .border_2()
-                .border_color(rgb(ACCENT_VIOLET)),
+                .border_color(rgb(accent::fill())),
         )
         .into_any_element()
 }

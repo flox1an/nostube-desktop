@@ -43,6 +43,7 @@ fn choices(
 }
 
 pub(super) fn render_appearance(
+    this: &SettingsWindow,
     settings: &AppSettings,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
@@ -129,6 +130,12 @@ pub(super) fn render_appearance(
         ),
     ));
 
+    let mut general_rows = vec![this.render_accent_row(settings, cx)];
+    // macOS only for now (see `window_fit`).
+    if crate::window_fit::SUPPORTED {
+        general_rows.push(lock_window_row);
+    }
+
     div()
         .flex()
         .flex_col()
@@ -137,10 +144,7 @@ pub(super) fn render_appearance(
             tr(lang, "settings.tab.appearance"),
             None::<&str>,
         ))
-        // macOS only for now (see `window_fit`).
-        .when(crate::window_fit::SUPPORTED, |el| {
-            el.child(setting_section(None::<&str>, vec![lock_window_row]))
-        })
+        .child(setting_section(None::<&str>, general_rows))
         .child(setting_section(
             Some(tr(lang, "settings.appearance.chat")),
             chat_rows,

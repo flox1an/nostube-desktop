@@ -1,10 +1,11 @@
+use crate::accent;
 use gpui::prelude::*;
 use gpui::*;
 
 use crate::i18n::{tf, tr};
 use crate::settings::{AppSettings, NsfwFilter};
 use crate::ui_controls::*;
-use crate::{ACCENT_VIOLET, ACCENT_VIOLET_TEXT, BG_CARD, BG_CARD_HOVER, BORDER_SUBTLE};
+use crate::{BG_CARD, BG_CARD_HOVER, BORDER_SUBTLE};
 
 use super::SettingsWindow;
 
@@ -153,18 +154,18 @@ pub(super) fn render_content_filter(
                 .rounded_md()
                 .border_1()
                 .border_color(if is_selected {
-                    rgb(ACCENT_VIOLET)
+                    rgb(accent::fill())
                 } else {
                     rgb(BORDER_SUBTLE)
                 })
                 .bg(if is_selected {
-                    rgba(0x8b5cf61c)
+                    rgba(accent::tint(0x1c))
                 } else {
                     rgb(BG_CARD)
                 })
                 .hover(|s| {
                     if is_selected {
-                        s.bg(rgba(0x8b5cf628))
+                        s.bg(rgba(accent::tint(0x28)))
                     } else {
                         s.bg(rgb(BG_CARD_HOVER))
                     }
@@ -217,9 +218,9 @@ pub(super) fn render_content_filter(
                                             .px_1p5()
                                             .py_0p5()
                                             .rounded_sm()
-                                            .bg(rgba(0x8b5cf624))
+                                            .bg(rgba(accent::tint(0x24)))
                                             .text_xs()
-                                            .text_color(rgb(ACCENT_VIOLET_TEXT))
+                                            .text_color(rgb(accent::text()))
                                             .child(tr(
                                                 lang,
                                                 "settings.filter.preset_default_badge",
@@ -233,7 +234,7 @@ pub(super) fn render_content_filter(
                                     .flex()
                                     .items_center()
                                     .flex_shrink_0()
-                                    .text_color(rgb(ACCENT_VIOLET_TEXT))
+                                    .text_color(rgb(accent::text()))
                                     .child(crate::icons::icon(crate::icons::Icon::Check, 11.0)),
                             )
                         }),

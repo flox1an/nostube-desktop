@@ -1,4 +1,5 @@
 use super::*;
+use crate::accent;
 
 impl NosTubeApp {
     fn render_delivery_queue_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -22,8 +23,8 @@ impl NosTubeApp {
                 tr(lang, "delivery.action.other")
             };
             let (phase_label, phase_color) = match &op.phase {
-                OperationPhase::Signing => (tr(lang, "delivery.signing"), rgb(ACCENT_VIOLET_TEXT)),
-                OperationPhase::Sending => (tr(lang, "delivery.sending"), rgb(ACCENT_VIOLET_TEXT)),
+                OperationPhase::Signing => (tr(lang, "delivery.signing"), rgb(accent::text())),
+                OperationPhase::Sending => (tr(lang, "delivery.sending"), rgb(accent::text())),
                 OperationPhase::Confirmed => (tr(lang, "delivery.confirmed"), rgb(0x86efac)),
                 OperationPhase::PartialFailure => (tr(lang, "delivery.partial"), rgb(0xfbbf24)),
                 OperationPhase::Failed => (tr(lang, "delivery.failed"), rgb(0xfca5a5)),
@@ -46,7 +47,7 @@ impl NosTubeApp {
                     .trim_start_matches("ws://")
                     .trim_end_matches('/');
                 let (dot_color, status_text) = match &relay.state {
-                    RelayDeliveryState::Pending => (rgb(ACCENT_VIOLET_TEXT), "…".to_string()),
+                    RelayDeliveryState::Pending => (rgb(accent::text()), "…".to_string()),
                     RelayDeliveryState::Confirmed => (rgb(0x22c55e), "OK".to_string()),
                     RelayDeliveryState::Timeout => (rgb(0xf59e0b), "Timeout".to_string()),
                     RelayDeliveryState::Rejected { reason }
@@ -147,7 +148,7 @@ impl NosTubeApp {
                                                 .hover(|s| s.bg(rgb(BG_BUTTON_HOVER)))
                                                 .cursor_pointer()
                                                 .text_xs()
-                                                .text_color(rgb(ACCENT_VIOLET_TEXT))
+                                                .text_color(rgb(accent::text()))
                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                     this.retry_delivery_operation(
                                                         key_retry.clone(),
@@ -377,11 +378,11 @@ impl NosTubeApp {
                                             .px_3()
                                             .py_1p5()
                                             .rounded_md()
-                                            .bg(rgb(ACCENT_VIOLET))
+                                            .bg(rgb(accent::fill()))
                                             .cursor_pointer()
                                             .text_xs()
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .text_color(rgb(accent::on_fill()))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.community.trust_config.cancel_disable();
                                                 this.community.trust_warning_open = false;
@@ -486,13 +487,13 @@ impl NosTubeApp {
                         .py_1()
                         .rounded_md()
                         .bg(if active {
-                            rgba(0x8b5cf636)
+                            rgba(accent::tint(0x36))
                         } else {
                             rgb(BG_BUTTON)
                         })
                         .border_1()
                         .border_color(if active {
-                            rgb(BORDER_VIOLET)
+                            rgb(accent::border())
                         } else {
                             rgb(BORDER_SUBTLE)
                         })
@@ -710,11 +711,11 @@ impl NosTubeApp {
                                             .px_3()
                                             .py_1p5()
                                             .rounded_md()
-                                            .bg(rgb(ACCENT_VIOLET))
+                                            .bg(rgb(accent::fill()))
                                             .cursor_pointer()
                                             .text_xs()
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .text_color(rgb(accent::on_fill()))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.apply_contact_import(cx);
                                             }))

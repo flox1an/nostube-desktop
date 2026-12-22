@@ -1,9 +1,11 @@
+mod accent_picker;
 mod appearance_section;
 mod cache_section;
 mod filter_section;
 mod general_and_network;
 mod playback_section;
 
+use crate::accent;
 use gpui::{
     AnyElement, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, ScrollHandle, SharedString,
     Task, Window, div, prelude::*, px, rgb, rgba,
@@ -50,6 +52,7 @@ pub(crate) struct SettingsWindow {
     pub(super) relay_input: TextEditBuffer,
     pub(super) blossom_input: TextEditBuffer,
     pub(super) preset_input: TextEditBuffer,
+    accent_picker: accent_picker::AccentPicker,
     /// Caret blink phase last rendered; the blink task re-renders when it flips.
     caret_phase: bool,
     _caret_task: Option<Task<()>>,
@@ -83,6 +86,7 @@ impl SettingsWindow {
             search_service_input.set_text(&settings.search_service_url);
             image_proxy_input.set_text(&settings.image_proxy_url);
         }
+        let accent_picker = accent_picker::AccentPicker::new(main_app.read(cx).settings.accent());
         if main_app.read(cx).community.available_presets.is_empty() {
             main_app.update(cx, |app, cx| {
                 app.load_moderation_presets(cx);
@@ -101,6 +105,7 @@ impl SettingsWindow {
             relay_input: TextEditBuffer::new(),
             blossom_input: TextEditBuffer::new(),
             preset_input,
+            accent_picker,
             caret_phase: false,
             _caret_task: None,
             input_error: None,
@@ -144,6 +149,7 @@ impl SettingsWindow {
             SettingsTab::Relays => Some(&mut self.relay_input),
             SettingsTab::Blossom => Some(&mut self.blossom_input),
             SettingsTab::ContentFilter => Some(&mut self.preset_input),
+            SettingsTab::Appearance => Some(&mut self.accent_picker.input),
             _ => None,
         }
     }
@@ -413,6 +419,7 @@ impl SettingsWindow {
                     SettingsTab::Relays => self.add_relay_from_input(cx),
                     SettingsTab::Blossom => self.add_blossom_from_input(cx),
                     SettingsTab::ContentFilter => self.save_preset_input(cx),
+                    SettingsTab::Appearance => self.submit_accent_input(cx),
                     _ => {}
                 },
                 TextKeyOutcome::Cancel => {
@@ -421,10 +428,18 @@ impl SettingsWindow {
                 }
                 TextKeyOutcome::Edited => {
                     self.input_error = None;
+                    if self.tab == SettingsTab::Appearance {
+                        self.preview_accent_input(cx);
+                    }
                     cx.notify();
                 }
                 TextKeyOutcome::Ignored => {}
             }
+            return;
+        }
+        if key == "escape" && self.tab == SettingsTab::Appearance && self.accent_picker.open {
+            self.accent_picker.open = false;
+            cx.notify();
             return;
         }
         if key == "escape" {
@@ -504,7 +519,7 @@ impl Render for SettingsWindow {
 
         let content: AnyElement = match self.tab {
             SettingsTab::General => general_and_network::render_general(self, &settings, cx),
-            SettingsTab::Appearance => appearance_section::render_appearance(&settings, cx),
+            SettingsTab::Appearance => appearance_section::render_appearance(self, &settings, cx),
             SettingsTab::Playback => playback_section::render_playback(self, &settings, cx),
             SettingsTab::ContentFilter => {
                 filter_section::render_content_filter(self, &settings, cx)
@@ -606,7 +621,7 @@ impl Render for SettingsWindow {
                     }));
                 if active {
                     row = row
-                        .bg(rgba(crate::ui_controls::ACCENT_SOFT))
+                        .bg(rgba(accent::tint(0x26)))
                         .text_color(rgb(TEXT_PRIMARY))
                         .font_weight(FontWeight::SEMIBOLD);
                 } else {
@@ -620,11 +635,7 @@ impl Render for SettingsWindow {
                         .flex()
                         .items_center()
                         .flex_shrink_0()
-                        .text_color(rgb(if active {
-                            crate::ui_controls::ACCENT_TEXT
-                        } else {
-                            TEXT_MUTED
-                        }))
+                        .text_color(rgb(if active { accent::text() } else { TEXT_MUTED }))
                         .child(crate::icons::icon(crate::icons::Icon::Play, 11.0)),
                 )
                 .child(

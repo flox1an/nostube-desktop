@@ -1,3 +1,4 @@
+use crate::accent;
 use crate::*;
 
 impl NosTubeApp {
@@ -38,13 +39,13 @@ impl NosTubeApp {
                 .px_1p5()
                 .py_0p5()
                 .rounded_sm()
-                .bg(rgba(0x8b5cf624))
+                .bg(rgba(accent::tint(0x24)))
                 .border_1()
-                .border_color(rgb(BORDER_VIOLET))
+                .border_color(rgb(accent::border()))
                 .cursor_pointer()
                 .text_xs()
-                .text_color(rgb(ACCENT_VIOLET_TEXT))
-                .hover(|s| s.bg(rgba(0x8b5cf636)))
+                .text_color(rgb(accent::text()))
+                .hover(|s| s.bg(rgba(accent::tint(0x36))))
                 .flex()
                 .flex_row()
                 .items_center()
@@ -171,13 +172,13 @@ impl NosTubeApp {
             .py_1()
             .rounded_md()
             .bg(if active {
-                rgba(0x8b5cf628)
+                rgba(accent::tint(0x28))
             } else {
                 rgb(BG_BUTTON)
             })
             .border_1()
             .border_color(if active {
-                rgb(ACCENT_VIOLET)
+                rgb(accent::fill())
             } else {
                 rgb(BORDER_SUBTLE)
             })
@@ -186,7 +187,7 @@ impl NosTubeApp {
             .text_xs()
             .font_weight(FontWeight::MEDIUM)
             .text_color(if active {
-                rgb(ACCENT_VIOLET_TEXT)
+                rgb(accent::text())
             } else {
                 rgb(TEXT_SECONDARY)
             })
@@ -492,7 +493,7 @@ impl NosTubeApp {
                     .bg(if is_offline {
                         rgba(0xf59e0b24)
                     } else {
-                        rgba(0x8b5cf624)
+                        rgba(accent::tint(0x24))
                     })
                     .hover(|s| s.bg(rgba(0xffffff18)))
                     .cursor_pointer()
@@ -501,7 +502,7 @@ impl NosTubeApp {
                     .text_color(if is_offline {
                         rgb(0xfcd34d)
                     } else {
-                        rgb(ACCENT_VIOLET_TEXT)
+                        rgb(accent::text())
                     })
                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
                         cx.stop_propagation();

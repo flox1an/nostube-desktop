@@ -1,3 +1,4 @@
+use crate::accent;
 use gpui::prelude::*;
 use gpui::*;
 
@@ -5,7 +6,7 @@ use crate::i18n::{tf, tr};
 use crate::media_cache;
 use crate::settings::AppSettings;
 use crate::ui_controls::*;
-use crate::{ACCENT_VIOLET_TEXT, BG_CARD, BG_CARD_HOVER, BORDER_SUBTLE};
+use crate::{BG_CARD, BG_CARD_HOVER, BORDER_SUBTLE};
 
 use super::SettingsWindow;
 
@@ -157,7 +158,7 @@ pub(super) fn render_cache(
                         .flex_shrink_0()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(ACCENT_TEXT))
+                        .text_color(rgb(accent::text()))
                         .child(media_cache::format_bytes(max_cache_bytes)),
                 ),
         )
@@ -248,7 +249,7 @@ pub(super) fn render_cache(
                                                 .h(px(8.0))
                                                 .flex_shrink_0()
                                                 .rounded_full()
-                                                .bg(rgb(ACCENT)),
+                                                .bg(rgb(accent::fill())),
                                         )
                                         .child(
                                             div()
@@ -453,12 +454,12 @@ pub(super) fn render_cache(
                     .child(relay_stat_row(
                         "settings.cache.relay_videos",
                         rs.video_events,
-                        ACCENT,
+                        accent::fill(),
                     ))
                     .child(relay_stat_row(
                         "settings.cache.relay_shorts",
                         rs.short_events,
-                        ACCENT_VIOLET_TEXT,
+                        accent::text(),
                     ))
                     .child(relay_stat_row(
                         "settings.cache.relay_live",

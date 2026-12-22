@@ -1,3 +1,4 @@
+use crate::accent;
 use crate::*;
 
 impl NosTubeApp {
@@ -47,21 +48,21 @@ impl NosTubeApp {
             .py_1()
             .rounded_md()
             .bg(if liked || reaction_in_flight {
-                rgba(0x8b5cf633)
+                rgba(accent::tint(0x33))
             } else {
                 rgb(BG_BUTTON)
             })
             .hover(|s| s.bg(rgb(BG_BUTTON_HOVER)))
             .border_1()
             .border_color(if liked || reaction_in_flight {
-                rgb(BORDER_VIOLET)
+                rgb(accent::border())
             } else {
                 rgb(BORDER_SUBTLE)
             })
             .cursor_pointer()
             .text_xs()
             .text_color(if liked || reaction_in_flight {
-                rgb(ACCENT_VIOLET_TEXT)
+                rgb(accent::text())
             } else {
                 rgb(TEXT_PRIMARY)
             })
@@ -83,7 +84,7 @@ impl NosTubeApp {
                         div()
                             .text_xs()
                             .text_color(if reaction_in_flight {
-                                rgb(ACCENT_VIOLET_TEXT)
+                                rgb(accent::text())
                             } else {
                                 rgb(TEXT_SECONDARY)
                             })

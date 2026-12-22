@@ -1,9 +1,10 @@
+use crate::accent;
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, Window, div, rgb, rgba,
 };
 
-use crate::{ACCENT_VIOLET_TEXT, TEXT_SECONDARY, icons};
+use crate::{TEXT_SECONDARY, icons};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct IconButtonColors {
@@ -15,9 +16,9 @@ pub(crate) struct IconButtonColors {
 pub(crate) fn icon_button_colors(active: bool) -> IconButtonColors {
     if active {
         IconButtonColors {
-            bg_rgba: 0x8b5cf624,
-            hover_bg_rgba: 0x8b5cf636,
-            fg_rgb: ACCENT_VIOLET_TEXT,
+            bg_rgba: accent::tint(0x24),
+            hover_bg_rgba: accent::tint(0x36),
+            fg_rgb: accent::text(),
         }
     } else {
         IconButtonColors {
@@ -68,8 +69,8 @@ mod tests {
         let active = icon_button_colors(true);
         assert_eq!(inactive.bg_rgba, 0x00000000);
         assert_eq!(inactive.fg_rgb, TEXT_SECONDARY);
-        assert_eq!(active.bg_rgba, 0x8b5cf624);
-        assert_eq!(active.fg_rgb, ACCENT_VIOLET_TEXT);
+        assert_eq!(active.bg_rgba, accent::tint(0x24));
+        assert_eq!(active.fg_rgb, accent::text());
         assert_ne!(active.hover_bg_rgba, inactive.hover_bg_rgba);
     }
 }

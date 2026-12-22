@@ -1,3 +1,4 @@
+use crate::accent;
 use crate::*;
 
 impl NosTubeApp {
@@ -15,10 +16,10 @@ impl NosTubeApp {
     {
         let (bg, bg_hover, border, text) = if primary {
             (
-                rgb(ACCENT_VIOLET),
-                rgb(ACCENT_VIOLET_HOVER),
-                rgb(ACCENT_VIOLET),
-                rgb(0xffffff),
+                rgb(accent::fill()),
+                rgb(accent::hover()),
+                rgb(accent::fill()),
+                rgb(accent::on_fill()),
             )
         } else if danger {
             (
@@ -93,12 +94,12 @@ impl NosTubeApp {
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .child(div().size(px(8.0)).rounded_full().bg(rgb(ACCENT_VIOLET)))
+                .child(div().size(px(8.0)).rounded_full().bg(rgb(accent::fill())))
                 .child(
                     div()
                         .text_xs()
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(ACCENT_VIOLET_TEXT))
+                        .text_color(rgb(accent::text()))
                         .child(tr(lang, "login.waiting")),
                 )
                 .into_any_element(),
@@ -179,10 +180,10 @@ impl NosTubeApp {
                         .px_2p5()
                         .py_1()
                         .rounded_md()
-                        .bg(rgba(0x8b5cf624))
+                        .bg(rgba(accent::tint(0x24)))
                         .text_xs()
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(ACCENT_VIOLET_TEXT))
+                        .text_color(rgb(accent::text()))
                         .child(tr(lang, key)),
                 )
             })

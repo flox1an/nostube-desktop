@@ -1,3 +1,4 @@
+use crate::accent;
 use crate::*;
 
 impl NosTubeApp {
@@ -648,7 +649,7 @@ impl NosTubeApp {
                             .top(px(0.0))
                             .h_full()
                             .w(relative(fraction))
-                            .bg(rgb(ACCENT_VIOLET)),
+                            .bg(rgb(accent::fill())),
                     ),
             )
             .into_any_element()

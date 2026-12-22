@@ -1,5 +1,6 @@
 //! Dropping video files from the file manager onto the window.
 
+use crate::accent;
 use std::path::{Path, PathBuf};
 
 use gpui::{DispatchPhase, DragMoveEvent, ExternalPaths, canvas, deferred};
@@ -58,7 +59,7 @@ impl NosTubeApp {
         }
         let has_video = first_video(self.dragged_files.as_ref()?.paths()).is_some();
         let (key, border) = if has_video {
-            ("drop.play", ACCENT_VIOLET)
+            ("drop.play", accent::fill())
         } else {
             ("drop.unsupported", BORDER_SUBTLE)
         };

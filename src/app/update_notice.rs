@@ -1,6 +1,7 @@
 //! Button in the top bar and dialog that point to a newer release; see
 //! [`crate::update_check`].
 
+use crate::accent;
 use crate::ui_controls::{ButtonVariant, action_button, overlay_card};
 use crate::update_check::{self, CURRENT_VERSION, NoteLine, Release, UpdateState};
 use crate::*;
@@ -92,14 +93,14 @@ impl NosTubeApp {
                 .px_2()
                 .py_1()
                 .rounded_md()
-                .bg(rgba(0x8b5cf62c))
+                .bg(rgba(accent::tint(0x2c)))
                 .border_1()
-                .border_color(rgba(0x8b5cf666))
-                .hover(|s| s.bg(rgba(0x8b5cf644)))
+                .border_color(rgba(accent::tint(0x66)))
+                .hover(|s| s.bg(rgba(accent::tint(0x44))))
                 .cursor_pointer()
                 .text_xs()
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(ACCENT_VIOLET_TEXT))
+                .text_color(rgb(accent::text()))
                 .whitespace_nowrap()
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.updates.open = true;

@@ -1,5 +1,6 @@
 //! GPUI views and interactive actions for Nostube Native – Community v1.
 
+use crate::accent;
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -33,9 +34,8 @@ use crate::moderation::trust::DisableAttempt;
 use crate::nip46::{Nip46Session, SignOutcome, SignRequest, sign_event_with_session};
 use crate::nostr_feed::VideoItem;
 use crate::{
-    ACCENT_VIOLET, ACCENT_VIOLET_HOVER, ACCENT_VIOLET_TEXT, ActiveQueue, BG_BUTTON,
-    BG_BUTTON_HOVER, BG_CARD, BG_CARD_HOVER, BG_CHROME, BG_ELEVATED, BG_SIDEBAR, BORDER_SUBTLE,
-    BORDER_VIOLET, BrowseMode, LiveStatusFilter, LoginReason, MainViewMode, NosTubeApp,
+    ActiveQueue, BG_BUTTON, BG_BUTTON_HOVER, BG_CARD, BG_CARD_HOVER, BG_CHROME, BG_ELEVATED,
+    BG_SIDEBAR, BORDER_SUBTLE, BrowseMode, LiveStatusFilter, LoginReason, MainViewMode, NosTubeApp,
     PlaybackState, RightSidebarTab, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
     is_real_author_pubkey, truncate_chars,
 };
@@ -414,18 +414,18 @@ impl NosTubeApp {
                     FontWeight::MEDIUM
                 })
                 .bg(if active {
-                    rgba(0x8b5cf62e)
+                    rgba(accent::tint(0x2e))
                 } else {
                     rgba(0x00000000)
                 })
                 .border_1()
                 .border_color(if active {
-                    rgb(BORDER_VIOLET)
+                    rgb(accent::border())
                 } else {
                     rgba(0x00000000)
                 })
                 .text_color(if active {
-                    rgb(ACCENT_VIOLET_TEXT)
+                    rgb(accent::text())
                 } else {
                     rgb(TEXT_SECONDARY)
                 })
@@ -586,20 +586,20 @@ impl NosTubeApp {
                                 .rounded_md()
                                 .cursor_pointer()
                                 .bg(if active {
-                                    rgba(0x8b5cf62e)
+                                    rgba(accent::tint(0x2e))
                                 } else {
                                     rgba(0x00000000)
                                 })
                                 .border_1()
                                 .border_color(if active {
-                                    rgb(BORDER_VIOLET)
+                                    rgb(accent::border())
                                 } else {
                                     rgba(0x00000000)
                                 })
                                 .hover(|s| s.bg(rgba(0xffffff12)))
                                 .text_xs()
                                 .text_color(if active {
-                                    rgb(ACCENT_VIOLET_TEXT)
+                                    rgb(accent::text())
                                 } else {
                                     rgb(TEXT_SECONDARY)
                                 })
@@ -627,11 +627,11 @@ impl NosTubeApp {
                                 .py_1()
                                 .rounded_md()
                                 .cursor_pointer()
-                                .bg(rgba(0x8b5cf624))
-                                .hover(|s| s.bg(rgba(0x8b5cf636)))
+                                .bg(rgba(accent::tint(0x24)))
+                                .hover(|s| s.bg(rgba(accent::tint(0x36))))
                                 .text_xs()
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(ACCENT_VIOLET_TEXT))
+                                .text_color(rgb(accent::text()))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.exit_gallery_to_player(cx);
                                 }))

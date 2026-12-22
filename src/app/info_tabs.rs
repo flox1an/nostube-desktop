@@ -1,5 +1,6 @@
 //! The right panel's tabs for a video, and the list of the playlist that is playing.
 
+use crate::accent;
 use crate::*;
 
 /// Title, kind, duration and publish date.
@@ -99,7 +100,7 @@ impl NosTubeApp {
                 let count = (tab == RightSidebarTab::Comments && comments > 0)
                     .then(|| comments.to_string());
                 let color = rgb(if active {
-                    ACCENT_VIOLET_TEXT
+                    accent::text()
                 } else {
                     TEXT_SECONDARY
                 });
@@ -121,7 +122,7 @@ impl NosTubeApp {
                     .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(color)
-                    .when(active, |el| el.bg(rgba(0x8b5cf624)))
+                    .when(active, |el| el.bg(rgba(accent::tint(0x24))))
                     .hover(|s| s.bg(rgba(0xffffff12)))
                     .when(!active, |el| {
                         el.tooltip(move |_, cx| Self::tooltip_view(tooltip.clone(), cx))

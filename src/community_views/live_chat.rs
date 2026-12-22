@@ -1,5 +1,6 @@
 //! Live chat panel: message rows, zaps, composer and scroll following.
 
+use crate::accent;
 use gpui::{HighlightStyle, Hsla};
 
 use super::*;
@@ -524,15 +525,15 @@ impl NosTubeApp {
                                         .py_1()
                                         .rounded_full()
                                         .shadow_md()
-                                        .bg(rgb(ACCENT_VIOLET))
-                                        .hover(|s| s.bg(rgb(ACCENT_VIOLET_HOVER)))
+                                        .bg(rgb(accent::fill()))
+                                        .hover(|s| s.bg(rgb(accent::hover())))
                                         .cursor_pointer()
                                         .flex()
                                         .items_center()
                                         .gap_1()
                                         .text_xs()
                                         .font_weight(FontWeight::MEDIUM)
-                                        .text_color(rgb(0xffffff))
+                                        .text_color(rgb(accent::on_fill()))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.live_chat_jump = Some(ChatJump::Latest);
                                             cx.notify();
@@ -549,10 +550,10 @@ impl NosTubeApp {
                     .px_2()
                     .py_1p5()
                     .rounded_md()
-                    .bg(rgba(0x8b5cf624))
+                    .bg(rgba(accent::tint(0x24)))
                     .cursor_pointer()
                     .text_xs()
-                    .text_color(rgb(ACCENT_VIOLET_TEXT))
+                    .text_color(rgb(accent::text()))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.open_login_panel_for(Some(LoginReason::LiveChat), cx);
                     }))
@@ -596,12 +597,12 @@ impl NosTubeApp {
                             .px_3()
                             .py_1()
                             .rounded_md()
-                            .bg(rgb(ACCENT_VIOLET))
-                            .hover(|s| s.bg(rgb(ACCENT_VIOLET_HOVER)))
+                            .bg(rgb(accent::fill()))
+                            .hover(|s| s.bg(rgb(accent::hover())))
                             .cursor_pointer()
                             .text_xs()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(TEXT_PRIMARY))
+                            .text_color(rgb(accent::on_fill()))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.submit_live_chat(cx);
                             }))

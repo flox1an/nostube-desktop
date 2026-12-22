@@ -363,6 +363,10 @@ catalogue! { main:
         "Please enter a valid http:// or https:// URL.",
     ),
     "time.just_now" => ("gerade eben", "just now"),
+    "settings.appearance.accent_title" => ("Akzentfarbe", "Accent color"),
+    "settings.appearance.accent_desc" => ("Für Knöpfe, Schalter und Markierungen.", "For buttons, switches and highlights."),
+    "settings.appearance.accent_reset" => ("Zurücksetzen", "Reset"),
+    "settings.appearance.accent_invalid" => ("Bitte eine Farbe wie #8B5CF6 eingeben.", "Please enter a color like #8B5CF6."),
     "settings.appearance.lock_window_title" => (
         "Playergröße an Video koppeln",
         "Lock player size to video",

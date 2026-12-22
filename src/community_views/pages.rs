@@ -1,4 +1,5 @@
 use super::*;
+use crate::accent;
 
 impl NosTubeApp {
     pub(crate) fn open_notifications_view(&mut self, cx: &mut Context<Self>) {
@@ -22,13 +23,13 @@ impl NosTubeApp {
                     .bg(if item.read {
                         rgb(BG_ELEVATED)
                     } else {
-                        rgba(0x8b5cf622)
+                        rgba(accent::tint(0x22))
                     })
                     .border_1()
                     .border_color(if item.read {
                         rgb(BORDER_SUBTLE)
                     } else {
-                        rgb(BORDER_VIOLET)
+                        rgb(accent::border())
                     })
                     .cursor_pointer()
                     .flex()

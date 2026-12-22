@@ -1,5 +1,6 @@
 mod subtitles;
 
+use crate::accent;
 use crate::*;
 
 fn playback_session_active(
@@ -222,7 +223,7 @@ impl NosTubeApp {
                                     .h(px(4.0))
                                     .w(relative(progress_fraction))
                                     .rounded_full()
-                                    .bg(rgb(ACCENT_VIOLET)),
+                                    .bg(rgb(accent::fill())),
                             )
                             .children(chapter_marks.into_iter().map(|frac| {
                                 div()
@@ -497,12 +498,12 @@ impl NosTubeApp {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .bg(rgb(ACCENT_VIOLET))
-                                .hover(|s| s.bg(rgb(ACCENT_VIOLET_HOVER)))
+                                .bg(rgb(accent::fill()))
+                                .hover(|s| s.bg(rgb(accent::hover())))
                                 .cursor_pointer()
                                 .text_sm()
                                 .font_weight(FontWeight::BOLD)
-                                .text_color(rgb(0xffffff))
+                                .text_color(rgb(accent::on_fill()))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     if this.has_active_playback_session() {
                                         this.player.toggle_pause();
@@ -582,11 +583,11 @@ impl NosTubeApp {
                                     .px_2()
                                     .py_1()
                                     .rounded_full()
-                                    .bg(rgba(0x8b5cf624))
+                                    .bg(rgba(accent::tint(0x24)))
                                     .border_1()
-                                    .border_color(rgba(0x8b5cf64d))
+                                    .border_color(rgba(accent::tint(0x4d)))
                                     .text_xs()
-                                    .text_color(rgb(ACCENT_VIOLET_TEXT))
+                                    .text_color(rgb(accent::text()))
                                     .whitespace_nowrap()
                                     .child(label),
                             )
@@ -603,7 +604,7 @@ impl NosTubeApp {
                                 .text_xs()
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(if (state.speed - 1.0).abs() > 0.05 {
-                                    rgb(ACCENT_VIOLET_TEXT)
+                                    rgb(accent::text())
                                 } else {
                                     rgb(TEXT_PRIMARY)
                                 })

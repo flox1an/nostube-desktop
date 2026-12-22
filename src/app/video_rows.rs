@@ -1,6 +1,7 @@
 use super::cards::{
     CARD_TITLE_HEIGHT_PX, CARD_TITLE_LINE_HEIGHT_PX, CARD_TITLE_LINES, normalize_card_title,
 };
+use crate::accent;
 use crate::components::ThumbnailSize;
 use crate::*;
 
@@ -84,7 +85,7 @@ impl NosTubeApp {
                         .bottom(px(0.0))
                         .left(px(0.0))
                         .w(px(2.0))
-                        .bg(rgb(ACCENT_VIOLET)),
+                        .bg(rgb(accent::fill())),
                 )
             })
             .when_some(number_label, |el, num| {
@@ -99,7 +100,7 @@ impl NosTubeApp {
                             FontWeight::MEDIUM
                         })
                         .text_color(if is_current {
-                            rgb(ACCENT_VIOLET_TEXT)
+                            rgb(accent::text())
                         } else {
                             rgb(TEXT_MUTED)
                         })
@@ -151,11 +152,11 @@ impl NosTubeApp {
                                     .min_w_0()
                                     .text_xs()
                                     .text_color(if is_current {
-                                        rgb(ACCENT_VIOLET_TEXT)
+                                        rgb(accent::text())
                                     } else {
                                         rgb(TEXT_SECONDARY)
                                     })
-                                    .hover(|s| s.text_color(rgb(ACCENT_VIOLET_TEXT)))
+                                    .hover(|s| s.text_color(rgb(accent::text())))
                                     .truncate()
                                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                         cx.stop_propagation();
@@ -172,7 +173,7 @@ impl NosTubeApp {
                                     .min_w_0()
                                     .text_xs()
                                     .text_color(if is_current {
-                                        rgb(ACCENT_VIOLET_TEXT)
+                                        rgb(accent::text())
                                     } else {
                                         rgb(TEXT_SECONDARY)
                                     })
@@ -251,7 +252,7 @@ impl NosTubeApp {
             .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
             .border_1()
             .border_color(if is_current {
-                rgb(ACCENT_VIOLET)
+                rgb(accent::fill())
             } else {
                 rgb(BORDER_SUBTLE)
             })
@@ -315,11 +316,11 @@ impl NosTubeApp {
                                     .min_w_0()
                                     .text_xs()
                                     .text_color(if is_current {
-                                        rgb(ACCENT_VIOLET_TEXT)
+                                        rgb(accent::text())
                                     } else {
                                         rgb(TEXT_SECONDARY)
                                     })
-                                    .hover(|s| s.text_color(rgb(ACCENT_VIOLET_TEXT)))
+                                    .hover(|s| s.text_color(rgb(accent::text())))
                                     .truncate()
                                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                         cx.stop_propagation();

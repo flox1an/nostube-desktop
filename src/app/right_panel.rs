@@ -1,5 +1,6 @@
 //! The right panel (video info, comments, live chat) and its resize handle.
 
+use crate::accent;
 use crate::settings::DEFAULT_RIGHT_PANEL_WIDTH as DEFAULT_WIDTH;
 use crate::*;
 
@@ -53,8 +54,8 @@ impl NosTubeApp {
             .w(px(HANDLE_WIDTH))
             .cursor_col_resize()
             .occlude()
-            .when(dragging, |el| el.bg(rgb(ACCENT_VIOLET)))
-            .hover(|s| s.bg(rgb(ACCENT_VIOLET)))
+            .when(dragging, |el| el.bg(rgb(accent::fill())))
+            .hover(|s| s.bg(rgb(accent::fill())))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::accent;
 
 impl NosTubeApp {
     pub(crate) fn load_video_community_data(&mut self, video: &VideoItem, cx: &mut Context<Self>) {
@@ -173,21 +174,21 @@ impl NosTubeApp {
                                 if summary.user_reaction == Some(ReactionPolarity::Upvote)
                                     || reaction_in_flight
                                 {
-                                    rgba(0x8b5cf633)
+                                    rgba(accent::tint(0x33))
                                 } else {
                                     rgb(BG_BUTTON)
                                 },
                             )
                             .border_1()
                             .border_color(if reaction_in_flight {
-                                rgb(BORDER_VIOLET)
+                                rgb(accent::border())
                             } else {
                                 rgb(BORDER_SUBTLE)
                             })
                             .cursor_pointer()
                             .text_xs()
                             .text_color(if reaction_in_flight {
-                                rgb(ACCENT_VIOLET_TEXT)
+                                rgb(accent::text())
                             } else {
                                 rgb(TEXT_PRIMARY)
                             })
@@ -282,7 +283,7 @@ impl NosTubeApp {
                             .py_1()
                             .rounded_md()
                             .bg(if self.info_more_menu_open {
-                                rgba(0x8b5cf624)
+                                rgba(accent::tint(0x24))
                             } else {
                                 rgb(BG_BUTTON)
                             })
@@ -358,7 +359,7 @@ impl NosTubeApp {
                     div()
                         .text_xs()
                         .text_color(if reaction_in_flight {
-                            rgb(ACCENT_VIOLET_TEXT)
+                            rgb(accent::text())
                         } else {
                             rgb(0xfca5a5)
                         })
@@ -468,10 +469,10 @@ impl NosTubeApp {
                     .px_2()
                     .py_1()
                     .rounded_md()
-                    .bg(rgba(0x8b5cf61f))
+                    .bg(rgba(accent::tint(0x1f)))
                     .cursor_pointer()
                     .text_xs()
-                    .text_color(rgb(ACCENT_VIOLET_TEXT))
+                    .text_color(rgb(accent::text()))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.open_login_panel_for(Some(LoginReason::Comment), cx);
                     }))
@@ -493,7 +494,7 @@ impl NosTubeApp {
                                     .items_center()
                                     .justify_between()
                                     .text_xs()
-                                    .text_color(rgb(ACCENT_VIOLET_TEXT))
+                                    .text_color(rgb(accent::text()))
                                     .child(tf(lang, "comments.replying_to", &[&label]))
                                     .child(
                                         div()
@@ -533,11 +534,11 @@ impl NosTubeApp {
                             .px_2p5()
                             .py_1()
                             .rounded_md()
-                            .bg(rgb(ACCENT_VIOLET))
+                            .bg(rgb(accent::fill()))
                             .cursor_pointer()
                             .text_xs()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(TEXT_PRIMARY))
+                            .text_color(rgb(accent::on_fill()))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.submit_comment(cx);
                             }))
@@ -687,9 +688,9 @@ fn flatten_comments(
                 .when(is_highlighted, |el| {
                     el.px_2()
                         .rounded_md()
-                        .bg(rgba(0x8b5cf62e))
+                        .bg(rgba(accent::tint(0x2e)))
                         .border_1()
-                        .border_color(rgb(BORDER_VIOLET))
+                        .border_color(rgb(accent::border()))
                 })
                 .when(!is_highlighted, |el| {
                     el.border_t_1().border_color(rgb(BORDER_SUBTLE))
@@ -702,7 +703,7 @@ fn flatten_comments(
                         div()
                             .text_xs()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(ACCENT_VIOLET_TEXT))
+                            .text_color(rgb(accent::text()))
                             .child(tr(lang, "notif.jump_target_label")),
                     )
                 })

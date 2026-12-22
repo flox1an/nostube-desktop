@@ -1,3 +1,4 @@
+use crate::accent;
 use crate::*;
 
 impl NosTubeApp {
@@ -77,7 +78,7 @@ impl NosTubeApp {
                         .text_xs()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(TEXT_SECONDARY))
-                        .hover(|s| s.text_color(rgb(ACCENT_VIOLET_TEXT)))
+                        .hover(|s| s.text_color(rgb(accent::text())))
                         .whitespace_nowrap()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| {
                             cx.stop_propagation();
@@ -205,11 +206,11 @@ impl NosTubeApp {
                             .px_2()
                             .py_0p5()
                             .rounded_full()
-                            .bg(rgba(0x8b5cf628))
+                            .bg(rgba(accent::tint(0x28)))
                             .border_1()
-                            .border_color(rgba(0x8b5cf655))
+                            .border_color(rgba(accent::tint(0x55)))
                             .text_xs()
-                            .text_color(rgb(ACCENT_VIOLET_TEXT))
+                            .text_color(rgb(accent::text()))
                             .whitespace_nowrap()
                             .child(msg),
                     )
@@ -229,9 +230,9 @@ impl NosTubeApp {
                     let tip: SharedString = tr(lang, "delivery.queue_title").into();
                     let (bg, border, fg, label) = if in_flight > 0 {
                         (
-                            rgba(0x8b5cf62c),
-                            rgba(0x8b5cf666),
-                            rgb(ACCENT_VIOLET_TEXT),
+                            rgba(accent::tint(0x2c)),
+                            rgba(accent::tint(0x66)),
+                            rgb(accent::text()),
                             format!("{in_flight}"),
                         )
                     } else if problems > 0 {
@@ -276,7 +277,7 @@ impl NosTubeApp {
                                 div()
                                     .size(px(7.0))
                                     .rounded_full()
-                                    .bg(rgb(ACCENT_VIOLET_TEXT))
+                                    .bg(rgb(accent::text()))
                                     .into_any_element()
                             } else if problems > 0 {
                                 div()
@@ -325,14 +326,14 @@ impl NosTubeApp {
                             .px_2()
                             .py_1()
                             .rounded_md()
-                            .bg(rgba(0x8b5cf624))
-                            .hover(|s| s.bg(rgba(0x8b5cf636)))
+                            .bg(rgba(accent::tint(0x24)))
+                            .hover(|s| s.bg(rgba(accent::tint(0x36))))
                             .border_1()
-                            .border_color(rgba(0x8b5cf655))
+                            .border_color(rgba(accent::tint(0x55)))
                             .cursor_pointer()
                             .text_xs()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(ACCENT_VIOLET_TEXT))
+                            .text_color(rgb(accent::text()))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_account_panel(window, cx);
                             }))

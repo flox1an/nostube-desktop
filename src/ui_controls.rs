@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+use crate::accent;
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, FontWeight, MouseButton, Rgba, SharedString,
     Stateful, Window, div, prelude::*, px, relative, rgb, rgba,
@@ -20,10 +21,6 @@ pub const CARD_BORDER: u32 = 0xffffff14;
 pub const DIVIDER: u32 = 0xffffff0f;
 pub const CONTROL_TRACK_BG: u32 = 0x111118;
 pub const CONTROL_PILL_BG: u32 = 0x2a2a38;
-pub const ACCENT: u32 = 0x8b5cf6;
-pub const ACCENT_HOVER: u32 = 0x7c3aed;
-pub const ACCENT_SOFT: u32 = 0x8b5cf626;
-pub const ACCENT_TEXT: u32 = 0xc4b5fd;
 pub const TEXT_PRIMARY: u32 = 0xf4f4f8;
 pub const TEXT_SECONDARY: u32 = 0x9c9cb0;
 pub const TEXT_MUTED: u32 = 0x6c6c82;
@@ -44,7 +41,6 @@ const TOGGLE_OFF_TRACK_HOVER: u32 = 0xffffff24;
 const TOGGLE_OFF_BORDER: u32 = 0xffffff18;
 pub(crate) const ACTIVE_PILL_BORDER: u32 = 0xffffff1c;
 const BADGE_BG: u32 = 0xffffff0f;
-const BADGE_BG_ACTIVE: u32 = 0x8b5cf633;
 const SECONDARY_BTN_HOVER: u32 = 0x343446;
 const DANGER_BORDER: u32 = 0xef444438;
 const DANGER_SOFT_HOVER: u32 = 0xef444433;
@@ -211,7 +207,7 @@ pub fn toggle_switch(
         .h(px(16.0))
         .flex_shrink_0()
         .rounded_full()
-        .bg(rgb(0xffffff))
+        .bg(rgb(if checked { accent::on_fill() } else { 0xffffff }))
         .shadow_sm();
 
     let base = div()
@@ -229,8 +225,8 @@ pub fn toggle_switch(
     if checked {
         base.p(px(2.0))
             .justify_end()
-            .bg(rgb(ACCENT))
-            .hover(|s| s.bg(rgb(ACCENT_HOVER)))
+            .bg(rgb(accent::fill()))
+            .hover(|s| s.bg(rgb(accent::hover())))
             .child(knob)
             .into_any_element()
     } else {
@@ -335,10 +331,10 @@ pub fn action_button(
 
     let styled = match variant {
         ButtonVariant::Primary => base
-            .bg(rgb(ACCENT))
+            .bg(rgb(accent::fill()))
             .border_color(rgba(TOGGLE_OFF_BORDER))
-            .text_color(rgb(0xffffff))
-            .hover(|s| s.bg(rgb(ACCENT_HOVER))),
+            .text_color(rgb(accent::on_fill()))
+            .hover(|s| s.bg(rgb(accent::hover()))),
         ButtonVariant::Secondary => base
             .bg(rgb(CONTROL_PILL_BG))
             .border_color(rgba(CARD_BORDER))
@@ -361,7 +357,6 @@ pub fn action_button(
 
 const INPUT_BG: u32 = 0x0e0e15;
 const INPUT_BORDER: u32 = 0x23232f;
-const INPUT_SELECTION_BG: u32 = 0x8b5cf655;
 
 /// Half-period of the text caret blink, in milliseconds.
 pub const CARET_BLINK_MS: u128 = 265;
@@ -384,7 +379,7 @@ fn caret() -> Div {
         .mx(px(0.5))
         .rounded_xs()
         .bg(if caret_visible() {
-            rgb(ACCENT_TEXT)
+            rgb(accent::text())
         } else {
             rgba(TRANSPARENT)
         })
@@ -430,7 +425,7 @@ pub fn text_input(
                 caret().into_any_element()
             } else {
                 div()
-                    .bg(rgba(INPUT_SELECTION_BG))
+                    .bg(rgba(accent::tint(0x55)))
                     .rounded_xs()
                     .child(selected.to_owned())
                     .into_any_element()
@@ -460,7 +455,7 @@ pub fn text_input(
         .bg(rgb(INPUT_BG))
         .border_1()
         .border_color(if focused {
-            rgb(ACCENT)
+            rgb(accent::fill())
         } else {
             rgb(INPUT_BORDER)
         })
@@ -491,9 +486,9 @@ pub fn checkbox(
         .items_center()
         .justify_center()
         .when(checked, |el| {
-            el.bg(rgb(ACCENT))
-                .border_color(rgb(ACCENT))
-                .text_color(rgb(TEXT_PRIMARY))
+            el.bg(rgb(accent::fill()))
+                .border_color(rgb(accent::fill()))
+                .text_color(rgb(accent::on_fill()))
                 .child(crate::icons::icon(crate::icons::Icon::Check, 10.0))
         })
         .when(!checked, |el| {
@@ -551,7 +546,7 @@ pub fn sidebar_nav_item(
 
     if active {
         row = row
-            .bg(rgba(ACCENT_SOFT))
+            .bg(rgba(accent::tint(0x26)))
             .text_color(rgb(TEXT_PRIMARY))
             .font_weight(FontWeight::SEMIBOLD);
     } else {
@@ -566,7 +561,7 @@ pub fn sidebar_nav_item(
             div()
                 .flex_shrink_0()
                 .text_xs()
-                .text_color(rgb(if active { ACCENT_TEXT } else { TEXT_MUTED }))
+                .text_color(rgb(if active { accent::text() } else { TEXT_MUTED }))
                 .child(icon),
         )
         .child(
@@ -586,8 +581,12 @@ pub fn sidebar_nav_item(
                 .px(px(6.0))
                 .py(px(1.0))
                 .rounded_full()
-                .bg(rgba(if active { BADGE_BG_ACTIVE } else { BADGE_BG }))
-                .text_color(rgb(if active { ACCENT_TEXT } else { TEXT_SECONDARY }))
+                .bg(rgba(if active { accent::tint(0x33) } else { BADGE_BG }))
+                .text_color(rgb(if active {
+                    accent::text()
+                } else {
+                    TEXT_SECONDARY
+                }))
                 .child(badge_text),
         );
     }
@@ -610,7 +609,7 @@ pub fn storage_bar(primary_ratio: f32, secondary_ratio: f32) -> AnyElement {
         .overflow_hidden();
 
     if primary > 0.0 {
-        bar = bar.child(div().h_full().w(relative(primary)).bg(rgb(ACCENT)));
+        bar = bar.child(div().h_full().w(relative(primary)).bg(rgb(accent::fill())));
     }
     if secondary > 0.0 {
         bar = bar.child(div().h_full().w(relative(secondary)).bg(rgb(SECONDARY_BAR)));

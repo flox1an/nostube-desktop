@@ -1,3 +1,4 @@
+use crate::accent;
 use crate::*;
 
 /// Menu label of a `(url, language tag)` track: the language name, else the tag as given.
@@ -78,14 +79,14 @@ impl NosTubeApp {
                         .py_1()
                         .rounded_md()
                         .bg(if sub_active || menu_open {
-                            rgba(0x8b5cf628)
+                            rgba(accent::tint(0x28))
                         } else {
                             rgb(BG_BUTTON)
                         })
                         .hover(|s| s.bg(rgb(BG_BUTTON_HOVER)))
                         .border_1()
                         .border_color(if sub_active || menu_open {
-                            rgba(0x8b5cf666)
+                            rgba(accent::tint(0x66))
                         } else {
                             rgb(BORDER_SUBTLE)
                         })
@@ -93,7 +94,7 @@ impl NosTubeApp {
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(if sub_active || menu_open {
-                            rgb(ACCENT_VIOLET_TEXT)
+                            rgb(accent::text())
                         } else {
                             rgb(TEXT_SECONDARY)
                         })

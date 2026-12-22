@@ -1,4 +1,5 @@
 use super::card_nav::Cards;
+use crate::accent;
 use crate::*;
 
 impl NosTubeApp {
@@ -80,14 +81,14 @@ impl NosTubeApp {
                                 .py_1()
                                 .rounded_md()
                                 .bg(if filter_active {
-                                    rgba(0x8b5cf624)
+                                    rgba(accent::tint(0x24))
                                 } else {
                                     rgb(BG_BUTTON)
                                 })
                                 .hover(|s| s.bg(rgb(BG_BUTTON_HOVER)))
                                 .border_1()
                                 .border_color(if filter_active {
-                                    rgb(BORDER_VIOLET)
+                                    rgb(accent::border())
                                 } else {
                                     rgb(BORDER_SUBTLE)
                                 })
@@ -95,7 +96,7 @@ impl NosTubeApp {
                                 .text_xs()
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(if filter_active {
-                                    rgb(ACCENT_VIOLET_TEXT)
+                                    rgb(accent::text())
                                 } else {
                                     rgb(TEXT_SECONDARY)
                                 })
@@ -213,7 +214,7 @@ impl NosTubeApp {
                                                     .id("home-subs-see-all")
                                                     .cursor_pointer()
                                                     .text_xs()
-                                                    .text_color(rgb(ACCENT_VIOLET_TEXT))
+                                                    .text_color(rgb(accent::text()))
                                                     .on_click(cx.listener(|this, _, _, cx| {
                                                         this.push_nav_snapshot();
                                                         this.open_subscriptions_view(cx);
@@ -322,7 +323,7 @@ impl NosTubeApp {
                                                     .id("home-live-see-all")
                                                     .cursor_pointer()
                                                     .text_xs()
-                                                    .text_color(rgb(ACCENT_VIOLET_TEXT))
+                                                    .text_color(rgb(accent::text()))
                                                     .on_click(cx.listener(|this, _, _, cx| {
                                                         this.push_nav_snapshot();
                                                         this.open_live_view(cx);
@@ -417,12 +418,12 @@ impl NosTubeApp {
                             .px_4()
                             .py_2()
                             .rounded_md()
-                            .bg(rgb(ACCENT_VIOLET))
-                            .hover(|s| s.bg(rgb(ACCENT_VIOLET_HOVER)))
+                            .bg(rgb(accent::fill()))
+                            .hover(|s| s.bg(rgb(accent::hover())))
                             .cursor_pointer()
                             .text_xs()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(0xffffff))
+                            .text_color(rgb(accent::on_fill()))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.reload_current_list(cx);
                             }))

@@ -1,4 +1,5 @@
 use super::card_nav::Cards;
+use crate::accent;
 use crate::components::ThumbnailSize;
 use crate::watch_history::WatchEntry;
 use crate::*;
@@ -241,7 +242,7 @@ impl NosTubeApp {
                                 .id("home-history-see-all")
                                 .cursor_pointer()
                                 .text_xs()
-                                .text_color(rgb(ACCENT_VIOLET_TEXT))
+                                .text_color(rgb(accent::text()))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.push_nav_snapshot();
                                     this.open_history_view(cx);

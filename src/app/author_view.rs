@@ -1,4 +1,5 @@
 use super::card_nav::Cards;
+use crate::accent;
 use crate::community_views::playlists::{PlaylistCard, playlist_card};
 use crate::components::ThumbnailSize;
 use crate::*;
@@ -130,7 +131,7 @@ impl NosTubeApp {
                     .cursor_pointer()
                     .border_b_2()
                     .border_color(if is_active {
-                        rgb(ACCENT_VIOLET)
+                        rgb(accent::fill())
                     } else {
                         rgba(0x00000000)
                     })
@@ -247,7 +248,7 @@ impl NosTubeApp {
                                 .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
                                 .border_1()
                                 .border_color(if is_current {
-                                    rgb(ACCENT_VIOLET)
+                                    rgb(accent::fill())
                                 } else {
                                     rgb(BORDER_SUBTLE)
                                 })
@@ -393,7 +394,7 @@ impl NosTubeApp {
                                                     el.child(
                                                         div()
                                                             .text_xs()
-                                                            .text_color(rgb(ACCENT_VIOLET_TEXT))
+                                                            .text_color(rgb(accent::text()))
                                                             .child(addr),
                                                     )
                                                 })

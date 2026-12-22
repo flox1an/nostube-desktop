@@ -1,10 +1,11 @@
+use crate::accent;
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, MouseButton,
     MouseDownEvent, ParentElement, StatefulInteractiveElement, Styled, Window, anchored, deferred,
     div, prelude::FluentBuilder, px, rgb, rgba,
 };
 
-use crate::{ACCENT_VIOLET_TEXT, BG_BUTTON_HOVER, BG_ELEVATED, BORDER_SUBTLE, TEXT_PRIMARY, icons};
+use crate::{BG_BUTTON_HOVER, BG_ELEVATED, BORDER_SUBTLE, TEXT_PRIMARY, icons};
 
 const MIN_MENU_WIDTH_FLOOR: f32 = 120.0;
 
@@ -25,8 +26,8 @@ pub(crate) struct MenuItemColors {
 pub(crate) fn menu_item_colors(selected: bool) -> MenuItemColors {
     if selected {
         MenuItemColors {
-            bg_rgba: 0x8b5cf624,
-            fg_rgb: ACCENT_VIOLET_TEXT,
+            bg_rgba: accent::tint(0x24),
+            fg_rgb: accent::text(),
         }
     } else {
         MenuItemColors {
@@ -125,7 +126,7 @@ mod tests {
         let selected = menu_item_colors(true);
         let default = menu_item_colors(false);
         assert_ne!(selected.bg_rgba, default.bg_rgba);
-        assert_eq!(selected.fg_rgb, ACCENT_VIOLET_TEXT);
+        assert_eq!(selected.fg_rgb, accent::text());
         assert_eq!(default.fg_rgb, TEXT_PRIMARY);
         assert_eq!(default.bg_rgba, 0x00000000);
     }

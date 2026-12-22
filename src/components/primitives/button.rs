@@ -1,11 +1,10 @@
+use crate::accent;
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, InteractiveElement, IntoElement,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, px, rgb,
 };
 
-use crate::{
-    ACCENT_VIOLET, ACCENT_VIOLET_HOVER, BG_BUTTON, BG_BUTTON_HOVER, BORDER_SUBTLE, TEXT_PRIMARY,
-};
+use crate::{BG_BUTTON, BG_BUTTON_HOVER, BORDER_SUBTLE, TEXT_PRIMARY};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ButtonVariant {
@@ -30,10 +29,10 @@ pub(crate) struct ButtonColors {
 pub(crate) fn button_colors(variant: ButtonVariant) -> ButtonColors {
     match variant {
         ButtonVariant::Primary => ButtonColors {
-            bg: ACCENT_VIOLET,
-            hover_bg: ACCENT_VIOLET_HOVER,
-            border: ACCENT_VIOLET,
-            fg: TEXT_PRIMARY,
+            bg: accent::fill(),
+            hover_bg: accent::hover(),
+            border: accent::fill(),
+            fg: accent::on_fill(),
         },
         ButtonVariant::Secondary => ButtonColors {
             bg: BG_BUTTON,
@@ -90,8 +89,8 @@ mod tests {
     fn button_colors_distinguish_primary_and_secondary() {
         let primary = button_colors(ButtonVariant::Primary);
         let secondary = button_colors(ButtonVariant::Secondary);
-        assert_eq!(primary.bg, ACCENT_VIOLET);
-        assert_eq!(primary.hover_bg, ACCENT_VIOLET_HOVER);
+        assert_eq!(primary.bg, accent::fill());
+        assert_eq!(primary.hover_bg, accent::hover());
         assert_eq!(secondary.bg, BG_BUTTON);
         assert_eq!(secondary.hover_bg, BG_BUTTON_HOVER);
         assert_ne!(primary.border, secondary.border);

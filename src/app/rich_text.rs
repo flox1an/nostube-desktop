@@ -1,3 +1,4 @@
+use crate::accent;
 use std::ops::Range;
 
 use gpui::{ElementId, HighlightStyle, InteractiveText, StyledText};
@@ -496,22 +497,22 @@ impl NosTubeApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ts_style = HighlightStyle {
-            color: Some(rgb(ACCENT_VIOLET_TEXT).into()),
+            color: Some(rgb(accent::text()).into()),
             font_weight: Some(FontWeight::MEDIUM),
-            background_color: Some(rgba(0x8b5cf622).into()),
+            background_color: Some(rgba(accent::tint(0x22)).into()),
             ..Default::default()
         };
         let mention_style = HighlightStyle {
-            color: Some(rgb(ACCENT_VIOLET_TEXT).into()),
+            color: Some(rgb(accent::text()).into()),
             font_weight: Some(FontWeight::SEMIBOLD),
             ..Default::default()
         };
         let link_style = HighlightStyle {
-            color: Some(rgb(ACCENT_VIOLET_TEXT).into()),
+            color: Some(rgb(accent::text()).into()),
             font_weight: Some(FontWeight::MEDIUM),
             underline: Some(gpui::UnderlineStyle {
                 thickness: px(1.0),
-                color: Some(rgb(ACCENT_VIOLET_TEXT).into()),
+                color: Some(rgb(accent::text()).into()),
                 wavy: false,
             }),
             ..Default::default()

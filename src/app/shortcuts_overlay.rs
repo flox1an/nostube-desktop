@@ -1,5 +1,6 @@
 //! Overview of all keyboard shortcuts, opened with `?`.
 
+use crate::accent;
 use crate::i18n::shortcuts::tr;
 use crate::*;
 
@@ -120,7 +121,7 @@ impl NosTubeApp {
                     div()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(ACCENT_VIOLET_TEXT))
+                        .text_color(rgb(accent::text()))
                         .child(tr(lang, title)),
                 )
                 .children(shortcuts.iter().map(|(keys, text)| {

@@ -1,4 +1,5 @@
 use super::info_tabs::render_info_title;
+use crate::accent;
 use crate::*;
 
 impl NosTubeApp {
@@ -122,13 +123,13 @@ impl NosTubeApp {
                         .px_2()
                         .py_0p5()
                         .rounded_full()
-                        .bg(rgba(0x8b5cf61f))
-                        .hover(|s| s.bg(rgba(0x8b5cf636)))
+                        .bg(rgba(accent::tint(0x1f)))
+                        .hover(|s| s.bg(rgba(accent::tint(0x36))))
                         .border_1()
-                        .border_color(rgb(BORDER_VIOLET))
+                        .border_color(rgb(accent::border()))
                         .cursor_pointer()
                         .text_xs()
-                        .text_color(rgb(ACCENT_VIOLET_TEXT))
+                        .text_color(rgb(accent::text()))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.open_tag(tag_for_click.clone(), cx);
@@ -174,20 +175,20 @@ impl NosTubeApp {
                         .py_2()
                         .rounded_md()
                         .bg(if is_active {
-                            rgba(0x8b5cf622)
+                            rgba(accent::tint(0x22))
                         } else {
                             rgb(BG_CARD)
                         })
                         .hover(|s| {
                             if is_active {
-                                s.bg(rgba(0x8b5cf630))
+                                s.bg(rgba(accent::tint(0x30)))
                             } else {
                                 s.bg(rgb(BG_CARD_HOVER))
                             }
                         })
                         .border_1()
                         .border_color(if is_active {
-                            rgb(ACCENT_VIOLET)
+                            rgb(accent::fill())
                         } else {
                             rgb(BORDER_SUBTLE)
                         })
@@ -234,13 +235,13 @@ impl NosTubeApp {
                                 .px_1()
                                 .rounded_sm()
                                 .bg(if is_active {
-                                    rgba(0x8b5cf644)
+                                    rgba(accent::tint(0x44))
                                 } else {
                                     rgba(0xffffff10)
                                 })
                                 .text_xs()
                                 .text_color(if is_active {
-                                    rgb(ACCENT_VIOLET_TEXT)
+                                    rgb(accent::text())
                                 } else {
                                     rgb(TEXT_MUTED)
                                 })
@@ -296,10 +297,10 @@ impl NosTubeApp {
                                     .px_2()
                                     .py_1()
                                     .rounded_md()
-                                    .bg(rgba(0x8b5cf624))
+                                    .bg(rgba(accent::tint(0x24)))
                                     .text_xs()
                                     .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(ACCENT_VIOLET_TEXT))
+                                    .text_color(rgb(accent::text()))
                                     .child(tr(lang, "info.profile_link")),
                             ),
                     )
@@ -414,7 +415,7 @@ impl NosTubeApp {
                                                     .id("info-desc-toggle")
                                                     .cursor_pointer()
                                                     .text_xs()
-                                                    .text_color(rgb(ACCENT_VIOLET_TEXT))
+                                                    .text_color(rgb(accent::text()))
                                                     .on_click(cx.listener(|this, _, _, cx| {
                                                         this.description_expanded =
                                                             !this.description_expanded;
@@ -446,7 +447,7 @@ impl NosTubeApp {
                                             .py_1p5()
                                             .rounded_md()
                                             .bg(if is_active {
-                                                rgba(0x8b5cf624)
+                                                rgba(accent::tint(0x24))
                                             } else {
                                                 rgba(0x00000000)
                                             })
@@ -465,10 +466,10 @@ impl NosTubeApp {
                                                     .px_1p5()
                                                     .py_0p5()
                                                     .rounded_sm()
-                                                    .bg(rgba(0x8b5cf622))
+                                                    .bg(rgba(accent::tint(0x22)))
                                                     .text_xs()
                                                     .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(rgb(ACCENT_VIOLET_TEXT))
+                                                    .text_color(rgb(accent::text()))
                                                     .child(format_time(secs as f64)),
                                             )
                                             .child(

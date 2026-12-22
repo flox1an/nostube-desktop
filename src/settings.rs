@@ -116,6 +116,8 @@ pub struct AppSettings {
     pub lock_player_size_to_video: bool,
     /// Wanted width of the right panel in px; drawn narrower if the window is too small.
     pub right_panel_width: f32,
+    /// Chosen accent colour as `#RRGGBB`, `None` for the original one.
+    pub accent_color: Option<String>,
     pub chat: ChatAppearance,
     pub preset_pubkey: Option<String>,
     pub daily_grouping: bool,
@@ -148,6 +150,7 @@ impl Default for AppSettings {
             image_proxy_url: crate::nostr_feed::IMGPROXY_BASE_URL.to_string(),
             lock_player_size_to_video: false,
             right_panel_width: DEFAULT_RIGHT_PANEL_WIDTH,
+            accent_color: None,
             chat: ChatAppearance::default(),
             preset_pubkey: None,
             daily_grouping: true,
@@ -195,6 +198,18 @@ impl AppSettings {
             enabled: true,
         })
         .collect()
+    }
+
+    /// The accent colour to use; an unreadable one counts as the original.
+    pub fn accent(&self) -> u32 {
+        self.accent_color
+            .as_deref()
+            .and_then(crate::accent::parse_hex)
+            .unwrap_or(crate::accent::DEFAULT)
+    }
+
+    pub fn set_accent(&mut self, color: u32) {
+        self.accent_color = (color != crate::accent::DEFAULT).then(|| crate::accent::to_hex(color));
     }
 
     pub fn config_path() -> PathBuf {
@@ -295,6 +310,19 @@ mod tests {
         assert!(s.cache_thumbnails);
         assert!(s.cache_videos);
         assert_eq!(s.max_cache_size_mb, 2048);
+    }
+
+    #[test]
+    fn accent_color_falls_back_to_the_original() {
+        let mut settings = AppSettings::default();
+        assert_eq!(settings.accent(), crate::accent::DEFAULT);
+        settings.set_accent(0x00ff0a);
+        assert_eq!(settings.accent_color.as_deref(), Some("#00FF0A"));
+        assert_eq!(settings.accent(), 0x00ff0a);
+        settings.set_accent(crate::accent::DEFAULT);
+        assert_eq!(settings.accent_color, None);
+        settings.accent_color = Some("purple".into());
+        assert_eq!(settings.accent(), crate::accent::DEFAULT);
     }
 
     #[test]
@@ -465,6 +493,7 @@ mod tests {
             image_proxy_url: "https://img.example.test".to_string(),
             lock_player_size_to_video: true,
             right_panel_width: 412.5,
+            accent_color: Some("#00FF0A".into()),
             chat: ChatAppearance {
                 font_size: 18,
                 avatars: false,
@@ -515,6 +544,7 @@ mod tests {
         assert_eq!(decoded.search_mode, original.search_mode);
         assert_eq!(decoded.use_image_proxy, original.use_image_proxy);
         assert_eq!(decoded.check_updates, original.check_updates);
+        assert_eq!(decoded.accent_color, original.accent_color);
         assert_eq!(
             decoded.lock_player_size_to_video,
             original.lock_player_size_to_video

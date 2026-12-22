@@ -1,4 +1,5 @@
 use super::*;
+use crate::accent;
 
 impl NosTubeApp {
     pub(crate) fn open_subscriptions_view(&mut self, cx: &mut Context<Self>) {
@@ -218,11 +219,11 @@ impl NosTubeApp {
                         .px_3()
                         .py_1p5()
                         .rounded_md()
-                        .bg(rgb(ACCENT_VIOLET))
+                        .bg(rgb(accent::fill()))
                         .cursor_pointer()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(TEXT_PRIMARY))
+                        .text_color(rgb(accent::on_fill()))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.open_login_panel_for(Some(LoginReason::Subscriptions), cx);
                         }))
