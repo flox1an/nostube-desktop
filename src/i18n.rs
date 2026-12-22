@@ -662,6 +662,8 @@ catalogue! { main:
     "settings.playback.related_auto_desc" => ("Startet am Ende automatisch die nächste Empfehlung aus „Als Nächstes“.", "Automatically starts the next recommendation from “Up Next” when playback ends."),
     "settings.playback.start_volume" => ("Start-Lautstärke", "Start volume"),
     "settings.playback.start_volume_desc" => ("Gilt sofort und bei jedem Start.", "Applies right away and at every start."),
+    "settings.playback.audio_offset" => ("Tonversatz", "Audio offset"),
+    "settings.playback.audio_offset_desc" => ("+ spielt den Ton später, − früher. AirPlay am Mac wird automatisch ausgeglichen.", "+ plays the sound later, − earlier. AirPlay on the Mac is corrected automatically."),
     "settings.playback.system_status" => ("SYSTEM & STATUS", "SYSTEM & STATUS"),
     "settings.playback.hardware_decoding" => (
         "Hardware-Dekodierung",

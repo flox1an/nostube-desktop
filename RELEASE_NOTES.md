@@ -3,6 +3,7 @@
 - **Accent color**: pick any color under Settings → Appearance. Matching shades are created automatically, and one click brings the original back.
 - **Update notice**: nostube asks GitHub once a day for a new version and shows what is new. Nothing is installed automatically, and you can turn it off in the settings.
 - **French** as the eighth language.
+- **Audio offset**: if picture and sound do not match on your speakers, shift the sound under Settings → Playback.
 - **Playlist badge**: click it in the player to open the playlist in the side panel.
 
 ## Improved
@@ -14,6 +15,7 @@
 
 ## Fixed
 
+- **AirPlay on the Mac**: the picture now waits for the speaker, which plays about two seconds late. Therefore the first two seconds after starting or seeking are silent.
 - **Comments and live chat**: the cursor sits in the right place in long messages, and the text box no longer keeps the focus after sending.
 - **Refused by a relay**: such a like or comment is no longer shown as delivered.
 - **Retry** now finishes the job: your comment or chat message appears and the text box is emptied.

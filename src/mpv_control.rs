@@ -44,6 +44,12 @@ struct ControlContext {
     loaded_sub_sids: HashMap<usize, i64>,
     file_loaded: bool,
     switching_file: bool,
+    /// Wanted by the user, in seconds; positive plays the sound later.
+    audio_offset: f64,
+    /// Delay of the output that mpv does not know about, see `audio_latency`.
+    output_latency: f64,
+    /// Last value set by `sync_audio_delay`.
+    audio_delay: f64,
     /// Last value reported by `log_decoder`.
     decoder: String,
 }
@@ -56,7 +62,30 @@ pub(super) fn sanitize_start_secs(start_secs: f64) -> Option<f64> {
     }
 }
 
+/// mpv's `audio-delay`: negative values hold back the picture. mpv counts it in time of the
+/// video, so at double speed the same real delay takes twice the value.
+fn audio_delay(user_offset: f64, output_latency: f64, speed: f64) -> f64 {
+    (user_offset - output_latency) * speed
+}
+
 impl ControlContext {
+    fn refresh_output_latency(&mut self) {
+        let latency = crate::audio_latency::unreported_secs();
+        if latency != self.output_latency {
+            eprintln!("[mpv] extra delay of the audio output: {latency:.2} s");
+            self.output_latency = latency;
+            self.sync_audio_delay();
+        }
+    }
+
+    fn sync_audio_delay(&mut self) {
+        let speed = lock_unpoisoned(&self.state).speed;
+        let delay = audio_delay(self.audio_offset, self.output_latency, speed);
+        if delay != self.audio_delay && set_double_property(self.mpv, c"audio-delay", delay) >= 0 {
+            self.audio_delay = delay;
+        }
+    }
+
     fn load_current_fallback(&mut self, status_prefix: Option<&str>) {
         let Some(url) = self.fallback_urls.get(self.fallback_index).cloned() else {
             return;
@@ -240,6 +269,11 @@ impl ControlContext {
                 let clamped = speed.clamp(0.25, 4.0);
                 let _ = set_double_property(self.mpv, c"speed", clamped);
                 lock_unpoisoned(&self.state).speed = clamped;
+                self.sync_audio_delay();
+            }
+            PlayerCommand::SetAudioOffset(secs) => {
+                self.audio_offset = secs;
+                self.sync_audio_delay();
             }
             PlayerCommand::ToggleMute => {
                 let _ = run_command(self.mpv, &["cycle", "mute"]);
@@ -593,11 +627,19 @@ pub(super) fn control_loop(
         loaded_sub_sids: HashMap::new(),
         file_loaded: false,
         switching_file: false,
+        audio_offset: 0.0,
+        output_latency: 0.0,
+        audio_delay: 0.0,
         decoder: String::new(),
     };
 
     let poll_interval = Duration::from_millis(100);
     let mut last_poll = Instant::now() - poll_interval;
+
+    // The user may switch to an AirPlay speaker at any time.
+    let latency_interval = Duration::from_secs(1);
+    ctx.refresh_output_latency();
+    let mut last_latency_check = Instant::now();
 
     while !shutdown.load(Ordering::Acquire) {
         // 1. Drain pending player commands.
@@ -643,5 +685,23 @@ pub(super) fn control_loop(
             ctx.poll_properties();
             last_poll = Instant::now();
         }
+        if last_latency_check.elapsed() >= latency_interval {
+            ctx.refresh_output_latency();
+            last_latency_check = Instant::now();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn late_sound_holds_back_the_picture() {
+        assert_eq!(audio_delay(0.0, 0.0, 2.0), 0.0);
+        assert_eq!(audio_delay(0.0, 2.0, 1.0), -2.0);
+        assert_eq!(audio_delay(0.0, 2.0, 2.0), -4.0);
+        assert_eq!(audio_delay(0.25, 2.0, 1.0), -1.75);
+        assert_eq!(audio_delay(0.25, 0.0, 0.5), 0.125);
     }
 }

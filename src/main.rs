@@ -1,5 +1,6 @@
 mod accent;
 mod app;
+mod audio_latency;
 mod blossom;
 mod community;
 #[cfg(test)]
@@ -729,6 +730,7 @@ fn create_player(settings: &AppSettings, window: Option<&Window>) -> MpvPlayer {
     match MpvPlayer::new(gpu_video::create(window)) {
         Ok(player) => {
             player.set_volume(settings.default_volume);
+            player.set_audio_offset(settings.audio_offset_secs());
             player
         }
         Err(err) => {

@@ -9,6 +9,7 @@ pub const DEFAULT_RIGHT_PANEL_WIDTH: f32 = 310.0;
 const DEFAULT_MAX_CACHE_SIZE_MB: u64 = 2048;
 pub const MIN_CACHE_SIZE_MB: u64 = 128;
 pub const MAX_CACHE_SIZE_MB: u64 = 102_400;
+pub const MAX_AUDIO_OFFSET_MS: i32 = 3000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum NsfwFilter {
@@ -124,6 +125,8 @@ pub struct AppSettings {
     pub auto_advance_playlists: bool,
     pub auto_advance_related: bool,
     pub default_volume: f64,
+    /// Plays the sound later (positive) or earlier (negative) than the picture.
+    pub audio_offset_ms: i32,
     pub cache_thumbnails: bool,
     pub cache_videos: bool,
     pub max_cache_size_mb: u64,
@@ -157,6 +160,7 @@ impl Default for AppSettings {
             auto_advance_playlists: true,
             auto_advance_related: true,
             default_volume: DEFAULT_VOLUME,
+            audio_offset_ms: 0,
             cache_thumbnails: true,
             cache_videos: true,
             max_cache_size_mb: DEFAULT_MAX_CACHE_SIZE_MB,
@@ -232,6 +236,9 @@ impl AppSettings {
         settings.max_cache_size_mb = settings
             .max_cache_size_mb
             .clamp(MIN_CACHE_SIZE_MB, MAX_CACHE_SIZE_MB);
+        settings.audio_offset_ms = settings
+            .audio_offset_ms
+            .clamp(-MAX_AUDIO_OFFSET_MS, MAX_AUDIO_OFFSET_MS);
         settings.chat.sanitize();
         settings
     }
@@ -262,6 +269,10 @@ impl AppSettings {
         self.max_cache_size_mb
             .clamp(MIN_CACHE_SIZE_MB, MAX_CACHE_SIZE_MB)
             .saturating_mul(1024 * 1024)
+    }
+
+    pub fn audio_offset_secs(&self) -> f64 {
+        f64::from(self.audio_offset_ms) / 1000.0
     }
 
     pub fn active_blossom_servers(&self) -> Vec<String> {
@@ -523,6 +534,7 @@ mod tests {
             auto_advance_playlists: false,
             auto_advance_related: false,
             default_volume: 42.5,
+            audio_offset_ms: -150,
             cache_thumbnails: false,
             cache_videos: false,
             max_cache_size_mb: 4096,
@@ -559,6 +571,8 @@ mod tests {
         );
         assert_eq!(decoded.auto_advance_related, original.auto_advance_related);
         assert_eq!(decoded.default_volume, original.default_volume);
+        assert_eq!(decoded.audio_offset_ms, original.audio_offset_ms);
+        assert_eq!(decoded.audio_offset_secs(), -0.15);
         assert_eq!(decoded.cache_thumbnails, original.cache_thumbnails);
         assert_eq!(decoded.cache_videos, original.cache_videos);
         assert_eq!(decoded.max_cache_size_mb, original.max_cache_size_mb);
@@ -605,6 +619,7 @@ mod tests {
         assert!(legacy.auto_advance_playlists);
         assert!(legacy.auto_advance_related);
         assert_eq!(legacy.default_volume, 55.0);
+        assert_eq!(legacy.audio_offset_ms, 0);
         assert!(legacy.cache_thumbnails);
         assert!(!legacy.use_image_proxy);
         assert!(legacy.check_updates);

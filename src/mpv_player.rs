@@ -106,6 +106,8 @@ enum PlayerCommand {
     SeekLiveEdge,
     SetVolume(f64),
     SetSpeed(f64),
+    /// Seconds by which the sound plays later than the picture, as set by the user.
+    SetAudioOffset(f64),
     ToggleMute,
     ToggleSubtitles,
     SelectSubtitle(Option<usize>),
@@ -565,6 +567,10 @@ impl MpvPlayer {
 
     pub fn set_speed(&self, speed: f64) {
         self.send_cmd(PlayerCommand::SetSpeed(speed));
+    }
+
+    pub fn set_audio_offset(&self, secs: f64) {
+        self.send_cmd(PlayerCommand::SetAudioOffset(secs));
     }
 
     pub fn toggle_mute(&self) {

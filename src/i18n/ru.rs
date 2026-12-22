@@ -302,6 +302,8 @@ translations! {
         "settings.playback.related_auto_desc" => "По окончании автоматически включает следующую рекомендацию из раздела «Далее».",
         "settings.playback.start_volume" => "Начальная громкость",
         "settings.playback.start_volume_desc" => "Действует сразу и при каждом запуске.",
+        "settings.playback.audio_offset" => "Сдвиг звука",
+        "settings.playback.audio_offset_desc" => "+ — звук позже, − — раньше. AirPlay на Mac учитывается автоматически.",
         "settings.playback.system_status" => "СИСТЕМА И СОСТОЯНИЕ",
         "settings.playback.hardware_decoding" => "Аппаратное декодирование",
         "settings.playback.videotoolbox" => "VideoToolbox · auto-copy",

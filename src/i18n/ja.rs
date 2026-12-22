@@ -302,6 +302,8 @@ translations! {
         "settings.playback.related_auto_desc" => "再生が終わると、「次の動画」のおすすめを自動的に再生します。",
         "settings.playback.start_volume" => "起動時の音量",
         "settings.playback.start_volume_desc" => "すぐに、また起動のたびに適用されます。",
+        "settings.playback.audio_offset" => "音声のずれ",
+        "settings.playback.audio_offset_desc" => "+で音声を遅く、−で早くします。MacのAirPlayは自動で補正されます。",
         "settings.playback.system_status" => "システムとステータス",
         "settings.playback.hardware_decoding" => "ハードウェアデコード",
         "settings.playback.videotoolbox" => "VideoToolbox · auto-copy",

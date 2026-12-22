@@ -302,6 +302,8 @@ translations! {
         "settings.playback.related_auto_desc" => "Al terminar, inicia automáticamente la siguiente recomendación de «A continuación».",
         "settings.playback.start_volume" => "Volumen inicial",
         "settings.playback.start_volume_desc" => "Se aplica ahora y en cada inicio.",
+        "settings.playback.audio_offset" => "Desfase del sonido",
+        "settings.playback.audio_offset_desc" => "+ retrasa el sonido, − lo adelanta. AirPlay en el Mac se compensa solo.",
         "settings.playback.system_status" => "SISTEMA Y ESTADO",
         "settings.playback.hardware_decoding" => "Decodificación por hardware",
         "settings.playback.videotoolbox" => "VideoToolbox · auto-copy",
