@@ -153,7 +153,7 @@ catalogue! { main:
     "update.later" => ("Später", "Later"),
     "update.download" => ("Herunterladen", "Download"),
     "settings.general.updates" => ("Nach Updates suchen", "Check for updates"),
-    "settings.general.updates_desc" => ("Installiert ist Version {}. Fragt einmal am Tag bei GitHub nach einer neuen Version. Installiert wird nichts automatisch.", "You have version {}. Asks GitHub once a day for a new version. Nothing is installed automatically."),
+    "settings.general.updates_desc" => ("Installiert: {}. Fragt einmal am Tag bei GitHub nach, installiert aber nichts von selbst.", "Installed: {}. Asks GitHub once a day, but installs nothing by itself."),
     "profile.unknown" => ("Unbekannt", "Unknown"),
     "live.untitled" => ("Livestream", "Live stream"),
     "shorts.loading" => ("Shorts werden geladen…", "Loading Shorts…"),
@@ -168,12 +168,12 @@ catalogue! { main:
     ),
     "relay.cached" => ("Lokaler Bestand","Local results"),
     "relay.title" => ("Lokales Nostr-Relay","Local Nostr relay"),
-    "relay.description" => ("Die Sitzungs-URL erlaubt lokalen Apps Lese- und Schreibzugriff auf öffentliche Events. Nur mit vertrauten Apps teilen. Kein automatischer Versand.","The session URL grants local apps read and write access to public events. Share only with trusted apps. No automatic publishing."),
+    "relay.description" => ("Über die URL können lokale Apps öffentliche Events lesen und schreiben. Teile sie nur mit Apps, denen du vertraust. Nichts wird automatisch veröffentlicht. Die URL gilt bis zum Beenden.", "With this URL, local apps can read and write public events. Share it only with apps you trust. Nothing is published automatically. The URL is valid until you quit."),
     "relay.copy" => ("Relay-URL kopieren","Copy relay URL"),
     "relay.copied" => ("Lokale Relay-URL kopiert","Local relay URL copied"),
     "relay.unavailable" => ("Lokales Relay nicht verfügbar","Local relay unavailable"),
     "relay.archive" => ("Eigene Videos sichern","Archive my videos"),
-    "relay.archive_desc" => ("Exportiert lokal bekannte Video-Events und vorhandene Mediendateien in einen neuen Ordner. Fehlende Videos werden im Manifest markiert.","Exports known local video events and available media into a new folder. Missing videos are marked in the manifest."),
+    "relay.archive_desc" => ("Kopiert bekannte Videos samt vorhandenen Dateien in einen neuen Ordner. Was fehlt, steht im Manifest.", "Copies known videos and their available files into a new folder. The manifest lists what is missing."),
     "relay.export" => ("Exportieren","Export"),
     "relay.exporting" => ("Archiv wird erstellt…","Creating archive…"),
     "relay.exported" => ("Archiv erstellt. Videodateien für {} von {} Events vorhanden.","Archive created. Video files available for {} of {} events."),
@@ -240,10 +240,7 @@ catalogue! { main:
         "Your private key stays in your app.",
     ),
     "login.details_toggle" => ("Wie funktioniert das?", "How does this work?"),
-    "login.details_body" => (
-        "Die Verbindung nutzt Nostr Connect (NIP-46). Dein privater Schlüssel (nsec) bleibt auf dem anderen Gerät in deiner Signer-App. Diese App speichert nur ihre eigene Verbindungssitzung geschützt im OS-Keychain.",
-        "This connection uses Nostr Connect (NIP-46). Your private key (nsec) stays on the other device in your signer app. This app only stores its own connection session securely in the OS keychain.",
-    ),
+    "login.details_body" => ("Verbindung über Nostr Connect (NIP-46). Dein privater Schlüssel (nsec) bleibt in deiner Signer-App. Hier wird nur die Verbindung selbst gespeichert, geschützt im Schlüsselbund des Systems.", "Connects through Nostr Connect (NIP-46). Your private key (nsec) stays in your signer app. Only the connection itself is stored here, protected in the system keychain."),
     "login.qr_missing" => ("Kein QR-Code verfügbar", "No QR code available"),
     "login.qr_generating" => ("Code wird erstellt…", "Creating code…"),
     "login.waiting" => (
@@ -264,10 +261,7 @@ catalogue! { main:
 
     // Profile / account overlay
     "profile.title" => ("Konto", "Account"),
-    "profile.body" => (
-        "Anmeldung über NIP-46 Remote-Signer. Dein nsec verlässt den Signer nicht; lokal speichert die App nur ihren eigenen Client-Key im OS-Keychain.",
-        "Signed in via NIP-46 remote signer. Your nsec never leaves the signer; locally the app only stores its own client key in the OS keychain.",
-    ),
+    "profile.body" => ("Angemeldet über einen Remote-Signer (NIP-46). Dein nsec bleibt dort; hier liegt nur ein eigener Schlüssel für die Verbindung.", "Signed in through a remote signer (NIP-46). Your nsec stays there; this app only keeps its own key for the connection."),
     "profile.signer_connected" => ("Signer verbunden", "Signer connected"),
     "profile.signer_unreachable" => ("Signer nicht erreichbar", "Signer unreachable"),
     "profile.signer_checking" => ("Prüfe Signer…", "Checking signer…"),
@@ -354,15 +348,9 @@ catalogue! { main:
     "search.mode_online" => ("Online", "Online"),
     "search.mode_offline" => ("Offline", "Offline"),
     "settings.general.search_mode" => ("Suche & Empfehlungen", "Search & recommendations"),
-    "settings.general.search_mode_desc" => (
-        "Online nutzt den Such- und Empfehlungsdienst. Offline sucht nur lokal (FTS5) und deaktiviert Empfehlungen.",
-        "Online uses the search and recommendation service. Offline searches only locally (FTS5) and disables recommendations.",
-    ),
+    "settings.general.search_mode_desc" => ("Online nutzt den Such- und Empfehlungsdienst. Offline sucht nur auf diesem Gerät, ohne Empfehlungen.", "Online uses the search and recommendation service. Offline searches only this device, without recommendations."),
     "settings.general.image_proxy" => ("Bild-Proxy", "Image proxy"),
-    "settings.general.image_proxy_desc" => (
-        "Lädt Vorschaubilder, Avatare, Banner und Poster über den Nostube-Bild-Proxy. Er kann auch Standbilder aus Videos erzeugen. Bei ausgeschaltetem Proxy lädt die App Bilder direkt von den Quellen und Blossom-Servern.",
-        "Loads thumbnails, avatars, banners and posters through the Nostube image proxy. It can also generate still frames from videos. With the proxy off, the app loads images directly from their sources and Blossom servers.",
-    ),
+    "settings.general.image_proxy_desc" => ("Lädt Bilder verkleinert über einen nostube-Dienst, der auch fehlende Vorschaubilder erzeugt. Ohne Proxy kommen sie direkt von den Quellen.", "Loads smaller images through a nostube service, which also creates missing thumbnails. Without the proxy, they come straight from their sources."),
     "settings.general.search_service_url" => ("Suchservice-URL", "Search service URL"),
     "settings.general.image_proxy_url" => ("Bild-Proxy-URL", "Image proxy URL"),
     "settings.general.service_url_desc" => (
@@ -379,10 +367,7 @@ catalogue! { main:
         "Playergröße an Video koppeln",
         "Lock player size to video",
     ),
-    "settings.appearance.lock_window_desc" => (
-        "Passt das Fenster an das Seitenverhältnis des laufenden Videos an und hält es beim Vergrößern und Verkleinern. Gilt im Player ohne Seitenleisten, nicht für Shorts.",
-        "Sizes the window to the playing video's aspect ratio and keeps it while you resize. Applies in the player without sidebars, not to Shorts.",
-    ),
+    "settings.appearance.lock_window_desc" => ("Das Fenster behält das Seitenverhältnis des Videos, auch beim Ändern der Größe. Nicht bei Shorts oder offener Seitenleiste.", "The window keeps the video's aspect ratio, also while you resize it. Not for Shorts or with an open sidebar."),
     "search.title" => ("Suche", "Search"),
     "search.heading_query" => ("Suche „{}“", "Search “{}”"),
     "search.heading_tag" => ("Tag #{}", "Tag #{}"),
@@ -482,11 +467,8 @@ catalogue! { main:
     "transport.subtitle_track" => ("Untertitel {}", "Subtitle {}"),
 
     // Player canvas
-    "player.empty_hint" => (
-        "Wähle ein Video aus dem Feed links – oder drücke ⌘V, um eine Video-URL, nevent oder npub abzuspielen.",
-        "Pick a video from the feed on the left — or press ⌘V to play a video URL, nevent or npub",
-    ),
-    "player.open_grid" => ("Raster öffnen (⌘G)", "Open Browse Grid (⌘G)"),
+    "player.empty_hint" => ("Wähle ein Video aus der Übersicht oder füge einen Link ein.", "Pick a video from the overview or paste a link."),
+    "player.open_grid" => ("Übersicht öffnen", "Open overview"),
     "player.connecting" => ("Verbinde…", "Connecting…"),
     "player.buffering" => ("Puffert…", "Buffering…"),
     "player.unable_to_play" => (
@@ -497,10 +479,7 @@ catalogue! { main:
         "Dieser Stream lässt sich nicht abspielen",
         "This stream can’t be played",
     ),
-    "player.error_unreachable" => (
-        "Die Quelle ist nicht erreichbar. Vielleicht wurde sie gelöscht, oder die Internetverbindung ist gestört.",
-        "The source can’t be reached. It may have been deleted, or there is a problem with the internet connection.",
-    ),
+    "player.error_unreachable" => ("Die Quelle ist nicht erreichbar. Vielleicht wurde sie gelöscht, oder dein Internet ist gestört.", "The source can’t be reached. It may have been deleted, or your internet connection is down."),
     "player.error_format" => (
         "Die Datei ist beschädigt oder hat ein Format, das nostube nicht abspielen kann.",
         "The file is damaged or has a format that nostube can’t play.",
@@ -552,10 +531,7 @@ catalogue! { main:
     "settings.appearance.chat_colored_names" => ("Farbige Namen", "Colored names"),
     "settings.appearance.chat_timestamps" => ("Uhrzeit", "Timestamps"),
     "settings.appearance.chat_trust" => ("Vertrauens-Badges", "Trust badges"),
-    "settings.appearance.chat_trust_desc" => (
-        "Fragt den Web-of-Trust-Dienst Relatr nach den Schreibenden im Chat, ohne dein Konto zu nennen.",
-        "Asks the web-of-trust service Relatr about the people in the chat, without naming your account.",
-    ),
+    "settings.appearance.chat_trust_desc" => ("Fragt den Dienst Relatr nach den Leuten im Chat, ohne dein Konto zu nennen.", "Asks the service Relatr about the people in the chat, without naming your account."),
     "settings.appearance.chat_min_trust" => ("Mindestvertrauen", "Minimum trust"),
     "settings.appearance.chat_min_trust_desc" => (
         "Blendet Konten mit niedrigerem Wert aus. Konten ohne Wert bleiben sichtbar.",
@@ -571,10 +547,7 @@ catalogue! { main:
     "settings.tab.blossom" => ("Medienserver (Blossom)", "Media Servers (Blossom)"),
     "settings.tab.local_relay" => ("Lokales Relay", "Local Relay"),
     "settings.account.guest_title" => ("Als Gast unterwegs", "Browsing as guest"),
-    "settings.account.guest_desc" => (
-        "Melde dich an, um Abos, Kommentare und dein Profil über Nostr zu nutzen. Deine gespeicherten Server bleiben unverändert.",
-        "Sign in to use subscriptions, comments, and your profile on Nostr. Your saved servers remain unchanged.",
-    ),
+    "settings.account.guest_desc" => ("Melde dich an, um zu abonnieren, zu kommentieren und dein Nostr-Profil zu nutzen. Deine Server-Einstellungen bleiben.", "Sign in to subscribe, comment and use your Nostr profile. Your server settings stay as they are."),
     "settings.account.signed_in_title" => ("Angemeldetes Konto", "Signed-in account"),
     "settings.account.signed_in_desc" => (
         "Öffne dein Profil, um Sitzungsdetails, Signer-Status oder Abmeldung zu verwalten.",
@@ -589,10 +562,7 @@ catalogue! { main:
     ),
     "settings.reset_defaults" => ("Standard wiederherstellen", "Reset Defaults"),
     "settings.add" => ("+ Hinzufügen", "+ Add"),
-    "settings.relays.purpose" => (
-        "Relays sind die Server, über die nostube Videos, Profile und Kommentare im Nostr-Netzwerk lädt.",
-        "Relays are the servers nostube uses to load videos, profiles, and comments on the Nostr network.",
-    ),
+    "settings.relays.purpose" => ("Von diesen Servern lädt nostube Videos, Profile und Kommentare.", "nostube loads videos, profiles and comments from these servers."),
     "settings.relays.heading" => (
         "Nostr Relays ({} aktiv)",
         "Nostr relays ({} active)",
@@ -609,14 +579,8 @@ catalogue! { main:
         "Dieser Relay ist bereits in der Liste.",
         "This relay is already in the list.",
     ),
-    "settings.blossom.purpose" => (
-        "Medienserver (Blossom) speichern die eigentlichen Video- und Bilddateien, die beim Abspielen geladen werden.",
-        "Media servers (Blossom) host the actual video and image files loaded during playback.",
-    ),
-    "settings.local_relay.purpose" => (
-        "Das lokale Relay stellt gespeicherte Daten auf diesem Gerät anderen vertrauten Apps und dem Export bereit.",
-        "The local relay makes data cached on this device available to trusted local apps and video export.",
-    ),
+    "settings.blossom.purpose" => ("Auf diesen Medienservern (Blossom) liegen die Video- und Bilddateien.", "These media servers (Blossom) hold the video and image files."),
+    "settings.local_relay.purpose" => ("Stellt gespeicherte Daten für vertraute Apps auf diesem Gerät und für den Export bereit.", "Makes stored data available to trusted apps on this device and for export."),
     "settings.blossom.heading" => (
         "Blossom Server ({} aktiv)",
         "Blossom servers ({} active)",
@@ -634,21 +598,15 @@ catalogue! { main:
         "This Blossom server is already in the list.",
     ),
     "settings.filter.nsfw_title" => ("NSFW-Filter", "NSFW Filter"),
-    "settings.filter.nsfw_desc" => (
-        "Steuert, ob als NSFW / sensitive markierte Videos im Feed angezeigt werden.",
-        "Controls whether videos marked NSFW / sensitive are shown in the feed.",
-    ),
-    "settings.filter.hide" => ("Verstecken (Standard)", "Hide (default)"),
+    "settings.filter.nsfw_desc" => ("Was mit Videos passiert, die als NSFW / sensibel markiert sind.", "What happens to videos marked NSFW / sensitive."),
+    "settings.filter.hide" => ("Verstecken", "Hide"),
     "settings.filter.warn" => ("Warnen", "Warn"),
     "settings.filter.show" => ("Anzeigen", "Show"),
     "settings.filter.preset_title" => (
         "Moderations-Preset",
         "Moderation preset",
     ),
-    "settings.filter.preset_desc" => (
-        "Wähle ein verfügbares NIP-78 Preset (nostube-presets) oder gib einen eigenen npub / Hex-Pubkey ein.",
-        "Choose an available NIP-78 preset (nostube-presets) or enter a custom npub / hex pubkey.",
-    ),
+    "settings.filter.preset_desc" => ("Wähle ein Preset (NIP-78) oder gib einen npub oder Hex-Pubkey ein.", "Choose a preset (NIP-78) or enter an npub or hex pubkey."),
     "settings.filter.presets_loading" => (
         "Presets werden von Relays geladen…",
         "Loading presets from relays…",
@@ -684,10 +642,7 @@ catalogue! { main:
         "Groups uploads by the same author per day for a calmer feed.",
     ),
     "settings.filter.trust_title" => ("Vertrauensfilter", "Trust filter"),
-    "settings.filter.trust_desc" => (
-        "Zeigt beim Entdecken vor allem bekannte, abonnierte und als vertrauenswürdig eingestufte Kanäle. Harte Sperren und eigene Meldungen bleiben immer aktiv.",
-        "When discovering videos, shows mostly known, followed, and trusted channels. Hard blocks and your own reports always stay active.",
-    ),
+    "settings.filter.trust_desc" => ("Zeigt vor allem bekannte, abonnierte und vertrauenswürdige Kanäle. Sperren und deine Meldungen als illegal gelten immer.", "Shows mostly known, followed and trusted channels. Blocks and your illegal reports always apply."),
     "settings.playback.playlist_auto_title" => (
         "Playlist-Autowiedergabe",
         "Playlist Auto-Advance",
@@ -700,15 +655,9 @@ catalogue! { main:
         "Empfehlungs-Autowiedergabe",
         "Related Auto-Advance",
     ),
-    "settings.playback.related_auto_desc" => (
-        "Startet am Ende automatisch die nächste Empfehlung aus „Up Next“.",
-        "Automatically starts the next recommendation from “Up Next” when playback ends.",
-    ),
+    "settings.playback.related_auto_desc" => ("Startet am Ende automatisch die nächste Empfehlung aus „Als Nächstes“.", "Automatically starts the next recommendation from “Up Next” when playback ends."),
     "settings.playback.start_volume" => ("Start-Lautstärke", "Start volume"),
-    "settings.playback.start_volume_desc" => (
-        "Wird beim Start und sofort live übernommen.",
-        "Applied at startup and immediately live.",
-    ),
+    "settings.playback.start_volume_desc" => ("Gilt sofort und bei jedem Start.", "Applies right away and at every start."),
     "settings.playback.system_status" => ("SYSTEM & STATUS", "SYSTEM & STATUS"),
     "settings.playback.hardware_decoding" => (
         "Hardware-Dekodierung",
@@ -724,10 +673,7 @@ catalogue! { main:
         "Mit Finder verknüpfen („Öffnen mit“)",
         "Register with Finder (“Open With”)",
     ),
-    "settings.playback.file_assoc_register_desc" => (
-        "Legt ~/Applications/nostube.app an, damit MP4, MOV und MKV unter „Öffnen mit“ erscheinen. Ändert deinen Standard-Player nicht.",
-        "Creates ~/Applications/nostube.app so MP4, MOV and MKV appear in Finder → Open With. Does not change your default player.",
-    ),
+    "settings.playback.file_assoc_register_desc" => ("Zeigt nostube bei MP4, MOV und MKV unter „Öffnen mit“, über ~/Applications/nostube.app. Dein Standard-Player bleibt.", "Lists nostube under “Open With” for MP4, MOV and MKV, using ~/Applications/nostube.app. Your default player stays."),
     "settings.playback.file_assoc_registered_at" => (
         "Registriert unter {}",
         "Registered at {}",
@@ -778,10 +724,7 @@ catalogue! { main:
         "Speicher (Zwischenspeicher / Cache)",
         "Storage (Local Cache)",
     ),
-    "settings.cache.subtitle" => (
-        "Hier steuerst du den lokalen Zwischenspeicher (Cache) für Bilder und Videos auf deinem Gerät.",
-        "Manage the local cache for images and videos stored on this device.",
-    ),
+    "settings.cache.subtitle" => ("Bilder und Videos, die auf diesem Gerät gespeichert sind.", "Images and videos stored on this device."),
     "settings.cache.thumbnails_title" => (
         "Vorschaubilder und Avatare cachen",
         "Cache thumbnails and avatars",
@@ -791,15 +734,9 @@ catalogue! { main:
         "Stores thumbnails and avatars locally, separating Blossom images from external sources.",
     ),
     "settings.cache.videos_title" => ("Videos cachen", "Cache videos"),
-    "settings.cache.videos_desc" => (
-        "Speichert abgespielte Videos im Hintergrund lokal (Blossom & extern getrennt) für sofortigen erneuten Start.",
-        "Stores played videos locally in the background (Blossom & external separated) for instant replay.",
-    ),
+    "settings.cache.videos_desc" => ("Speichert abgespielte Videos, damit sie beim nächsten Mal sofort starten. Blossom und andere Quellen getrennt.", "Stores played videos so they start instantly next time. Blossom and other sources are kept apart."),
     "settings.cache.max_size" => ("Maximale Cache-Größe", "Maximum cache size"),
-    "settings.cache.max_size_desc" => (
-        "Wenn das Limit erreicht ist, werden die ältesten (am längsten ungenutzten) Dateien automatisch gelöscht.",
-        "When the limit is reached, the oldest (least recently used) files are deleted automatically.",
-    ),
+    "settings.cache.max_size_desc" => ("Ist das Limit erreicht, werden die am längsten ungenutzten Dateien gelöscht.", "Once the limit is reached, the least recently used files are deleted."),
     "settings.cache.storage_heading" => (
         "SPEICHERPLATZ ({} Dateien · {} / {})",
         "STORAGE ({} files · {} / {})",
@@ -883,20 +820,14 @@ catalogue! { main:
         "Vertrauensfilter deaktivieren?",
         "Disable trust filter?",
     ),
-    "trust.warning_body" => (
-        "Ohne Vertrauensfilter werden in Entdeckungsfeeds auch unbekannte Autoren angezeigt. Harte Sperren und eigene Meldungen bleiben weiterhin aktiv.",
-        "Without the trust filter, discovery feeds also show unknown authors. Hard blocks and your own illegal reports remain active.",
-    ),
+    "trust.warning_body" => ("Ohne den Filter siehst du beim Entdecken auch unbekannte Autoren. Sperren und deine Meldungen als illegal gelten weiter.", "Without the filter, you also see unknown authors when discovering videos. Blocks and your illegal reports still apply."),
     "trust.keep_on" => ("Beibehalten", "Keep enabled"),
     "trust.disable_confirm" => ("Trotzdem ausschalten", "Disable anyway"),
     "trust.filtered_info" => (
         "{} Einträge durch Vertrauensfilter ausgeblendet",
         "{} items hidden by trust filter",
     ),
-    "trust.unavailable" => (
-        "Vertrauenswerte aktuell nicht verfügbar – bekannte & abonnierte Kanäle bleiben sichtbar.",
-        "Trust scores currently unavailable – known and followed channels stay visible.",
-    ),
+    "trust.unavailable" => ("Vertrauenswerte gerade nicht verfügbar. Bekannte und abonnierte Kanäle bleiben sichtbar.", "Trust scores are unavailable right now. Known and followed channels stay visible."),
 
     // Subscriptions & follows
     "subs.title" => ("Medienabos", "Media subscriptions"),
@@ -955,10 +886,7 @@ catalogue! { main:
     "mod.report" => ("Melden", "Report"),
     "mod.report_title" => ("Inhalt melden (NIP-56)", "Report content (NIP-56)"),
     "mod.report_confirm" => ("Öffentlich melden", "Submit public report"),
-    "mod.report_illegal_hint" => (
-        "Hinweis: Eigene bestätigte Illegal-Meldungen sperren den Autor dauerhaft in allen Ansichten.",
-        "Note: Confirmed illegal reports permanently block the author across all views.",
-    ),
+    "mod.report_illegal_hint" => ("Sobald die Meldung gesendet ist, wird der Autor überall dauerhaft gesperrt.", "Once the report is sent, the author is blocked everywhere for good."),
     "mod.reveal_warning" => ("Trotz Warnung anzeigen", "Show despite warning"),
     "mod.blocked_author" => (
         "Dieser Autor ist gesperrt.",
