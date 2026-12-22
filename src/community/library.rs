@@ -28,6 +28,8 @@ pub const KIND_PLAYLIST: u16 = 30005;
 pub struct LibraryPlaylistItem {
     pub address: String,
     pub title: String,
+    pub description: String,
+    pub image: Option<String>,
     pub item_refs: Vec<String>,
     pub resolved_videos: Vec<VideoItem>,
     pub unresolved_count: usize,
@@ -128,7 +130,8 @@ pub fn build_liked_video_keys(
 /// exact reference order.
 ///
 /// Matches canonical keys, direct event IDs, NIP-33 addresses, and `alias_ids`
-/// so replaced videos remain playable. Missing references increment
+/// so replaced videos remain playable. A video referenced twice stays only at its first
+/// place, because queues find their position by video id. Missing references increment
 /// `unresolved_count` without blocking the rest of the queue.
 pub fn resolve_playlist_items(
     ordered_refs: &[String],
@@ -136,6 +139,7 @@ pub fn resolve_playlist_items(
 ) -> (Vec<VideoItem>, usize) {
     let mut resolved = Vec::with_capacity(ordered_refs.len());
     let mut unresolved_count = 0usize;
+    let mut seen = HashSet::new();
     // Secondary lookup (event id, alias, canonical key, address -> video), built once on
     // the first miss instead of scanning every known video for every reference.
     let mut secondary: Option<HashMap<String, &VideoItem>> = None;
@@ -155,12 +159,31 @@ pub fn resolve_playlist_items(
         });
 
         match found {
-            Some(video) => resolved.push(video.clone()),
+            Some(video) => {
+                if seen.insert(video.id.as_str()) {
+                    resolved.push(video.clone());
+                }
+            }
             None => unresolved_count += 1,
         }
     }
 
     (resolved, unresolved_count)
+}
+
+/// The references that no known video matches, each once, in order.
+pub fn unresolved_refs<'a>(
+    refs: impl IntoIterator<Item = &'a String>,
+    videos_by_key: &HashMap<String, VideoItem>,
+) -> Vec<String> {
+    let index = secondary_video_index(videos_by_key);
+    let mut seen = HashSet::new();
+    refs.into_iter()
+        .map(|raw| raw.trim())
+        .filter(|key| !key.is_empty() && !videos_by_key.contains_key(*key))
+        .filter(|key| !index.contains_key(*key) && seen.insert(key.to_string()))
+        .map(str::to_string)
+        .collect()
 }
 
 fn secondary_video_index(
@@ -345,6 +368,11 @@ fn build_owner_playlists(
                 .or_else(|| (!identifier.is_empty()).then_some(identifier))
                 .unwrap_or_else(|| "Untitled Playlist".to_string());
 
+            let description = first_tag_value(event, "description")
+                .unwrap_or_else(|| event.content.trim().to_string());
+            let image = first_tag_value(event, "image")
+                .filter(|url| url.starts_with("https://") || url.starts_with("http://"));
+
             let item_refs: Vec<String> = event
                 .tags
                 .iter()
@@ -371,6 +399,8 @@ fn build_owner_playlists(
                 LibraryPlaylistItem {
                     address,
                     title,
+                    description,
+                    image,
                     item_refs,
                     resolved_videos,
                     unresolved_count,
@@ -398,6 +428,23 @@ fn first_tag_value(event: &Event, name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_video_listed_twice_keeps_its_first_place() {
+        let mut videos = HashMap::new();
+        for id in ["a", "b", "c"] {
+            videos.insert(
+                id.to_string(),
+                test_video(id, 34235, "author", Some(id), &[]),
+            );
+        }
+        // The second "a" is referenced by its address.
+        let refs = ["a", "b", "34235:author:a", "c"].map(str::to_string);
+        let (resolved, missing) = resolve_playlist_items(&refs, &videos);
+        let ids: Vec<&str> = resolved.iter().map(|v| v.id.as_str()).collect();
+        assert_eq!(ids, ["a", "b", "c"]);
+        assert_eq!(missing, 0);
+    }
     use nostr_sdk::prelude::{EventBuilder, FinalizeEvent, Keys, Kind, Tag, Timestamp};
 
     fn test_video(
@@ -547,8 +594,11 @@ mod tests {
 
         let (resolved, unresolved) = resolve_playlist_items(&refs, &videos);
         assert_eq!(unresolved, 0);
-        assert_eq!(resolved.len(), 3);
-        assert!(resolved.iter().all(|v| v.id == "ev-new"));
+        assert_eq!(resolved.len(), 1);
+        for one in refs.chunks(1) {
+            let (resolved, _) = resolve_playlist_items(one, &videos);
+            assert_eq!(resolved[0].id, "ev-new", "{one:?}");
+        }
     }
 
     #[test]
@@ -625,6 +675,8 @@ mod tests {
             vec![
                 vec!["d", "queue"],
                 vec!["title", "Watch Queue"],
+                vec!["description", "For later"],
+                vec!["image", "https://example.com/cover.jpg"],
                 vec!["e", "v1"],
                 vec!["e", "missing-video"],
                 vec!["a", "34235:author:ep3"],
@@ -644,6 +696,12 @@ mod tests {
         assert_eq!(snap.playlists.len(), 1);
         let p = &snap.playlists[0];
         assert_eq!(p.unresolved_count, 1);
+        assert_eq!(p.description, "For later");
+        assert_eq!(p.image.as_deref(), Some("https://example.com/cover.jpg"));
+        assert_eq!(
+            unresolved_refs(p.item_refs.iter().chain(&p.item_refs), &videos),
+            vec!["missing-video"]
+        );
         let resolved_ids: Vec<&str> = p.resolved_videos.iter().map(|v| v.id.as_str()).collect();
         assert_eq!(resolved_ids, vec!["v1", "v3"]);
     }

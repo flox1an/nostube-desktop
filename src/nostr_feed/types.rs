@@ -245,6 +245,31 @@ pub struct PlaylistRef {
     pub event_id: Option<String>,
 }
 
+impl PlaylistRef {
+    pub fn from_event_id(id: &str) -> Self {
+        Self {
+            kind: None,
+            pubkey: None,
+            identifier: None,
+            event_id: Some(id.to_string()),
+        }
+    }
+
+    /// Reads `kind:pubkey:identifier`.
+    pub fn from_address(address: &str) -> Option<Self> {
+        let mut parts = address.splitn(3, ':');
+        let kind = parts.next()?.trim().parse().ok()?;
+        let pubkey = parts.next()?.trim();
+        let identifier = parts.next()?.trim();
+        (!pubkey.is_empty() && !identifier.is_empty()).then(|| Self {
+            kind: Some(kind),
+            pubkey: Some(pubkey.to_string()),
+            identifier: Some(identifier.to_string()),
+            event_id: None,
+        })
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct AuthorPlaylist {
     pub id: String,

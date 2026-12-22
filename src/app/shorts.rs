@@ -362,6 +362,61 @@ impl NosTubeApp {
             .into_any_element()
     }
 
+    /// What the Shorts player steps through: a playlist in its own order with videos of
+    /// every shape, any other queue without its long videos.
+    fn shorts_stage_videos(&self) -> impl Iterator<Item = &VideoItem> {
+        let whole_list = matches!(self.active_queue, ActiveQueue::Playlist { .. });
+        self.active_queue_videos()
+            .filter(move |v| whole_list || is_short_video(v))
+    }
+
+    pub(crate) fn short_adjacent_video(
+        &mut self,
+        offset: isize,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        let queue_videos: Vec<_> = self.shorts_stage_videos().collect();
+        if queue_videos.is_empty() {
+            return;
+        }
+        let len = queue_videos.len() as isize;
+        let next_idx = if let Some(current) = &self.selected_video {
+            if let Some(pos) = queue_videos.iter().position(|v| v.id == current.id) {
+                (pos as isize + offset).clamp(0, len - 1) as usize
+            } else if offset >= 0 {
+                0
+            } else {
+                queue_videos.len() - 1
+            }
+        } else if offset >= 0 {
+            0
+        } else {
+            queue_videos.len() - 1
+        };
+
+        let next_video = queue_videos[next_idx].clone();
+        // Keep swiping endless: fetch the next Shorts page a few items before the end.
+        if matches!(self.active_queue, ActiveQueue::ShortsFeed)
+            && queue_videos.len() - next_idx <= 3
+        {
+            self.load_more_shorts(cx);
+        }
+        let queue = self.active_queue.clone();
+        if let Some(win) = window {
+            self.open_video(next_video, queue, win, cx);
+        } else {
+            self.open_video_internal(next_video, queue, cx);
+        }
+    }
+
+    pub(crate) fn short_queue_position(&self) -> Option<(usize, usize)> {
+        let current = self.selected_video.as_ref()?;
+        let mut shorts = self.shorts_stage_videos();
+        let position = shorts.position(|v| v.id == current.id)? + 1;
+        Some((position, position + shorts.count()))
+    }
+
     pub(crate) fn render_shorts_stage(
         &self,
         window: &mut Window,

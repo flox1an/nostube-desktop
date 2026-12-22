@@ -1,3 +1,4 @@
+use crate::community_views::playlists::{PlaylistCard, playlist_card};
 use crate::components::ThumbnailSize;
 use crate::*;
 
@@ -151,7 +152,8 @@ impl NosTubeApp {
                     .child(label)
             };
 
-            let available = (window.viewport_size().width.as_f32() - 48.0).max(240.0);
+            // This page has 24 px of padding, 4 px more on each side.
+            let available = self.page_grid_width(window) - 8.0;
             let (video_width, _) = grid_card_width(available, 250.0, 16.0, 6);
             let (short_width, _) = grid_card_width(available, 170.0, 16.0, 8);
 
@@ -192,118 +194,23 @@ impl NosTubeApp {
                     for (idx, pl) in catalog.playlists.iter().enumerate() {
                         let thumb = self.image(ImageKind::Poster, pl.image.as_deref(), &pl.pubkey);
                         let pl_click = pl.clone();
-                        let pl_btn = pl.clone();
-                        let desc = truncate_chars(&single_line(&pl.description), 110);
                         cards.push(
-                            div()
-                                .id(("ch-pl", idx))
-                                .flex()
-                                .flex_col()
-                                .flex_shrink_0()
-                                .w(px(330.0))
-                                .rounded_xl()
-                                .overflow_hidden()
-                                .bg(rgb(BG_CARD))
-                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                .border_1()
-                                .border_color(rgb(BORDER_SUBTLE))
-                                .cursor_pointer()
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.open_playlist(pl_click.clone(), cx);
-                                }))
-                                .child(
-                                    div()
-                                        .relative()
-                                        .w_full()
-                                        .h(px(150.0))
-                                        .rounded_t(px(crate::components::CARD_IMAGE_RADIUS))
-                                        .bg(rgb(0x0b0b10))
-                                        .overflow_hidden()
-                                        .children(thumb.observer)
-                                        .child(if let Some(image) = thumb.loaded {
-                                            img(image)
-                                                .size_full()
-                                                .rounded_t(px(crate::components::CARD_IMAGE_RADIUS))
-                                                .object_fit(ObjectFit::Cover)
-                                                .into_any_element()
-                                        } else {
-                                            div()
-                                                .size_full()
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .text_xl()
-                                                .text_color(rgb(TEXT_MUTED))
-                                                .child(icons::icon(icons::Icon::Menu, 22.0))
-                                                .into_any_element()
-                                        })
-                                        .child(
-                                            div()
-                                                .absolute()
-                                                .bottom(px(8.0))
-                                                .right(px(8.0))
-                                                .px_2()
-                                                .py_1()
-                                                .rounded_md()
-                                                .bg(rgba(0x000000cc))
-                                                .text_xs()
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(rgb(0xffffff))
-                                                .child({
-                                                    let count = pl.item_refs.len().to_string();
-                                                    tf(lang, "common.videos_count", &[&count])
-                                                }),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .gap_2()
-                                        .p_3()
-                                        .child(
-                                            div()
-                                                .text_sm()
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(rgb(TEXT_PRIMARY))
-                                                .truncate()
-                                                .child(pl.title.clone()),
-                                        )
-                                        .when(!desc.is_empty(), |el| {
-                                            el.child(
-                                                div()
-                                                    .text_xs()
-                                                    .text_color(rgb(TEXT_SECONDARY))
-                                                    .line_clamp(2)
-                                                    .child(desc),
-                                            )
-                                        })
-                                        .child(
-                                            div()
-                                                .id(SharedString::from(format!("ch-pl-open-{idx}")))
-                                                .mt_1()
-                                                .px_3()
-                                                .py_1()
-                                                .rounded_md()
-                                                .bg(rgba(0x8b5cf628))
-                                                .hover(|s| s.bg(rgba(0x8b5cf644)))
-                                                .border_1()
-                                                .border_color(rgba(0x8b5cf655))
-                                                .cursor_pointer()
-                                                .text_xs()
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(rgb(ACCENT_VIOLET_TEXT))
-                                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                                    cx.stop_propagation();
-                                                })
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    cx.stop_propagation();
-                                                    this.open_playlist(pl_btn.clone(), cx);
-                                                }))
-                                                .child(tr(lang, "playlist.open")),
-                                        ),
-                                )
-                                .into_any_element(),
+                            playlist_card(
+                                ("ch-pl", idx),
+                                video_width,
+                                PlaylistCard {
+                                    image: thumb,
+                                    title: pl.title.clone().into(),
+                                    description: pl.description.clone(),
+                                    count: videos_count_label(pl.item_refs.len(), lang),
+                                    hint: None,
+                                    icon: icons::Icon::Menu,
+                                },
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.open_playlist(pl_click.clone(), cx);
+                            }))
+                            .into_any_element(),
                         );
                     }
                     if cards.is_empty() {

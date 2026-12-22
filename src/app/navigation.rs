@@ -100,7 +100,7 @@ impl NosTubeApp {
 
         let (tx, rx) = oneshot::channel();
         self.runtime.spawn(async move {
-            let _ = tx.send(nostr_feed::fetch_playlist_videos(&playlist, &relays).await);
+            let _ = tx.send(nostr_feed::fetch_playlist_videos(&playlist.item_refs, &relays).await);
         });
         // Replaced or dropped as soon as something else is opened.
         self._playlist_task = Some(cx.spawn(async move |this, cx| {
@@ -348,56 +348,6 @@ impl NosTubeApp {
         videos
             .iter()
             .filter(move |v| !filter_muted || !self.is_muted_video(v))
-    }
-
-    pub(crate) fn short_adjacent_video(
-        &mut self,
-        offset: isize,
-        window: Option<&mut Window>,
-        cx: &mut Context<Self>,
-    ) {
-        let queue_videos: Vec<_> = self
-            .active_queue_videos()
-            .filter(|v| is_short_video(v))
-            .collect();
-        if queue_videos.is_empty() {
-            return;
-        }
-        let len = queue_videos.len() as isize;
-        let next_idx = if let Some(current) = &self.selected_video {
-            if let Some(pos) = queue_videos.iter().position(|v| v.id == current.id) {
-                (pos as isize + offset).clamp(0, len - 1) as usize
-            } else if offset >= 0 {
-                0
-            } else {
-                queue_videos.len() - 1
-            }
-        } else if offset >= 0 {
-            0
-        } else {
-            queue_videos.len() - 1
-        };
-
-        let next_video = queue_videos[next_idx].clone();
-        // Keep swiping endless: fetch the next Shorts page a few items before the end.
-        if matches!(self.active_queue, ActiveQueue::ShortsFeed)
-            && queue_videos.len() - next_idx <= 3
-        {
-            self.load_more_shorts(cx);
-        }
-        let queue = self.active_queue.clone();
-        if let Some(win) = window {
-            self.open_video(next_video, queue, win, cx);
-        } else {
-            self.open_video_internal(next_video, queue, cx);
-        }
-    }
-
-    pub(crate) fn short_queue_position(&self) -> Option<(usize, usize)> {
-        let current = self.selected_video.as_ref()?;
-        let mut shorts = self.active_queue_videos().filter(|v| is_short_video(v));
-        let position = shorts.position(|v| v.id == current.id)? + 1;
-        Some((position, position + shorts.count()))
     }
 
     pub(crate) fn playlist_progress_badge(&self) -> Option<String> {
@@ -662,6 +612,9 @@ impl NosTubeApp {
             // The catalog may belong to a channel opened in between.
             self.load_author(pubkey.clone(), Vec::new(), cx);
         }
+        if snap.main_view_mode == MainViewMode::Library && self._library_task.is_none() {
+            self.load_library_videos(cx);
+        }
         self.community.active_input = community_ui::ActiveCommunityInput::None;
         self.note_user_activity();
         cx.notify();
@@ -670,6 +623,8 @@ impl NosTubeApp {
     /// After signing out, views that need an account must not stay reachable.
     pub(crate) fn leave_account_views(&mut self) {
         self.community.notification_return_pending = false;
+        self._library_task = None;
+        self._playlist_task = None;
         self.nav_back_stack
             .retain(|snap| !needs_account(snap.main_view_mode));
         self.nav_back_stack.dedup();

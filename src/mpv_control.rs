@@ -498,10 +498,6 @@ impl ControlContext {
         if let Some(eof) = eof_reached {
             st.eof = eof;
         }
-        if vid_w > 0 && vid_h > 0 {
-            st.video_width = vid_w;
-            st.video_height = vid_h;
-        }
 
         if st.eof {
             st.status_text = "Ended".to_string();

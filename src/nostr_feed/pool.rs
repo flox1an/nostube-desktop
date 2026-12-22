@@ -62,6 +62,10 @@ fn touch_and_pick_evictions(
     evict
 }
 
+async fn is_connected(url: &RelayUrl) -> bool {
+    matches!(shared().relay(url).await, Ok(Some(relay)) if relay.status().is_connected())
+}
+
 /// A view on the shared client limited to the relays added through it.
 pub(crate) struct ScopedClient {
     relays: Mutex<Vec<RelayUrl>>,
@@ -113,12 +117,22 @@ impl ScopedClient {
     pub(crate) async fn connect_and_wait(&self, timeout: Duration) {
         let client = shared();
         let pending = futures::future::join_all(self.urls().into_iter().map(|url| async move {
-            let connected = matches!(client.relay(&url).await, Ok(Some(relay)) if relay.status().is_connected());
-            if !connected {
+            if !is_connected(&url).await {
                 let _ = client.try_connect_relay(&url, timeout).await;
             }
         }));
         let _ = tokio::time::timeout(timeout, pending).await;
+    }
+
+    /// Whether at least one of this call's relays is connected. A fetch without any returns
+    /// an empty list instead of an error.
+    pub(crate) async fn any_connected(&self) -> bool {
+        for url in self.urls() {
+            if is_connected(&url).await {
+                return true;
+            }
+        }
+        false
     }
 
     /// Starts connecting without waiting (the fetch waits for the relays it needs).

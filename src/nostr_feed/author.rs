@@ -9,7 +9,7 @@ use nostr_sdk::prelude::{
 use super::event_parser::{
     insert_deduped_video, parse_playlist_event, parse_video_event, sorted_videos_from_dedup,
 };
-use super::types::{AuthorCatalog, AuthorPlaylist, AuthorProfile, VideoItem};
+use super::types::{AuthorCatalog, AuthorPlaylist, AuthorProfile, PlaylistRef, VideoItem};
 use super::url_media::{
     extract_nip19_token, is_http_url, non_empty_trimmed, normalize_archive_org_url,
 };
@@ -415,10 +415,10 @@ fn build_catalog(
 /// Resolves the playable video items referenced by an author's NIP-51 playlist,
 /// preserving the playlist's original item order.
 pub async fn fetch_playlist_videos(
-    playlist: &AuthorPlaylist,
+    item_refs: &[PlaylistRef],
     relays: &[String],
 ) -> Result<Vec<VideoItem>> {
-    if playlist.item_refs.is_empty() {
+    if item_refs.is_empty() {
         return Ok(Vec::new());
     }
 
@@ -427,7 +427,7 @@ pub async fn fetch_playlist_videos(
     let mut addr_groups: HashMap<(u16, String), Vec<String>> = HashMap::new();
     let mut seen_addr_keys = HashSet::new();
 
-    for item_ref in &playlist.item_refs {
+    for item_ref in item_refs {
         if let Some(id_hex) = item_ref.event_id.as_deref()
             && let Ok(event_id) = EventId::from_hex(id_hex)
             && seen_event_ids.insert(event_id)
@@ -451,7 +451,18 @@ pub async fn fetch_playlist_videos(
 
     let mut filters = Vec::new();
     if !event_ids.is_empty() {
-        filters.push(Filter::new().ids(event_ids));
+        // A like may point to a note; only videos are of interest.
+        let kinds = [
+            KIND_REGULAR_VIDEO,
+            KIND_REGULAR_SHORT,
+            KIND_ADDRESSABLE_VIDEO,
+            KIND_ADDRESSABLE_SHORT,
+        ];
+        filters.push(
+            Filter::new()
+                .ids(event_ids)
+                .kinds(kinds.map(Kind::from_u16)),
+        );
     }
     for ((kind, pubkey_hex), identifiers) in addr_groups {
         if let Ok(author) = PublicKey::from_hex(&pubkey_hex) {
@@ -490,6 +501,9 @@ pub async fn fetch_playlist_videos(
     }
 
     client.connect_and_wait(Duration::from_secs(4)).await;
+    if !client.any_connected().await {
+        bail!("no relay is reachable");
+    }
 
     let events = match client
         .fetch_events(filters)
@@ -527,7 +541,7 @@ pub async fn fetch_playlist_videos(
 
     let mut ordered = Vec::new();
     let mut emitted_ids = HashSet::new();
-    for item_ref in &playlist.item_refs {
+    for item_ref in item_refs {
         let resolved = item_ref
             .event_id
             .as_deref()

@@ -105,9 +105,16 @@ impl NosTubeApp {
                             && !this.eof_advanced
                             && this.last_video_load.elapsed() >= Duration::from_millis(1500)
                         {
-                            let loops = matches!(this.main_view_mode, MainViewMode::Shorts)
-                                || (this.is_gallery_mode()
-                                    && this.selected_video.as_ref().is_some_and(is_short_video));
+                            // In a playlist that plays on, a Short is one video of many.
+                            let plays_on = this.settings.auto_advance_playlists
+                                && matches!(this.active_queue, ActiveQueue::Playlist { .. });
+                            let loops = !plays_on
+                                && (matches!(this.main_view_mode, MainViewMode::Shorts)
+                                    || (this.is_gallery_mode()
+                                        && this
+                                            .selected_video
+                                            .as_ref()
+                                            .is_some_and(is_short_video)));
                             if loops {
                                 this.player.seek_absolute(0.0);
                                 if this.playback.paused {

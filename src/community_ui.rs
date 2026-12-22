@@ -1,7 +1,7 @@
 //! Community v1 UI state container, local persistence, and Tokio relay helpers.
 //! Keeps `src/main.rs` small and centralizes all Community v1 wiring.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -83,6 +83,8 @@ pub struct CommunityUiState {
     pub own_reactions: Vec<Event>,
     pub own_deletions: Vec<Event>,
     pub known_videos: HashMap<String, VideoItem>,
+    /// Playlist entries and likes that the relays were already asked for.
+    pub requested_refs: HashSet<String>,
     pub active_input: ActiveCommunityInput,
     pub saved_read_by_account: HashMap<String, String>,
     pub subs_feed_loading: bool,
@@ -151,6 +153,7 @@ impl CommunityUiState {
             own_reactions: Vec::new(),
             own_deletions: Vec::new(),
             known_videos: HashMap::new(),
+            requested_refs: HashSet::new(),
             active_input: ActiveCommunityInput::None,
             saved_read_by_account: persisted.notifications_read_by_account,
             subs_feed_loading: false,

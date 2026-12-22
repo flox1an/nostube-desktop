@@ -1,3 +1,4 @@
+use super::info_tabs::render_info_title;
 use crate::*;
 
 impl NosTubeApp {
@@ -303,29 +304,12 @@ impl NosTubeApp {
                             ),
                     )
                 })
-                // Title / kind / duration
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(
-                            div()
-                                .text_base()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(TEXT_PRIMARY))
-                                .child(video.title.clone()),
-                        )
-                        .child(div().text_xs().text_color(rgb(TEXT_MUTED)).child({
-                            let kind_label = video_kind_label(video.kind, lang);
-                            let kind_short = video.kind.to_string();
-                            tf(
-                                lang,
-                                "info.meta",
-                                &[kind_label, &kind_short, &duration_label, &meta_suffix],
-                            )
-                        })),
-                )
+                .child(render_info_title(
+                    video,
+                    &duration_label,
+                    &meta_suffix,
+                    lang,
+                ))
                 .child(self.render_info_pinned_actions(video, cx))
                 .child(self.render_info_tab_bar(cx))
                 // Active tab body

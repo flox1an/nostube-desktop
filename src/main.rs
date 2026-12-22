@@ -272,6 +272,8 @@ pub(crate) struct NosTubeApp {
     _image_task: Option<Task<()>>,
     _author_task: Option<Task<()>>,
     _playlist_task: Option<Task<()>>,
+    /// Loads the videos of the user's playlists and likes.
+    _library_task: Option<Task<()>>,
     _nip19_task: Option<Task<()>>,
     _related_task: Option<Task<()>>,
     _login_task: Option<Task<()>>,
@@ -436,6 +438,7 @@ impl NosTubeApp {
             _image_task: None,
             _author_task: None,
             _playlist_task: None,
+            _library_task: None,
             _nip19_task: None,
             _related_task: None,
             _login_task: None,

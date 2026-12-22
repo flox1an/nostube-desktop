@@ -98,11 +98,13 @@ pub(crate) fn visible_grid_search_slots(
 
 mod actions;
 mod comments;
+mod history;
 mod live;
 mod live_chat;
 pub(crate) use live_chat::ChatJump;
 mod overlays;
 mod pages;
+pub(crate) mod playlists;
 mod subscriptions;
 
 impl NosTubeApp {
@@ -161,6 +163,9 @@ impl NosTubeApp {
                         this.read_local_comments(cx);
                         if matches!(this.main_view_mode, MainViewMode::Subscriptions) {
                             this.load_subscriptions_feed(cx);
+                        }
+                        if matches!(this.main_view_mode, MainViewMode::Library) {
+                            this.load_library_videos(cx);
                         }
                     }
                     Err(_) if this.community.follows.raw_event.is_some() => {}

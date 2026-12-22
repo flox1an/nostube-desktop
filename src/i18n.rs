@@ -102,6 +102,7 @@ catalogue! {
     "common.nsfw" => ("NSFW", "NSFW"),
     "common.videos" => ("Videos", "Videos"),
     "common.shorts" => ("Shorts", "Shorts"),
+    "common.one_video" => ("1 Video", "1 video"),
     "common.videos_count" => ("{} Videos", "{} videos"),
     "common.section_count" => ("{} ({})", "{} ({})"),
 
@@ -414,7 +415,6 @@ catalogue! {
         "Keine abspielbaren Videos in dieser Playlist.",
         "No playable videos in this playlist.",
     ),
-    "playlist.open" => ("Playlist öffnen", "Open playlist"),
 
     // Settings window
     "settings.window_title" => ("Einstellungen", "Settings"),
@@ -903,7 +903,6 @@ catalogue! {
 
     // Library & history
     "library.title" => ("Bibliothek", "Library"),
-    "library.continue" => ("Weiterschauen ({})", "Continue watching ({})"),
     "library.history" => ("Verlauf ({})", "History ({})"),
     "library.history_empty" => ("Noch kein lokaler Verlauf.", "No local watch history yet."),
     "library.clear_history" => ("Verlauf leeren", "Clear history"),
@@ -918,11 +917,10 @@ catalogue! {
     "library.likes" => ("Likes ({})", "Likes ({})"),
     "library.playlists" => ("Playlists ({})", "Playlists ({})"),
     "playlists.title" => ("Playlists", "Playlists"),
-    "playlists.liked" => ("Gefällt mir ({})", "Liked ({})"),
-    "playlists.liked_empty" => ("Noch keine gelikten Videos.", "No liked videos yet."),
-    "playlists.own" => ("Eigene Playlists ({})", "Your playlists ({})"),
+    "playlists.liked" => ("Gefällt mir", "Liked videos"),
     "playlists.own_empty" => ("Noch keine eigenen Playlists.", "No playlists yet."),
     "playlists.unresolved" => ("{} nicht verfügbar", "{} unavailable"),
+    "history.watched" => ("Angesehen {} · {}", "Watched {} · {}"),
     "history.title" => ("Verlauf", "History"),
     "history.today" => ("Heute", "Today"),
     "history.yesterday" => ("Gestern", "Yesterday"),

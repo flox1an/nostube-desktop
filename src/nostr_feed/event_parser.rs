@@ -104,33 +104,15 @@ pub(super) fn parse_playlist_event(event: &Event) -> Option<AuthorPlaylist> {
             }
             "e" => {
                 if let Some(event_id) = non_empty_trimmed(slice.get(1)) {
-                    item_refs.push(PlaylistRef {
-                        kind: None,
-                        pubkey: None,
-                        identifier: None,
-                        event_id: Some(event_id),
-                    });
+                    item_refs.push(PlaylistRef::from_event_id(&event_id));
                 }
             }
             "a" => {
-                if let Some(coord) = non_empty_trimmed(slice.get(1)) {
-                    let mut parts = coord.splitn(3, ':');
-                    if let (Some(kind_str), Some(pk_str), Some(id_str)) =
-                        (parts.next(), parts.next(), parts.next())
-                        && let Ok(kind) = kind_str.trim().parse::<u16>()
-                    {
-                        let pubkey = pk_str.trim();
-                        let ident = id_str.trim();
-                        if !pubkey.is_empty() && !ident.is_empty() {
-                            item_refs.push(PlaylistRef {
-                                kind: Some(kind),
-                                pubkey: Some(pubkey.to_string()),
-                                identifier: Some(ident.to_string()),
-                                event_id: None,
-                            });
-                        }
-                    }
-                }
+                item_refs.extend(
+                    slice
+                        .get(1)
+                        .and_then(|coord| PlaylistRef::from_address(coord)),
+                );
             }
             _ => {}
         }

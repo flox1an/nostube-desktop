@@ -25,7 +25,7 @@ pub(crate) enum ContinueWatchingLayout {
     Grid,
 }
 
-pub(super) fn normalize_card_title(title: &str) -> String {
+pub(crate) fn normalize_card_title(title: &str) -> String {
     single_line(title)
 }
 
@@ -71,7 +71,7 @@ fn continue_entry_duration(entry: &WatchEntry) -> f64 {
     }
 }
 
-fn continue_progress_label(entry: &WatchEntry) -> String {
+pub(crate) fn continue_progress_label(entry: &WatchEntry) -> String {
     let duration = continue_entry_duration(entry);
     if duration > 0.0 {
         format!(

@@ -371,6 +371,31 @@ pub(crate) fn relative_time_label(published_at: u64, lang: Language) -> Option<S
     Some(relative_age(now.saturating_sub(published_at), lang))
 }
 
+/// Publish date with its age, "17.05.2026 · vor 7 Monaten". None for unknown (0) timestamps.
+pub(crate) fn published_label(
+    published_at: u64,
+    zone: &jiff::tz::TimeZone,
+    lang: Language,
+) -> Option<String> {
+    let age = relative_time_label(published_at, lang)?;
+    let at = jiff::Timestamp::from_second(i64::try_from(published_at).ok()?).ok()?;
+    let format = match lang {
+        Language::De => "%d.%m.%Y",
+        Language::En => "%b %-d, %Y",
+    };
+    let date = at.to_zoned(zone.clone()).strftime(format).to_string();
+    Some(format!("{date} · {age}"))
+}
+
+/// "1 Video", "4 Videos".
+pub(crate) fn videos_count_label(count: usize, lang: Language) -> String {
+    if count == 1 {
+        tr(lang, "common.one_video").to_string()
+    } else {
+        tf(lang, "common.videos_count", &[&count.to_string()])
+    }
+}
+
 pub(crate) fn relative_age(secs: u64, lang: Language) -> String {
     const MIN: u64 = 60;
     const HOUR: u64 = 60 * MIN;
@@ -677,6 +702,20 @@ mod position_repaint_tests {
     fn repaints_on_second_boundary() {
         assert!(position_change_visible(9.98, 10.01, 600.0));
         assert!(!position_change_visible(10.01, 10.4, 600.0));
+    }
+
+    #[test]
+    fn published_label_shows_the_local_date() {
+        use crate::{Language, published_label};
+        // 2026-05-09 23:30 UTC is already the next day two hours further east.
+        let at = 1_778_369_400;
+        let utc = jiff::tz::TimeZone::UTC;
+        let east = jiff::tz::TimeZone::fixed(jiff::tz::offset(2));
+        let label = |zone, lang| published_label(at, zone, lang).unwrap();
+        assert!(label(&utc, Language::De).starts_with("09.05.2026 · "));
+        assert!(label(&east, Language::De).starts_with("10.05.2026 · "));
+        assert!(label(&utc, Language::En).starts_with("May 9, 2026 · "));
+        assert_eq!(published_label(0, &utc, Language::De), None);
     }
 
     #[test]

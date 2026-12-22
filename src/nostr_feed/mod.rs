@@ -99,8 +99,9 @@ pub use self::search::{
     fetch_related_videos, fetch_shorts_page, fetch_tag_videos, fetch_videos_page, search_videos,
 };
 pub use self::types::{
-    AuthorCatalog, AuthorPlaylist, AuthorProfile, SearchDate, SearchDuration, SearchFeature,
-    SearchOptions, SearchSafety, SearchSort, SearchType, VideoItem, VideoPage, VideoVariant,
+    AuthorCatalog, AuthorPlaylist, AuthorProfile, PlaylistRef, SearchDate, SearchDuration,
+    SearchFeature, SearchOptions, SearchSafety, SearchSort, SearchType, VideoItem, VideoPage,
+    VideoVariant,
 };
 pub(crate) use self::url_media::{ImageKind, ImageRequest};
 pub use self::url_media::{

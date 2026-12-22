@@ -1,7 +1,7 @@
 mod account_controller;
 mod author_view;
 mod browse_grid;
-mod cards;
+pub(crate) mod cards;
 mod feed_controller;
 mod file_drop;
 pub(crate) mod image_loader;

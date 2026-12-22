@@ -204,7 +204,11 @@ impl NosTubeApp {
         let raw_viewport_width = window.viewport_size().width.as_f32();
         if matches!(
             self.main_view_mode,
-            MainViewMode::BrowseGrid | MainViewMode::Live | MainViewMode::ShortsGrid
+            MainViewMode::BrowseGrid
+                | MainViewMode::Live
+                | MainViewMode::ShortsGrid
+                | MainViewMode::Library
+                | MainViewMode::AuthorFull(_)
         ) {
             self.sync_grid_resize_width(raw_viewport_width, cx);
         }
@@ -270,7 +274,7 @@ impl NosTubeApp {
                     self.render_subscriptions_view(window.viewport_size().width.as_f32(), cx)
                 }
                 MainViewMode::Live => self.render_live_view(window, cx),
-                MainViewMode::Library => self.render_library_view(cx),
+                MainViewMode::Library => self.render_library_view(window, cx),
                 MainViewMode::History => self.render_history_view(cx),
                 MainViewMode::Notifications => self.render_notifications_view(cx),
                 MainViewMode::AuthorFull(tab) => self.render_author_full_view(tab, window, cx),
