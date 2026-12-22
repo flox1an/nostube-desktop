@@ -83,10 +83,6 @@ pub(super) const THUMB_MAX_WIDTH: u32 = 480;
 pub(super) const THUMB_MAX_HEIGHT: u32 = 270;
 
 pub(super) const VIDEO_EXTENSIONS: &[&str] = &[".mp4", ".m4v", ".webm", ".mov", ".m3u8", ".mpd"];
-pub(super) const NSFW_TAGS: &[&str] = &["nsfw", "porn", "adult", "18+", "xxx", "hentai"];
-/// Adult platforms whose imports carry no NIP-36 content-warning; mirrors
-/// `nsfw-platform-detection.ts` in nostube web. Matched against `d` prefixes and `client`.
-pub(super) const NSFW_PLATFORMS: &[&str] = &["xhamster", "porntubeai", "pmvhaven"];
 
 pub(crate) use self::author::latest_profiles;
 pub use self::author::{

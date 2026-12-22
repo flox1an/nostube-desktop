@@ -142,7 +142,7 @@ impl NosTubeApp {
             let signed_in = self.session_state.scope.pubkey().is_some();
             let sub_videos: Vec<&VideoItem> = if signed_in {
                 filter_unmuted_videos(&self.community.subscriptions.items, |v| {
-                    is_short_video(v) || self.is_muted_video(v)
+                    is_short_video(v) || self.is_hidden_video(v)
                 })
             } else {
                 Vec::new()
@@ -459,7 +459,7 @@ impl NosTubeApp {
                     .videos
                     .iter()
                     .enumerate()
-                    .filter_map(|(i, v)| (!self.is_muted_video(v)).then_some(i))
+                    .filter_map(|(i, v)| (!self.is_hidden_video(v)).then_some(i))
                     .partition(|&i| is_short_video(&self.videos[i]));
                 let both_sections = !video_cards.is_empty() && !short_cards.is_empty();
                 let footer = self.render_feed_pagination_footer("grid-load-more", cx);

@@ -27,6 +27,7 @@ pub(super) const MPV_FORMAT_INT64: c_int = 4;
 pub(super) const MPV_FORMAT_DOUBLE: c_int = 5;
 
 // enum mpv_event_id
+pub(super) const MPV_ERROR_OPTION_ERROR: c_int = -7;
 pub(super) const MPV_EVENT_NONE: c_int = 0;
 pub(super) const MPV_EVENT_SHUTDOWN: c_int = 1;
 pub(super) const MPV_EVENT_START_FILE: c_int = 6;

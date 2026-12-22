@@ -2,13 +2,12 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::media_url::{is_allowed, is_fips};
 use nostr_sdk::prelude::Event;
-use url::{Host, Url};
+use url::Url;
 
 use crate::moderation::mutes::MuteListState;
-use crate::moderation::policy::{
-    ModerationDecision, ModerationPolicy, ModerationSurface, VideoModerationInput,
-};
+use crate::moderation::policy::{ModerationPolicy, ModerationSurface, VideoModerationInput};
 
 /// NIP-53 live activity event kind.
 pub const KIND_LIVE_EVENT: u16 = 30311;
@@ -57,55 +56,27 @@ fn is_hex_pubkey(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn is_private_host(url: &Url) -> bool {
-    match url.host() {
-        None => true,
-        Some(Host::Domain(domain)) => {
-            let host = domain.to_ascii_lowercase();
-            host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local")
-        }
-        Some(Host::Ipv4(ip)) => {
-            let [a, b, _, _] = ip.octets();
-            a == 0
-                || a == 10
-                || a == 127
-                || (a == 100 && (64..=127).contains(&b))
-                || (a == 169 && b == 254)
-                || (a == 172 && (16..=31).contains(&b))
-                || (a == 192 && b == 168)
-                || a >= 224
-        }
-        // Matches web rule: reject IPv6 literals rather than classifying ranges.
-        Some(Host::Ipv6(_)) => true,
-    }
-}
-
-fn public_url(raw: &str, scheme: &str) -> Option<Url> {
+/// A URL without credentials that does not lead to this computer. Its scheme is `secure`,
+/// or `plain` within FIPS, which encrypts by itself.
+fn foreign_url(raw: &str, secure: &str, plain: &str) -> Option<Url> {
     let url = Url::parse(raw.trim()).ok()?;
-    if url.scheme() != scheme {
-        return None;
-    }
-    if !url.username().is_empty() || url.password().is_some() {
-        return None;
-    }
-    if is_private_host(&url) {
-        return None;
-    }
-    Some(url)
+    let scheme_ok = url.scheme() == secure || (url.scheme() == plain && is_fips(&url));
+    let anonymous = url.username().is_empty() && url.password().is_none();
+    (scheme_ok && anonymous && is_allowed(&url)).then_some(url)
 }
 
-/// Public `wss://` relay URL without credentials or local/private/IPv6 host.
+/// `wss://` relay URL, or `ws://` within FIPS.
 pub fn safe_live_relay(raw: &str) -> Option<String> {
-    public_url(raw, "wss").map(|url| url.to_string())
+    foreign_url(raw, "wss", "ws").map(|url| url.to_string())
 }
 
-/// Public `https://` media URL without credentials or local/private/IPv6 host.
+/// `https://` media URL, or `http://` within FIPS.
 pub fn safe_live_media_url(raw: &str) -> Option<String> {
-    public_url(raw, "https").map(|url| url.to_string())
+    foreign_url(raw, "https", "http").map(|url| url.to_string())
 }
 
 fn safe_playback_url(raw: &str) -> Option<String> {
-    let url = public_url(raw, "https")?;
+    let url = foreign_url(raw, "https", "http")?;
     let path = url.path().to_ascii_lowercase();
     if path.ends_with(".m3u8") || path.ends_with(".mp4") {
         Some(url.to_string())
@@ -311,10 +282,7 @@ pub fn is_live_stream_allowed(
         alias_ids: &[],
     };
     let publisher_decision = policy.evaluate_video(&publisher_input, surface);
-    if matches!(
-        publisher_decision,
-        ModerationDecision::Block { .. } | ModerationDecision::Hide { .. }
-    ) {
+    if publisher_decision.is_hidden() {
         return false;
     }
 
@@ -326,10 +294,7 @@ pub fn is_live_stream_allowed(
         alias_ids: &[],
     };
     let host_decision = policy.evaluate_video(&host_input, surface);
-    if matches!(
-        host_decision,
-        ModerationDecision::Block { .. } | ModerationDecision::Hide { .. }
-    ) {
+    if host_decision.is_hidden() {
         return false;
     }
 
@@ -671,14 +636,10 @@ mod tests {
             "https://user:pw@cdn.example/live.m3u8",
             "https://localhost/live.m3u8",
             "https://sub.localhost/live.m3u8",
-            "https://nas.local/live.m3u8",
             "https://127.0.0.1/live.m3u8",
-            "https://10.0.0.1/live.m3u8",
-            "https://172.16.5.4/live.m3u8",
-            "https://192.168.1.2/rec.mp4",
-            "https://169.254.169.254/latest/meta-data",
-            "https://100.64.0.1/live.m3u8",
             "https://[::1]/live.m3u8",
+            "http://192.168.1.2/live.m3u8",
+            "http://user:pw@npub1xyz.fips/live.m3u8",
         ] {
             assert_eq!(safe_live_media_url(bad), None, "expected reject: {bad}");
         }
@@ -687,6 +648,22 @@ mod tests {
             Some("https://cdn.example/live.m3u8?token=1".to_string())
         );
 
+        for good in [
+            "https://192.168.1.2/live.m3u8",
+            "https://nas.local/live.m3u8",
+            "https://[2001:db8::1]/live.m3u8",
+            "http://npub1xyz.fips/live.m3u8",
+            "http://npub1xyz.fips:8080/live.m3u8",
+            "http://[fd12:3456::1]/live.m3u8",
+        ] {
+            assert_eq!(safe_live_media_url(good).as_deref(), Some(good));
+            assert_eq!(safe_playback_url(good).as_deref(), Some(good));
+        }
+
+        assert_eq!(
+            safe_live_relay("ws://npub1xyz.fips:7777"),
+            Some("ws://npub1xyz.fips:7777/".to_string())
+        );
         assert_eq!(
             safe_live_relay("wss://relay.example"),
             Some("wss://relay.example/".to_string())
@@ -697,7 +674,7 @@ mod tests {
             "wss://user:pw@relay.example",
             "wss://localhost",
             "wss://127.0.0.1",
-            "wss://10.0.0.1",
+            "ws://10.0.0.1",
             "wss://[::1]",
             "nope",
         ] {
@@ -719,14 +696,14 @@ mod tests {
                 tag(&["streaming", "https://cdn.example/page.html"]),
                 tag(&["streaming", "https://127.0.0.1/live.m3u8"]),
                 tag(&["streaming", "https://cdn.example/live.m3u8?token=1"]),
-                tag(&["recording", "https://192.168.1.2/rec.mp4"]),
+                tag(&["recording", "https://localhost/rec.mp4"]),
                 tag(&["image", "file:///tmp/poster.png"]),
                 tag(&[
                     "relays",
                     "wss://relay.example",
                     "ws://relay.example",
                     "wss://localhost",
-                    "wss://10.0.0.1",
+                    "ws://10.0.0.1",
                     "wss://relay.example/",
                 ]),
                 tag(&["content-warning", " "]),

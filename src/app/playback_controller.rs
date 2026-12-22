@@ -448,6 +448,8 @@ impl NosTubeApp {
         f(&mut self.settings, &self.player, &mut self.playback);
         nostr_feed::set_search_service_url(&self.settings.search_service_url);
         nostr_feed::set_image_proxy_url(&self.settings.image_proxy_url);
+        self.community.moderation_policy.nsfw_filter = self.settings.nsfw_filter;
+        media_url::set_own_servers(&self.settings.active_blossom_servers());
         self.images.settings_changed(
             old_proxy != self.settings.use_image_proxy
                 || old_proxy_url != self.settings.image_proxy_url

@@ -28,11 +28,13 @@ use crate::i18n::{tf, tr};
 use crate::live::chat::build_live_chat_message;
 use crate::live::model::{LiveStream, LiveStreamStatus};
 use crate::moderation::mutes::MuteSyncState;
-use crate::moderation::policy::{ModerationDecision, ModerationSurface, VideoModerationInput};
+use crate::moderation::policy::{ModerationDecision, ModerationSurface};
 use crate::moderation::reports::{ReportReason, ReportTarget, build_report_event};
 use crate::moderation::trust::DisableAttempt;
+use crate::moderation::video::{VideoAssessment, assess_video};
 use crate::nip46::{Nip46Session, SignOutcome, SignRequest, sign_event_with_session};
 use crate::nostr_feed::VideoItem;
+use crate::settings::NsfwFilter;
 use crate::{
     ActiveQueue, BG_BUTTON, BG_BUTTON_HOVER, BG_CARD, BG_CARD_HOVER, BG_CHROME, BG_ELEVATED,
     BG_SIDEBAR, BORDER_SUBTLE, BrowseMode, LiveStatusFilter, LoginReason, MainViewMode, NosTubeApp,
@@ -191,7 +193,6 @@ impl NosTubeApp {
             })
             .cloned();
 
-        self.community.moderation_policy.nsfw_filter = self.settings.nsfw_filter;
         match chosen {
             Some(preset) => {
                 self.community.moderation_policy.preset = Some(preset);
@@ -205,20 +206,6 @@ impl NosTubeApp {
                     };
             }
         }
-        let policy = &self.community.moderation_policy;
-        self.videos.retain(|video| {
-            let input = VideoModerationInput {
-                event_id: &video.id,
-                pubkey: &video.pubkey,
-                tags: &video.tags,
-                content_warning: video.content_warning.as_deref(),
-                alias_ids: &video.alias_ids,
-            };
-            !matches!(
-                policy.evaluate_video(&input, ModerationSurface::Feed),
-                ModerationDecision::Block { .. } | ModerationDecision::Hide { .. }
-            )
-        });
         cx.notify();
     }
 
@@ -278,61 +265,33 @@ impl NosTubeApp {
         .detach();
     }
 
-    /// Whether a video list should hide `video` because its author is on the user's
-    /// mute list (public and decrypted private entries). Applied when lists render, so
-    /// muting someone hides their videos at once. Author pages are exempt: opening a
-    /// profile is deliberate (see `MuteListState::is_hidden_in_surface`).
-    pub(crate) fn is_muted_video(&self, video: &VideoItem) -> bool {
-        self.community
-            .mutes
-            .is_hidden_in_surface(&video.pubkey, ModerationSurface::Feed)
-    }
-
-    pub(crate) fn is_video_allowed_by_moderation(&self, video: &VideoItem) -> bool {
-        if self.is_muted_video(video) {
-            return false;
-        }
-        let policy = &self.community.moderation_policy;
-        let nsfw_filter = self.settings.nsfw_filter;
-        let input = VideoModerationInput {
-            event_id: &video.id,
-            pubkey: &video.pubkey,
-            tags: &video.tags,
-            content_warning: video.content_warning.as_deref(),
-            alias_ids: &video.alias_ids,
-        };
-        !matches!(
-            policy.evaluate_video_with_filter(&input, ModerationSurface::Feed, nsfw_filter),
-            ModerationDecision::Block { .. } | ModerationDecision::Hide { .. }
+    pub(crate) fn assess_video(&self, video: &VideoItem) -> VideoAssessment {
+        assess_video(
+            &self.community.moderation_policy,
+            &self.community.mutes,
+            video,
         )
     }
 
-    /// Returns the NSFW warning reason for `video` from `content_warning`, the active
-    /// moderation preset (`nsfw_pubkeys`, `nsfw_event_ids`, `nsfw_tags`), or default NSFW tags.
-    pub(crate) fn video_nsfw_warning(&self, video: &VideoItem) -> Option<String> {
-        let policy = &self.community.moderation_policy;
-        let nsfw_filter = self.settings.nsfw_filter;
-        let input = VideoModerationInput {
-            event_id: &video.id,
-            pubkey: &video.pubkey,
-            tags: &video.tags,
-            content_warning: video.content_warning.as_deref(),
-            alias_ids: &video.alias_ids,
-        };
-        match policy.evaluate_video_with_filter(&input, ModerationSurface::Feed, nsfw_filter) {
-            ModerationDecision::Warn { reason } | ModerationDecision::Hide { reason } => {
-                Some(reason)
-            }
-            _ => None,
-        }
+    /// Whether video lists leave out `video`: its author is muted, or moderation blocks it
+    /// or hides it as NSFW. Applied when lists render, because mutes, the preset and the
+    /// setting can change after a list was loaded. Author pages, playlists and the history
+    /// are exempt: opening them is deliberate (see `MuteListState::is_hidden_in_surface`).
+    pub(crate) fn is_hidden_video(&self, video: &VideoItem) -> bool {
+        self.assess_video(video).hidden
+    }
+
+    /// Why the thumbnail of `video` gets an NSFW label, unless the user has turned it off.
+    pub(crate) fn nsfw_label(&self, video: &VideoItem) -> Option<String> {
+        (self.settings.nsfw_filter != NsfwFilter::Show)
+            .then(|| self.assess_video(video).nsfw_reason)
+            .flatten()
     }
 
     /// Whether `pubkey` is marked as NSFW by the active moderation preset.
     pub(crate) fn is_author_nsfw(&self, pubkey: &str) -> bool {
         matches!(
-            self.community
-                .moderation_policy
-                .evaluate_author_with_filter(pubkey, self.settings.nsfw_filter),
+            self.community.moderation_policy.evaluate_author(pubkey),
             ModerationDecision::Warn { .. } | ModerationDecision::Hide { .. }
         )
     }

@@ -189,7 +189,7 @@ impl NosTubeApp {
             ImageRequest::video(video, self.settings.use_image_proxy)
         });
         if self.settings.nsfw_filter == NsfwFilter::Warning
-            && self.video_nsfw_warning(video).is_some()
+            && self.nsfw_label(video).is_some()
             && let Some(loaded) = slot.loaded.as_ref()
         {
             slot.loaded = Some(self.images.blurred_copy(&key, loaded));

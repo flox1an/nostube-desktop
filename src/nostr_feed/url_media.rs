@@ -202,10 +202,12 @@ fn is_image_proxy(url: &Url) -> bool {
 
 fn allowed_image_url(raw: &str, use_proxy: bool) -> Option<Url> {
     let url = Url::parse(raw).ok()?;
-    (matches!(url.scheme(), "http" | "https")
-        && url.has_host()
-        && (use_proxy || !is_image_proxy(&url)))
-    .then_some(url)
+    let allowed = if is_image_proxy(&url) {
+        use_proxy
+    } else {
+        crate::media_url::is_allowed(&url)
+    };
+    (matches!(url.scheme(), "http" | "https") && url.has_host() && allowed).then_some(url)
 }
 
 pub(super) fn image_candidates<'a>(
@@ -325,8 +327,10 @@ pub async fn fetch_image_bgra(
             reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(10))
                 .redirect(reqwest::redirect::Policy::custom(|attempt| {
-                    if is_image_proxy(attempt.url()) || attempt.previous().len() >= 10 {
+                    if is_image_proxy(attempt.url()) {
                         attempt.error("image redirect blocked")
+                    } else if let Some(error) = crate::media_url::redirect_error(&attempt) {
+                        attempt.error(error)
                     } else {
                         attempt.follow()
                     }

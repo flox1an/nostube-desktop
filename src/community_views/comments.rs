@@ -124,16 +124,10 @@ impl NosTubeApp {
             video_ref: video_ref.clone(),
         };
 
-        let decision = self.community.moderation_policy.evaluate_video(
-            &VideoModerationInput {
-                event_id: &video.id,
-                pubkey: &video.pubkey,
-                tags: &video.tags,
-                content_warning: video.content_warning.as_deref(),
-                alias_ids: &video.alias_ids,
-            },
-            ModerationSurface::DirectLink,
-        );
+        let decision = self
+            .community
+            .moderation_policy
+            .evaluate_video(&video.into(), ModerationSurface::DirectLink);
 
         div()
             .flex()

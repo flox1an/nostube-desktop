@@ -4,13 +4,15 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use nostr_sdk::prelude::{Event, EventId, Filter};
 
+use super::KIND_PLAYLIST;
 use super::types::{AuthorPlaylist, ParsedVariant, PlaylistRef, VideoItem, VideoVariant};
 use super::url_media::{
-    is_hls_media, is_http_url, is_playable_media, is_sha256_hex, is_youtube_url, non_empty_trimmed,
+    is_hls_media, is_playable_media, is_sha256_hex, is_youtube_url, non_empty_trimmed,
     normalize_archive_org_url, normalize_blossom_servers, parse_dim_height, parse_duration_secs,
     parse_published_at, resolve_blossom_hash_and_ext, strip_urls, variant_format_rank,
 };
-use super::{KIND_PLAYLIST, NSFW_PLATFORMS, NSFW_TAGS};
+use crate::media_url::foreign_http_url;
+use crate::moderation::video::is_nsfw_event_tag;
 use crate::video_ref::{
     KIND_ADDRESSABLE_SHORT, KIND_ADDRESSABLE_VIDEO, KIND_REGULAR_SHORT, KIND_REGULAR_VIDEO,
     VideoKey, is_addressable_video_kind, merge_alias_lists,
@@ -96,8 +98,7 @@ pub(super) fn parse_playlist_event(event: &Event) -> Option<AuthorPlaylist> {
             }
             "image" => {
                 if image.is_none()
-                    && let Some(val) = non_empty_trimmed(slice.get(1))
-                    && is_http_url(&val)
+                    && let Some(val) = slice.get(1).and_then(|raw| foreign_http_url(raw))
                 {
                     image = Some(normalize_archive_org_url(&val));
                 }
@@ -172,7 +173,11 @@ pub(super) fn parse_video_event(
         return None;
     }
 
-    if hide_nsfw && is_nsfw_event(event) {
+    let is_nsfw = event
+        .tags
+        .iter()
+        .any(|tag| is_nsfw_event_tag(tag.as_slice()));
+    if hide_nsfw && is_nsfw {
         return None;
     }
 
@@ -192,8 +197,6 @@ pub(super) fn parse_video_event(
     let mut tags: Vec<String> = Vec::new();
     let mut seen_tags: HashSet<String> = HashSet::new();
     let mut content_warning: Option<String> = None;
-    let mut has_content_warning_tag = false;
-    let mut has_nsfw_tag = false;
 
     for tag in event.tags.iter() {
         let slice = tag.as_slice();
@@ -230,8 +233,7 @@ pub(super) fn parse_video_event(
             }
             "thumb" => {
                 if thumb_tag.is_none()
-                    && let Some(val) = non_empty_trimmed(slice.get(1))
-                    && is_http_url(&val)
+                    && let Some(val) = slice.get(1).and_then(|raw| foreign_http_url(raw))
                 {
                     thumb_tag = Some(normalize_archive_org_url(&val));
                 }
@@ -258,7 +260,6 @@ pub(super) fn parse_video_event(
                 }
             }
             "content-warning" => {
-                has_content_warning_tag = true;
                 if content_warning.is_none()
                     && let Some(val) = non_empty_trimmed(slice.get(1))
                 {
@@ -266,19 +267,14 @@ pub(super) fn parse_video_event(
                 }
             }
             "t" => {
-                if let Some(val) = non_empty_trimmed(slice.get(1)) {
-                    if NSFW_TAGS.contains(&val.to_ascii_lowercase().as_str()) {
-                        has_nsfw_tag = true;
-                    }
-                    if seen_tags.insert(val.to_ascii_lowercase()) {
-                        tags.push(val);
-                    }
+                if let Some(val) = non_empty_trimmed(slice.get(1))
+                    && seen_tags.insert(val.to_ascii_lowercase())
+                {
+                    tags.push(val);
                 }
             }
             "text-track" => {
-                if let Some(track_url) = non_empty_trimmed(slice.get(1))
-                    && is_http_url(&track_url)
-                {
+                if let Some(track_url) = slice.get(1).and_then(|raw| foreign_http_url(raw)) {
                     let lang = slice
                         .get(2)
                         .map(|s| s.trim().to_string())
@@ -303,8 +299,7 @@ pub(super) fn parse_video_event(
     }
 
     if !has_imeta
-        && let Some(url) = legacy_url
-        && is_http_url(&url)
+        && let Some(url) = legacy_url.as_deref().and_then(foreign_http_url)
         && !is_youtube_url(&url)
         && is_playable_media(&url, legacy_mime.as_deref())
     {
@@ -393,22 +388,14 @@ pub(super) fn parse_video_event(
 
     let mut thumbnail_candidates: Vec<String> = Vec::new();
     for url in imeta_images.into_iter().chain(thumb_tag) {
-        let url = url.trim().to_string();
-        if is_http_url(&url) && !thumbnail_candidates.contains(&url) {
+        if !thumbnail_candidates.contains(&url) {
             thumbnail_candidates.push(url);
         }
     }
     let mut thumbnail_candidates = thumbnail_candidates.into_iter();
     let thumbnail_url = thumbnail_candidates.next();
     let thumbnail_fallbacks: Vec<String> = thumbnail_candidates.collect();
-    has_nsfw_tag |= event.tags.iter().any(|tag| {
-        let slice = tag.as_slice();
-        matches!(
-            (slice.first(), slice.get(1)),
-            (Some(name), Some(value)) if is_nsfw_marker(name, value)
-        )
-    });
-    if content_warning.is_none() && (has_content_warning_tag || has_nsfw_tag) {
+    if content_warning.is_none() && is_nsfw {
         content_warning = Some("NSFW".to_string());
     }
 
@@ -535,13 +522,13 @@ fn parse_imeta_tag(
                 }
             }
             "image" => {
-                if is_http_url(value) {
-                    images.push(normalize_archive_org_url(value));
+                if let Some(url) = foreign_http_url(value) {
+                    images.push(normalize_archive_org_url(&url));
                 }
             }
             "fallback" => {
-                if is_http_url(value) && !is_youtube_url(value) {
-                    fallback_urls.push(normalize_archive_org_url(value));
+                if let Some(url) = foreign_http_url(value).filter(|url| !is_youtube_url(url)) {
+                    fallback_urls.push(normalize_archive_org_url(&url));
                 }
             }
             "alt" => {
@@ -557,7 +544,8 @@ fn parse_imeta_tag(
     }
 
     let variant = url.and_then(|u| {
-        if !is_http_url(&u) || is_youtube_url(&u) || !is_playable_media(&u, mime_type.as_deref()) {
+        let u = foreign_http_url(&u)?;
+        if is_youtube_url(&u) || !is_playable_media(&u, mime_type.as_deref()) {
             return None;
         }
         let u = normalize_archive_org_url(&u);
@@ -584,35 +572,4 @@ fn parse_imeta_tag(
     }
 
     Some((variant, images, alt))
-}
-
-fn is_nsfw_event(event: &Event) -> bool {
-    for tag in event.tags.iter() {
-        let slice = tag.as_slice();
-        let Some(name) = slice.first().map(String::as_str) else {
-            continue;
-        };
-        if name.eq_ignore_ascii_case("content-warning") {
-            return true;
-        }
-        if let Some(val) = slice.get(1)
-            && is_nsfw_marker(name, val)
-        {
-            return true;
-        }
-    }
-    false
-}
-
-/// Whether one tag marks the video as adult content without a NIP-36 content-warning:
-/// an NSFW hashtag, or an import from an adult platform (`d` prefix, `client`, `source`),
-/// as in nostube web's `hasNsfwPlatformAttributes`.
-fn is_nsfw_marker(name: &str, value: &str) -> bool {
-    let value = value.trim().to_ascii_lowercase();
-    match name {
-        "t" => NSFW_TAGS.contains(&value.as_str()),
-        "d" => NSFW_PLATFORMS.iter().any(|p| value.starts_with(p)),
-        "client" | "source" => NSFW_PLATFORMS.contains(&value.as_str()),
-        _ => false,
-    }
 }

@@ -25,6 +25,9 @@ mod window_output;
 mod picture;
 use picture::Picture;
 
+#[path = "mpv_source.rs"]
+mod source;
+
 #[path = "mpv_control.rs"]
 mod control;
 use control::control_loop;
@@ -314,10 +317,6 @@ impl MpvPlayer {
                 c"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
             ),
             (c"hls-bitrate", c"max"),
-            (
-                c"demuxer-lavf-o",
-                c"reconnect=1,reconnect_streamed=1,reconnect_delay_max=5",
-            ),
             (c"volume", c"80"),
             (c"osc", c"no"),
             (c"osd-level", c"0"),

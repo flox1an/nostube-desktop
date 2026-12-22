@@ -38,11 +38,7 @@ impl NosTubeApp {
         let video_for_click = video.clone();
 
         let portrait = is_short_video(video);
-        let warning = if self.settings.nsfw_filter != NsfwFilter::Show {
-            self.video_nsfw_warning(video)
-        } else {
-            None
-        };
+        let warning = self.nsfw_label(video);
         let (thumb_w, thumb_h) = match (number_label.is_some(), portrait) {
             (true, true) => (48.0, 72.0),
             (false, true) => (64.0, 96.0),
@@ -233,11 +229,7 @@ impl NosTubeApp {
         let progress = self
             .history_progress(&video.id)
             .filter(|value| *value > 0.01 && *value < 0.99);
-        let warning = if self.settings.nsfw_filter != NsfwFilter::Show {
-            self.video_nsfw_warning(video)
-        } else {
-            None
-        };
+        let warning = self.nsfw_label(video);
 
         div()
             .id((id_prefix, idx))

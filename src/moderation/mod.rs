@@ -5,3 +5,4 @@ pub mod relatr;
 pub mod reports;
 pub mod trust;
 pub mod trust_cache;
+pub mod video;

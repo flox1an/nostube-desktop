@@ -18,6 +18,7 @@ mod keychain;
 mod live;
 mod local_relay;
 mod media_cache;
+mod media_url;
 mod moderation;
 mod mpv_player;
 mod nip46;
@@ -475,6 +476,7 @@ impl NosTubeApp {
             _ping_task: None,
             _poll_task: None,
         };
+        app.community.moderation_policy.nsfw_filter = app.settings.nsfw_filter;
         app.start_image_receiver(image_result_rx, cx);
         app.start_local(cx);
         app.load_moderation_presets(cx);
@@ -575,6 +577,7 @@ fn main() {
     }
     nostr_feed::set_search_service_url(&settings.search_service_url);
     nostr_feed::set_image_proxy_url(&settings.image_proxy_url);
+    media_url::set_own_servers(&settings.active_blossom_servers());
     accent::set(settings.accent());
     let lang = settings.language;
 

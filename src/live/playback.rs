@@ -56,7 +56,7 @@ impl std::error::Error for LivePlaybackError {}
 /// Production callers MUST pass `test_override_url: None`. When `None`, the
 /// stream URL (`streaming_url` for live/stale, `recording_url` for ended) is
 /// always validated through [`safe_live_media_url`], rejecting `file://`,
-/// `localhost`, loopback, private IPs, and IPv6 literals from foreign events.
+/// this computer, and unencrypted URLs outside FIPS from foreign events.
 ///
 /// `test_override_url` is a test-only hook allowing local HLS fixture manifests
 /// to be exercised without relaxing foreign event validation.
@@ -220,14 +220,12 @@ mod tests {
     }
 
     #[test]
-    fn foreign_event_with_local_or_private_url_is_strictly_rejected() {
+    fn foreign_event_with_url_of_this_computer_is_strictly_rejected() {
         for bad_url in [
             "http://cdn.example/live.m3u8",
             "file:///tmp/manifest.m3u8",
             "https://127.0.0.1/live.m3u8",
             "https://localhost/live.m3u8",
-            "https://10.0.0.5/live.m3u8",
-            "https://192.168.1.10/live.m3u8",
             "https://[::1]/live.m3u8",
         ] {
             let mut stream = sample_stream(LiveStreamStatus::Live);

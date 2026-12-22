@@ -74,7 +74,7 @@ impl NosTubeApp {
             };
             let description = truncate_chars(&video.description, 2000);
             let meta_suffix = video_warning_text(video)
-                .or_else(|| self.video_nsfw_warning(video))
+                .or_else(|| self.assess_video(video).nsfw_reason)
                 .map(|warning| tf(lang, "info.warning_suffix", &[&warning]))
                 .unwrap_or_default();
 
@@ -89,7 +89,7 @@ impl NosTubeApp {
                 for (idx, related) in self
                     .related_videos
                     .iter()
-                    .filter(|v| !self.is_muted_video(v))
+                    .filter(|v| !self.is_hidden_video(v))
                     .enumerate()
                 {
                     let is_current = self

@@ -132,7 +132,7 @@ impl NosTubeApp {
             .items
             .iter()
             .enumerate()
-            .filter_map(|(i, v)| (!self.is_muted_video(v)).then_some(i))
+            .filter_map(|(i, v)| (!self.is_hidden_video(v)).then_some(i))
             .collect();
 
         div()

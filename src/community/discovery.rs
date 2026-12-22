@@ -3,9 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::moderation::mutes::MuteListState;
-use crate::moderation::policy::{
-    ModerationDecision, ModerationPolicy, ModerationSurface, VideoModerationInput,
-};
+use crate::moderation::policy::{ModerationDecision, ModerationPolicy, ModerationSurface};
 use crate::moderation::trust::{TrustFilterConfig, TrustScore, TrustSurface, evaluate_trust};
 use crate::nostr_feed::VideoItem;
 use crate::video_ref::{VideoKey, merge_alias_lists};
@@ -151,15 +149,8 @@ impl DiscoveryFeedState {
         self.items
             .iter()
             .filter(|item| {
-                let input = VideoModerationInput {
-                    event_id: &item.id,
-                    pubkey: &item.pubkey,
-                    tags: &item.tags,
-                    content_warning: item.content_warning.as_deref(),
-                    alias_ids: &item.alias_ids,
-                };
                 if !matches!(
-                    policy.evaluate_video(&input, mod_surface),
+                    policy.evaluate_video(&(*item).into(), mod_surface),
                     ModerationDecision::Allow
                 ) {
                     return false;

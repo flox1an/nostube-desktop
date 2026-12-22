@@ -153,7 +153,7 @@ impl NosTubeApp {
         let entries = select_continue_watching_entries(
             self.history.continue_watching(usize::MAX),
             cols,
-            |entry| !is_short_video(&entry.video) && !self.is_muted_video(&entry.video),
+            |entry| !is_short_video(&entry.video) && !self.is_hidden_video(&entry.video),
         );
         let layout = continue_watching_layout(entries.len(), available_width);
         if matches!(layout, ContinueWatchingLayout::Hidden) {

@@ -13,10 +13,12 @@ use super::types::{
     VideoVariant,
 };
 use super::url_media::{
-    is_hls_media, is_http_url, is_youtube_url, normalize_blossom_servers, normalize_published_at,
-    page_cursor, parse_dim_height, resolve_blossom_hash_and_ext,
+    is_hls_media, is_youtube_url, normalize_blossom_servers, normalize_published_at, page_cursor,
+    parse_dim_height, resolve_blossom_hash_and_ext,
 };
-use super::{DEFAULT_RELAYS, NSFW_TAGS, search_service_url};
+use super::{DEFAULT_RELAYS, search_service_url};
+use crate::media_url::foreign_http_url;
+use crate::moderation::video::is_nsfw_hashtag;
 use crate::video_ref::{
     KIND_ADDRESSABLE_SHORT, KIND_ADDRESSABLE_VIDEO, KIND_REGULAR_SHORT, KIND_REGULAR_VIDEO,
     VideoKey,
@@ -460,12 +462,11 @@ pub(super) fn map_related_hit(
     let mut video_urls = Vec::new();
     let mut seen_urls = HashSet::new();
     for raw in &hit.urls {
-        let url = raw.trim();
-        if url.is_empty() || !is_http_url(url) || is_youtube_url(url) {
+        let Some(url) = foreign_http_url(raw).filter(|url| !is_youtube_url(url)) else {
             continue;
-        }
-        if seen_urls.insert(url.to_string()) {
-            video_urls.push(url.to_string());
+        };
+        if seen_urls.insert(url.clone()) {
+            video_urls.push(url);
         }
     }
     let primary_url = video_urls.first()?.clone();
@@ -498,11 +499,10 @@ pub(super) fn map_related_hit(
                 .chain(variant.fallback_urls.iter().map(String::as_str))
         })
         .chain(hit.images.iter().map(String::as_str))
-        .map(str::trim)
-        .filter(|url| !url.is_empty() && is_http_url(url))
+        .filter_map(foreign_http_url)
         .fold(Vec::<String>::new(), |mut acc, url| {
-            if !acc.iter().any(|seen| seen == url) {
-                acc.push(url.to_owned());
+            if !acc.contains(&url) {
+                acc.push(url);
             }
             acc
         })
@@ -626,31 +626,18 @@ pub(super) fn map_search_hit(
         if content_warning.is_some() {
             return None;
         }
-        let has_nsfw_tag = tags.iter().any(|tag| {
-            let lower = tag.to_ascii_lowercase();
-            NSFW_TAGS.contains(&lower.as_str())
-        });
-        if has_nsfw_tag {
+        if tags.iter().any(|tag| is_nsfw_hashtag(tag)) {
             return None;
         }
     }
 
-    let raw_video_url = hit
+    let video_url = hit
         .video_url
         .as_deref()
-        .map(str::trim)
-        .filter(|url| !url.is_empty())?;
-    if !is_http_url(raw_video_url) || is_youtube_url(raw_video_url) {
-        return None;
-    }
-    let video_url = raw_video_url.to_string();
+        .and_then(foreign_http_url)
+        .filter(|url| !is_youtube_url(url))?;
 
-    let thumbnail_url = hit
-        .thumbnail
-        .as_deref()
-        .map(str::trim)
-        .filter(|url| !url.is_empty() && is_http_url(url))
-        .map(ToOwned::to_owned);
+    let thumbnail_url = hit.thumbnail.as_deref().and_then(foreign_http_url);
     let thumbnail_fallbacks = Vec::new();
     let mime_type = hit
         .mime_type
@@ -692,12 +679,8 @@ pub(super) fn map_search_hit(
 
     let mut text_tracks = Vec::new();
     for track in hit.text_tracks {
-        let url = track.url.trim();
-        if is_http_url(url) {
-            text_tracks.push((
-                url.to_string(),
-                track.lang.unwrap_or_default().trim().to_string(),
-            ));
+        if let Some(url) = foreign_http_url(&track.url) {
+            text_tracks.push((url, track.lang.unwrap_or_default().trim().to_string()));
         }
     }
 
@@ -748,6 +731,7 @@ pub(super) fn http_client() -> &'static reqwest::Client {
     CLIENT.get_or_init(|| {
         reqwest::Client::builder()
             .timeout(Duration::from_secs(10))
+            .redirect(crate::media_url::redirect_policy())
             .build()
             .unwrap_or_else(|_| reqwest::Client::new())
     })

@@ -263,29 +263,7 @@ impl NosTubeApp {
                 {
                     return;
                 }
-                use crate::moderation::policy::{
-                    ModerationDecision, ModerationSurface, VideoModerationInput,
-                };
-                let surface = if feed {
-                    ModerationSurface::Feed
-                } else {
-                    ModerationSurface::Search
-                };
-                page.videos.retain(|v| {
-                    let input = VideoModerationInput {
-                        event_id: &v.id,
-                        pubkey: &v.pubkey,
-                        tags: &v.tags,
-                        content_warning: v.content_warning.as_deref(),
-                        alias_ids: &v.alias_ids,
-                    };
-                    matches!(
-                        app.community
-                            .moderation_policy
-                            .evaluate_video(&input, surface),
-                        ModerationDecision::Allow | ModerationDecision::Warn { .. }
-                    )
-                });
+                page.videos.retain(|v| !app.is_hidden_video(v));
                 app.videos = page.videos;
                 app.local.showing_cache = app.feed_loading || app.feed_error.is_some();
                 if feed {

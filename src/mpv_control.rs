@@ -5,15 +5,18 @@ use std::time::{Duration, Instant};
 
 use super::ffi::{
     MPV_END_FILE_REASON_EOF, MPV_END_FILE_REASON_ERROR, MPV_END_FILE_REASON_STOP,
-    MPV_EVENT_END_FILE, MPV_EVENT_FILE_LOADED, MPV_EVENT_NONE, MPV_EVENT_PLAYBACK_RESTART,
-    MPV_EVENT_SHUTDOWN, MPV_EVENT_START_FILE, MPV_EVENT_VIDEO_RECONFIG, MpvEvent, MpvEventEndFile,
-    MpvHandle, error_string, get_double_property, get_flag_property, get_i64_property,
-    get_string_property, mpv_wait_event, run_command, set_double_property, set_flag_property,
+    MPV_ERROR_OPTION_ERROR, MPV_EVENT_END_FILE, MPV_EVENT_FILE_LOADED, MPV_EVENT_NONE,
+    MPV_EVENT_PLAYBACK_RESTART, MPV_EVENT_SHUTDOWN, MPV_EVENT_START_FILE, MPV_EVENT_VIDEO_RECONFIG,
+    MpvEvent, MpvEventEndFile, MpvHandle, error_string, get_double_property, get_flag_property,
+    get_i64_property, get_string_property, mpv_wait_event, run_command, set_double_property,
+    set_flag_property,
 };
+use super::source::Source;
 use super::{
     Picture, PlaybackState, PlayerCommand, SendMpvHandle, lock_unpoisoned, normalize_rotation_deg,
     oriented_dimensions,
 };
+use crate::media_url::clean_http_url;
 
 #[cfg(target_os = "windows")]
 use crate::gpu_video::GpuVideo;
@@ -36,7 +39,7 @@ struct ControlContext {
     picture_shown: bool,
     #[cfg(target_os = "windows")]
     window_output: Option<super::window_output::WindowOutput>,
-    fallback_urls: Vec<String>,
+    fallback_urls: Vec<Source>,
     fallback_index: usize,
     pending_subtitles: Vec<String>,
     pending_start_secs: Option<f64>,
@@ -98,7 +101,7 @@ impl ControlContext {
     }
 
     fn load_current_fallback(&mut self, status_prefix: Option<&str>) {
-        let Some(url) = self.fallback_urls.get(self.fallback_index).cloned() else {
+        let Some(source) = self.fallback_urls.get(self.fallback_index).cloned() else {
             return;
         };
 
@@ -113,10 +116,14 @@ impl ControlContext {
             "[mpv] loading ({}/{}): {}",
             self.fallback_index + 1,
             self.fallback_urls.len(),
-            url
+            source.url
         );
 
-        let rc = run_command(self.mpv, &["loadfile", &url, "replace"]);
+        let rc = if source.apply(self.mpv) {
+            run_command(self.mpv, &["loadfile", &source.url, "replace"])
+        } else {
+            MPV_ERROR_OPTION_ERROR
+        };
         self.switching_file = rc >= 0;
         if rc >= 0 {
             let _ = set_flag_property(self.mpv, c"pause", false);
@@ -127,7 +134,7 @@ impl ControlContext {
         st.duration = 0.0;
         st.paused = false;
         st.eof = false;
-        st.current_url = Some(url);
+        st.current_url = Some(source.url);
         if rc < 0 {
             st.buffering = false;
             st.status_text = format!("Load error: {}", error_string(rc));
@@ -149,16 +156,9 @@ impl ControlContext {
                 load,
             } => {
                 self.load = load;
-                let urls: Vec<String> = urls
-                    .into_iter()
-                    .map(|u| u.trim().to_string())
-                    .filter(|u| !u.is_empty())
-                    .collect();
-                let subtitles: Vec<String> = subtitles
-                    .into_iter()
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-                    .collect();
+                let urls: Vec<Source> = urls.iter().filter_map(|u| Source::new(u)).collect();
+                let subtitles: Vec<String> =
+                    subtitles.iter().filter_map(|s| clean_http_url(s)).collect();
 
                 if urls.is_empty() {
                     self.fallback_urls.clear();
@@ -341,9 +341,8 @@ impl ControlContext {
                 self.poll_properties();
             }
             PlayerCommand::SelectUrl(url) => {
-                let url = url.trim().to_string();
-                if !url.is_empty() {
-                    self.fallback_urls = vec![url];
+                if let Some(source) = Source::new(&url) {
+                    self.fallback_urls = vec![source];
                     self.fallback_index = 0;
                     self.pending_start_secs = None;
                     self.load_current_fallback(None);
@@ -422,7 +421,7 @@ impl ControlContext {
                         eprintln!(
                             "[mpv] playback error ({}): {:?}",
                             error_string(end.error),
-                            self.fallback_urls.get(self.fallback_index)
+                            self.fallback_urls.get(self.fallback_index).map(|s| &s.url)
                         );
                         if self.fallback_index + 1 < self.fallback_urls.len() {
                             self.fallback_index += 1;

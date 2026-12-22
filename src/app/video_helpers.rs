@@ -542,7 +542,9 @@ pub(crate) fn is_local_video_item(video: &VideoItem) -> bool {
 }
 
 pub(crate) fn adhoc_video_from_local_path(path: &std::path::Path) -> VideoItem {
-    let path_str = path.to_string_lossy().into_owned();
+    // The command line may give a relative path; the player takes absolute ones only.
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let path_str = absolute.to_string_lossy().into_owned();
     let title = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -731,5 +733,18 @@ mod position_repaint_tests {
     fn seeks_and_unknown_duration() {
         assert!(position_change_visible(120.0, 30.0, 600.0));
         assert!(!position_change_visible(1.2, 1.5, 0.0));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_relative_path_becomes_absolute() {
+        let video = adhoc_video_from_local_path(std::path::Path::new("clips/a.mp4"));
+        assert!(std::path::Path::new(&video.video_urls[0]).is_absolute());
+        assert!(video.video_urls[0].ends_with("a.mp4"));
+        assert_eq!(video.title, "a.mp4");
     }
 }

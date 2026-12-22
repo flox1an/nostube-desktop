@@ -52,7 +52,7 @@ impl NosTubeApp {
                 let filtered: Vec<VideoItem> = page
                     .videos
                     .into_iter()
-                    .filter(|v| this.is_video_allowed_by_moderation(v))
+                    .filter(|v| !this.is_hidden_video(v))
                     .collect();
                 this.shorts_videos = filtered;
                 this.shorts_cursor_until = page.oldest_created_at.map(|ts| ts.saturating_sub(1));
@@ -86,7 +86,7 @@ impl NosTubeApp {
                         let filtered: Vec<VideoItem> = page
                             .videos
                             .into_iter()
-                            .filter(|v| this.is_video_allowed_by_moderation(v))
+                            .filter(|v| !this.is_hidden_video(v))
                             .collect();
                         this.remember_video_profiles(&filtered);
                         // Replacing the list invalidates any next-page fetch begun from
@@ -165,7 +165,7 @@ impl NosTubeApp {
                         let allowed: Vec<VideoItem> = page
                             .videos
                             .into_iter()
-                            .filter(|v| this.is_video_allowed_by_moderation(v))
+                            .filter(|v| !this.is_hidden_video(v))
                             .collect();
                         this.remember_video_profiles(&allowed);
                         append_new_videos(&mut this.shorts_videos, allowed);
@@ -202,7 +202,7 @@ impl NosTubeApp {
         let cards: Vec<_> = shorts
             .iter()
             .enumerate()
-            .filter_map(|(i, v)| (!self.is_muted_video(v)).then_some(i))
+            .filter_map(|(i, v)| (!self.is_hidden_video(v)).then_some(i))
             .collect();
 
         // Also fills a viewport the first page does not overflow (no scroll event then).

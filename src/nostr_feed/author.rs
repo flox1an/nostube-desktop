@@ -10,10 +10,9 @@ use super::event_parser::{
     insert_deduped_video, parse_playlist_event, parse_video_event, sorted_videos_from_dedup,
 };
 use super::types::{AuthorCatalog, AuthorPlaylist, AuthorProfile, PlaylistRef, VideoItem};
-use super::url_media::{
-    extract_nip19_token, is_http_url, non_empty_trimmed, normalize_archive_org_url,
-};
+use super::url_media::{extract_nip19_token, non_empty_trimmed, normalize_archive_org_url};
 use super::{DEFAULT_RELAYS, KIND_PLAYLIST, KIND_RELAY_LIST, METADATA_RELAY};
+use crate::media_url::foreign_http_url;
 use crate::video_ref::{
     KIND_ADDRESSABLE_SHORT, KIND_ADDRESSABLE_VIDEO, KIND_REGULAR_SHORT, KIND_REGULAR_VIDEO,
     VideoKey,
@@ -578,10 +577,10 @@ pub(super) fn apply_metadata_to_profile(content: &str, profile: &mut AuthorProfi
     profile.display_name = non_empty_trimmed_owned(metadata.display_name);
     profile.name = non_empty_trimmed_owned(metadata.name);
     profile.picture = non_empty_trimmed_owned(metadata.picture)
-        .filter(|u| is_http_url(u))
+        .and_then(|u| foreign_http_url(&u))
         .map(|u| normalize_archive_org_url(&u));
     profile.banner = non_empty_trimmed_owned(metadata.banner)
-        .filter(|u| is_http_url(u))
+        .and_then(|u| foreign_http_url(&u))
         .map(|u| normalize_archive_org_url(&u));
     profile.about = non_empty_trimmed_owned(metadata.about);
     profile.nip05 = non_empty_trimmed_owned(metadata.nip05);

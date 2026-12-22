@@ -11,7 +11,7 @@ impl NosTubeApp {
                 videos: self
                     .videos
                     .iter()
-                    .filter(|v| !self.is_muted_video(v))
+                    .filter(|v| !self.is_hidden_video(v))
                     .cloned()
                     .collect(),
             };
@@ -73,7 +73,7 @@ impl NosTubeApp {
                         let filtered: Vec<VideoItem> = page
                             .videos
                             .into_iter()
-                            .filter(|v| this.is_video_allowed_by_moderation(v))
+                            .filter(|v| !this.is_hidden_video(v))
                             .collect();
                         this.remember_video_profiles(&filtered);
                         this.videos = filtered;
@@ -307,7 +307,7 @@ impl NosTubeApp {
                 let filtered: Vec<VideoItem> = page
                     .videos
                     .into_iter()
-                    .filter(|v| this.is_video_allowed_by_moderation(v))
+                    .filter(|v| !this.is_hidden_video(v))
                     .collect();
                 if until.is_none() {
                     this.local.showing_cache = true;
@@ -634,8 +634,9 @@ impl NosTubeApp {
                 }
                 this.feed_loading_more = false;
                 match result {
-                    Ok(videos) => {
+                    Ok(mut videos) => {
                         let fetched = videos.len();
+                        videos.retain(|v| !this.is_hidden_video(v));
                         this.remember_video_profiles(&videos);
                         append_new_videos(&mut this.videos, videos);
                         let next = offset + SEARCH_RESULT_LIMIT;
@@ -725,8 +726,10 @@ impl NosTubeApp {
                 this.feed_loading_more = false;
                 match result {
                     Ok(page) => {
-                        this.remember_video_profiles(&page.videos);
-                        append_new_videos(&mut this.videos, page.videos);
+                        let mut videos = page.videos;
+                        videos.retain(|v| !this.is_hidden_video(v));
+                        this.remember_video_profiles(&videos);
+                        append_new_videos(&mut this.videos, videos);
 
                         this.feed_cursor_until =
                             page.oldest_created_at.map(|ts| ts.saturating_sub(1));

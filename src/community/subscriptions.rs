@@ -4,9 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::community::session::{QueryTicket, RelayTarget, SessionState, normalize_relay_url};
-use crate::moderation::policy::{
-    ModerationDecision, ModerationPolicy, ModerationSurface, VideoModerationInput,
-};
+use crate::moderation::policy::{ModerationPolicy, ModerationSurface};
 use crate::nostr_feed::VideoItem;
 use crate::video_ref::{VideoKey, merge_alias_lists};
 
@@ -221,17 +219,9 @@ impl SubscriptionsFeedState {
         }
 
         merged.retain(|item| {
-            let input = VideoModerationInput {
-                event_id: &item.id,
-                pubkey: &item.pubkey,
-                tags: &item.tags,
-                content_warning: item.content_warning.as_deref(),
-                alias_ids: &item.alias_ids,
-            };
-            matches!(
-                policy.evaluate_video(&input, ModerationSurface::Subscriptions),
-                ModerationDecision::Allow | ModerationDecision::Warn { .. }
-            )
+            !policy
+                .evaluate_video(&item.into(), ModerationSurface::Subscriptions)
+                .is_hidden()
         });
 
         merged.sort_by(|a, b| {

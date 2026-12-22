@@ -329,7 +329,7 @@ impl NosTubeApp {
 
     pub(crate) fn active_queue_videos(&self) -> impl Iterator<Item = &VideoItem> {
         // Explicit playlists and history keep their order and membership.
-        let (videos, filter_muted): (&[VideoItem], bool) = match &self.active_queue {
+        let (videos, filter_hidden): (&[VideoItem], bool) = match &self.active_queue {
             ActiveQueue::GlobalFeed => (&self.videos, true),
             ActiveQueue::ShortsFeed => (&self.shorts_videos, true),
             ActiveQueue::AuthorVideos => (
@@ -349,7 +349,7 @@ impl NosTubeApp {
         };
         videos
             .iter()
-            .filter(move |v| !filter_muted || !self.is_muted_video(v))
+            .filter(move |v| !filter_hidden || !self.is_hidden_video(v))
     }
 
     pub(crate) fn playlist_progress_badge(&self) -> Option<String> {
