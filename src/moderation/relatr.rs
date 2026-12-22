@@ -4,17 +4,13 @@
 //! tool call, NIP-44 encrypted inside a gift wrap. Requests are signed with a key made up
 //! for this run, so the service never learns which account is asking.
 
-use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
 use futures::StreamExt;
 use nostr_sdk::prelude::*;
 use serde_json::{Value, json};
-
-use super::trust::{MAX_BATCH_SIZE, MIN_BATCH_INTERVAL_SECS};
 
 const SERVER_PUBKEY: &str = "d3aa7e54cc5fc3e2390984bfc6faabfa1a9316118c30dff53b47e3dabe655aef";
 const RELAYS: [&str; 3] = [
@@ -26,8 +22,6 @@ const KIND_MESSAGE: u16 = 25910;
 const KIND_GIFT_WRAP: u16 = 1059;
 const KIND_EPHEMERAL_GIFT_WRAP: u16 = 21059;
 const TIMEOUT: Duration = Duration::from_secs(30);
-const MAX_ATTEMPTS: u8 = 3;
-const FAILURE_PAUSE: Duration = Duration::from_secs(60);
 
 /// Coarse trust level behind the badge color; thresholds match the web app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,79 +43,14 @@ impl TrustLevel {
     }
 }
 
-/// Scores known in this run. Rendering only records demand ([`Self::get`]); the app loop
-/// sends one bounded batch at a time.
-#[derive(Default)]
-pub struct PersonalScores {
-    scores: HashMap<String, f64>,
-    wanted: RefCell<BTreeSet<String>>,
-    attempts: HashMap<String, u8>,
-    in_flight: bool,
-    not_before: Option<Instant>,
-}
-
-impl PersonalScores {
-    /// The score of `pubkey`, asking for it if it is unknown.
-    pub fn get(&self, pubkey: &str) -> Option<f64> {
-        let score = self.scores.get(pubkey).copied();
-        if score.is_none()
-            && self.attempts.get(pubkey).copied().unwrap_or(0) < MAX_ATTEMPTS
-            && !self.wanted.borrow().contains(pubkey)
-        {
-            self.wanted.borrow_mut().insert(pubkey.to_owned());
-        }
-        score
-    }
-
-    /// The next accounts to ask for; empty while a request runs or the pause after it lasts.
-    pub fn take_batch(&mut self, now: Instant) -> Vec<String> {
-        if self.in_flight || self.not_before.is_some_and(|at| now < at) {
-            return Vec::new();
-        }
-        let wanted = self.wanted.get_mut();
-        let batch: Vec<String> = wanted.iter().take(MAX_BATCH_SIZE).cloned().collect();
-        for pubkey in &batch {
-            wanted.remove(pubkey);
-            *self.attempts.entry(pubkey.clone()).or_default() += 1;
-        }
-        self.in_flight = !batch.is_empty();
-        batch
-    }
-
-    /// Forgets who is still to be asked for, once nobody wants to see scores any more.
-    pub fn clear_demand(&mut self) {
-        self.wanted.get_mut().clear();
-    }
-
-    /// Stores the answer to `batch`; `None` if the service could not be reached. Accounts
-    /// without a score are asked for again, up to [`MAX_ATTEMPTS`] answers in total.
-    pub fn finish_batch(
-        &mut self,
-        batch: Vec<String>,
-        answer: Option<Vec<(String, f64)>>,
-        now: Instant,
-    ) {
-        self.in_flight = false;
-        let pause = if answer.is_some() {
-            Duration::from_secs(MIN_BATCH_INTERVAL_SECS)
-        } else {
-            FAILURE_PAUSE
-        };
-        self.not_before = Some(now + pause);
-        let Some(found) = answer else {
-            // Being offline says nothing about the accounts.
-            for pubkey in &batch {
-                self.attempts.remove(pubkey);
-            }
-            return;
-        };
-        self.scores
-            .extend(found.into_iter().filter(|(key, _)| batch.contains(key)));
-        for pubkey in batch {
-            // Records the demand again if the answer is still missing.
-            self.get(&pubkey);
-        }
-    }
+/// What the service said about a batch.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Answer {
+    /// Accounts it knows nothing about are left out.
+    Scores(Vec<(String, f64)>),
+    /// An error, or something unreadable. Says nothing about the accounts, but asking for
+    /// the same batch forever would block the others.
+    Refused,
 }
 
 fn request_json(id: u64, pubkeys: &[String]) -> Value {
@@ -137,15 +66,14 @@ fn request_json(id: u64, pubkeys: &[String]) -> Value {
 }
 
 /// Reads the scores out of a JSON-RPC response. `None` if the message is not the response
-/// to request `id`. An error counts as an answer without scores, so that a batch the
-/// service cannot handle is given up on instead of blocking the others.
-fn parse_response(message: &Value, id: u64) -> Option<Vec<(String, f64)>> {
+/// to request `id`.
+fn parse_response(message: &Value, id: u64) -> Option<Answer> {
     if message["id"].as_u64() != Some(id) {
         return None;
     }
     if !message["error"].is_null() || message["result"]["isError"] == json!(true) {
         eprintln!("[trust] the service returned an error");
-        return Some(Vec::new());
+        return Some(Answer::Refused);
     }
     let result = &message["result"];
     let text = result["content"]
@@ -157,9 +85,12 @@ fn parse_response(message: &Value, id: u64) -> Option<Vec<(String, f64)>> {
     let entries = result["structuredContent"]["trustScores"]
         .as_array()
         .or_else(|| text.as_ref()?["trustScores"].as_array());
+    let Some(entries) = entries else {
+        eprintln!("[trust] unreadable answer");
+        return Some(Answer::Refused);
+    };
     let scores = entries
-        .into_iter()
-        .flatten()
+        .iter()
         .filter_map(|entry| {
             let score = entry["score"]
                 .as_f64()
@@ -167,7 +98,7 @@ fn parse_response(message: &Value, id: u64) -> Option<Vec<(String, f64)>> {
             Some((entry["targetPubkey"].as_str()?.to_owned(), score))
         })
         .collect();
-    Some(scores)
+    Some(Answer::Scores(scores))
 }
 
 fn gift_wrap(keys: &Keys, server: &PublicKey, message: &Value) -> Result<Event> {
@@ -204,8 +135,8 @@ fn unwrap_answer(keys: &Keys, server: &PublicKey, event: &Event) -> Option<Value
     serde_json::from_str(&inner.content).ok()
 }
 
-/// Asks Relatr for the personal scores of up to [`MAX_BATCH_SIZE`] accounts.
-pub async fn fetch_scores(pubkeys: &[String]) -> Result<Vec<(String, f64)>> {
+/// Asks Relatr for the personal scores of up to [`super::trust::MAX_BATCH_SIZE`] accounts.
+pub async fn fetch_scores(pubkeys: &[String]) -> Result<Answer> {
     static KEYS: OnceLock<Keys> = OnceLock::new();
     let keys = KEYS.get_or_init(Keys::generate);
     let server = PublicKey::from_hex(SERVER_PUBKEY)?;
@@ -223,7 +154,7 @@ async fn ask(
     keys: &Keys,
     server: &PublicKey,
     pubkeys: &[String],
-) -> Result<Vec<(String, f64)>> {
+) -> Result<Answer> {
     client.connect().and_wait(Duration::from_secs(5)).await;
     // Listen before subscribing and asking, so that no answer is missed.
     let mut notifications = client.notifications();
@@ -248,9 +179,9 @@ async fn ask(
     while let Some(notification) = notifications.next().await {
         if let ClientNotification::Event { event, .. } = notification
             && let Some(message) = unwrap_answer(keys, server, &event)
-            && let Some(scores) = parse_response(&message, id)
+            && let Some(answer) = parse_response(&message, id)
         {
-            return Ok(scores);
+            return Ok(answer);
         }
     }
     bail!("relay connection closed")
@@ -269,59 +200,13 @@ mod tests {
     }
 
     #[test]
-    fn batches_are_bounded_paused_and_given_up_on() {
-        let mut scores = PersonalScores::default();
-        let start = Instant::now();
-        for i in 0..25 {
-            assert_eq!(scores.get(&format!("{i:02}")), None);
-        }
-        let first = scores.take_batch(start);
-        assert_eq!(first.len(), MAX_BATCH_SIZE);
-        assert!(scores.take_batch(start).is_empty(), "one at a time");
-
-        // Everyone but "00" gets a score; a key nobody asked for is ignored.
-        let mut found: Vec<_> = first[1..].iter().map(|k| (k.clone(), 0.5)).collect();
-        found.push(("stranger".into(), 1.0));
-        scores.finish_batch(first, Some(found), start);
-        assert_eq!(scores.get("01"), Some(0.5));
-        assert_eq!(scores.get("stranger"), None);
-        assert!(scores.take_batch(start).is_empty(), "pause between batches");
-
-        let mut now = start;
-        let mut asked = 0;
-        for _ in 0..10 {
-            now += Duration::from_secs(MIN_BATCH_INTERVAL_SECS);
-            let batch = scores.take_batch(now);
-            asked += batch.iter().filter(|k| *k == "00").count();
-            scores.finish_batch(batch, Some(Vec::new()), now);
-        }
-        assert_eq!(asked, usize::from(MAX_ATTEMPTS) - 1);
-    }
-
-    #[test]
-    fn outages_do_not_use_up_attempts() {
-        let mut scores = PersonalScores::default();
-        let mut now = Instant::now();
-        for _ in 0..5 {
-            scores.get("aa");
-            assert_eq!(scores.take_batch(now), ["aa"]);
-            scores.finish_batch(vec!["aa".into()], None, now);
-            assert!(scores.take_batch(now + Duration::from_secs(30)).is_empty());
-            now += FAILURE_PAUSE;
-        }
-        scores.get("aa");
-        scores.clear_demand();
-        assert!(scores.take_batch(now).is_empty());
-    }
-
-    #[test]
     fn response_scores_come_from_structured_or_text_content() {
         let list = json!({"trustScores": [
             {"targetPubkey": "aa", "score": 0.8},
             {"targetPubkey": "bb", "score": 7},
             {"targetPubkey": "cc"},
         ]});
-        let expected = vec![("aa".to_string(), 0.8)];
+        let expected = Answer::Scores(vec![("aa".to_string(), 0.8)]);
         let structured = json!({"id": 5, "result": {"structuredContent": list}});
         assert_eq!(parse_response(&structured, 5).unwrap(), expected);
         let text =
@@ -330,7 +215,9 @@ mod tests {
 
         assert!(parse_response(&structured, 6).is_none(), "other request");
         let error = json!({"id": 5, "error": {"code": -1}});
-        assert_eq!(parse_response(&error, 5), Some(Vec::new()));
+        assert_eq!(parse_response(&error, 5), Some(Answer::Refused));
+        let unreadable = json!({"id": 5, "result": {}});
+        assert_eq!(parse_response(&unreadable, 5), Some(Answer::Refused));
     }
 
     #[test]
@@ -349,8 +236,8 @@ mod tests {
     #[ignore = "needs network"]
     async fn live_service_answers() {
         let fiatjaf = "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d";
-        let scores = fetch_scores(&[fiatjaf.to_string()]).await.unwrap();
-        assert_eq!(scores.len(), 1);
-        println!("{scores:?}");
+        let answer = fetch_scores(&[fiatjaf.to_string()]).await.unwrap();
+        println!("{answer:?}");
+        assert!(matches!(answer, Answer::Scores(scores) if scores.len() == 1));
     }
 }

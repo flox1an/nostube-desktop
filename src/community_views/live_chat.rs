@@ -64,7 +64,8 @@ impl NosTubeApp {
             self.personal_scores.clear_demand();
             return;
         }
-        let batch = self.personal_scores.take_batch(Instant::now());
+        let me = self.session_state.scope.pubkey();
+        let batch = self.personal_scores.take_batch(me, Instant::now());
         if batch.is_empty() {
             return;
         }
@@ -80,8 +81,12 @@ impl NosTubeApp {
                 Err(_) => None,
             };
             let _ = this.update(cx, |this, cx| {
+                let answered = answer.is_some();
                 this.personal_scores
                     .finish_batch(batch, answer, Instant::now());
+                if answered {
+                    this.personal_scores.save();
+                }
                 cx.notify();
             });
         })
