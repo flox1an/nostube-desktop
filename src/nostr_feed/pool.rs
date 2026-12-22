@@ -12,7 +12,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use nostr_sdk::client::FetchEvents;
-use nostr_sdk::prelude::{Client, Filter, RelayUrl};
+use nostr_sdk::prelude::{Client, Filter, Relay, RelayUrl};
 
 /// Connections kept open at most; the least recently used beyond this are closed.
 const MAX_POOLED_RELAYS: usize = 32;
@@ -64,6 +64,47 @@ fn touch_and_pick_evictions(
 
 async fn is_connected(url: &RelayUrl) -> bool {
     matches!(shared().relay(url).await, Ok(Some(relay)) if relay.status().is_connected())
+}
+
+/// Relay hints taken from foreign links and events; they cost a connection each.
+const MAX_FOREIGN_HINTS: usize = 8;
+
+/// Keeps at most `MAX_FOREIGN_HINTS` distinct `wss://` relays from foreign input, in order.
+/// Meant for hints only: relays the user configured are not filtered.
+pub(crate) fn limit_hint_relays<S: AsRef<str>>(hints: &[S]) -> Vec<String> {
+    let mut seen = Vec::new();
+    let mut out = Vec::new();
+    for hint in hints {
+        let hint = hint.as_ref().trim();
+        if !hint.to_ascii_lowercase().starts_with("wss://") {
+            continue;
+        }
+        let Ok(url) = RelayUrl::parse(hint) else {
+            continue;
+        };
+        if seen.contains(&url) {
+            continue;
+        }
+        out.push(hint.to_string());
+        seen.push(url);
+        if out.len() == MAX_FOREIGN_HINTS {
+            break;
+        }
+    }
+    out
+}
+
+/// The pooled connection to `url` if it is connected right now. Never adds a relay;
+/// a hit counts as use so the relay is not evicted while an event is sent over it.
+pub(crate) async fn connected_relay(url: &str) -> Option<Relay> {
+    let url = RelayUrl::parse(url.trim()).ok()?;
+    let relay = shared().relay(&url).await.ok()??;
+    if !relay.status().is_connected() {
+        return None;
+    }
+    let mut used = last_used().lock().unwrap_or_else(|e| e.into_inner());
+    used.insert(url, Instant::now());
+    Some(relay)
 }
 
 /// A view on the shared client limited to the relays added through it.
@@ -181,6 +222,25 @@ mod tests {
 
     fn url(n: usize) -> RelayUrl {
         RelayUrl::parse(&format!("wss://relay{n}.example.com")).unwrap()
+    }
+
+    #[test]
+    fn hints_are_limited_to_distinct_wss_relays() {
+        let hints = [
+            "ws://plain.example.com",
+            "wss://a.example.com",
+            " WSS://A.example.com/ ",
+            "https://not-a-relay.example.com",
+            "wss://b.example.com",
+        ];
+        assert_eq!(
+            limit_hint_relays(&hints),
+            vec!["wss://a.example.com", "wss://b.example.com"]
+        );
+        let many: Vec<String> = (0..20).map(|n| format!("wss://r{n}.example.com")).collect();
+        let limited = limit_hint_relays(&many);
+        assert_eq!(limited.len(), 8);
+        assert_eq!(limited[7], "wss://r7.example.com");
     }
 
     #[test]

@@ -6,7 +6,10 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use nostr_sdk::prelude::{Client, Event, Filter, Kind, PublicKey, SingleLetterTag};
+use nostr_sdk::client::Output;
+use nostr_sdk::prelude::{
+    Client, ErrorKind, Event, EventId, Filter, Kind, PublicKey, SingleLetterTag,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::community::comments::{CommentDraftStore, VideoCommentsState};
@@ -243,6 +246,31 @@ fn filter_ws_relays(relays: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// Many relays refuse a REQ with too many filters or too large a message.
+const MAX_FILTERS_PER_REQ: usize = 10;
+const MAX_REQ_JSON_BYTES: usize = 32 * 1024;
+
+/// Splits `filters` into REQ-sized packs, keeping their order. A single filter that is
+/// over the byte limit still gets a pack of its own.
+fn pack_filters(filters: Vec<Filter>, max_filters: usize, max_bytes: usize) -> Vec<Vec<Filter>> {
+    let mut packs: Vec<Vec<Filter>> = Vec::new();
+    let mut bytes = 0;
+    for filter in filters {
+        let size = serde_json::to_string(&filter).map_or(0, |json| json.len());
+        match packs.last_mut() {
+            Some(pack) if pack.len() < max_filters && bytes + size <= max_bytes => {
+                pack.push(filter);
+                bytes += size;
+            }
+            _ => {
+                packs.push(vec![filter]);
+                bytes = size;
+            }
+        }
+    }
+    packs
+}
+
 async fn fetch_filters_once(
     relays: &[String],
     filters: Vec<Filter>,
@@ -259,17 +287,21 @@ async fn fetch_filters_once(
     client.connect().await;
     let mut out = std::collections::BTreeSet::new();
     use futures::StreamExt;
-    let mut queries = futures::stream::iter(filters)
-        .map(|filter| {
-            let client = &client;
-            async move {
-                client
-                    .fetch_events(filter)
-                    .timeout(Duration::from_secs(timeout_secs))
-                    .await
-            }
-        })
-        .buffer_unordered(4);
+    let mut queries = futures::stream::iter(pack_filters(
+        filters,
+        MAX_FILTERS_PER_REQ,
+        MAX_REQ_JSON_BYTES,
+    ))
+    .map(|pack| {
+        let client = &client;
+        async move {
+            client
+                .fetch_events(pack)
+                .timeout(Duration::from_secs(timeout_secs))
+                .await
+        }
+    })
+    .buffer_unordered(4);
     let mut success = false;
     while let Some(result) = queries.next().await {
         if let Ok(events) = result {
@@ -502,6 +534,80 @@ pub async fn fetch_subscriptions_videos_simple(
     Ok(items)
 }
 
+const SEND_TIMEOUT: Duration = Duration::from_secs(5);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// One slow relay holds up the result of all others, retry included.
+const TOTAL_SEND_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// A relay that answered "no" repeats itself; a dead socket or a slow answer is worth
+/// one more try on a fresh connection.
+fn retry_on_own_connection(kind: ErrorKind) -> bool {
+    !matches!(kind, ErrorKind::Rejected)
+}
+
+fn state_from_error(err: &nostr_sdk::prelude::Error) -> RelayDeliveryState {
+    match err.kind() {
+        ErrorKind::Timeout => RelayDeliveryState::Timeout,
+        _ => RelayDeliveryState::Failed {
+            reason: err.to_string(),
+        },
+    }
+}
+
+/// A relay counts as confirmed only if it is among the successes of the send.
+fn state_from_output<S>(output: &Output<EventId, S>) -> RelayDeliveryState {
+    if !output.success.is_empty() {
+        return RelayDeliveryState::Confirmed;
+    }
+    RelayDeliveryState::Failed {
+        reason: output
+            .failed
+            .values()
+            .next()
+            .cloned()
+            .unwrap_or_else(|| "no_response".to_string()),
+    }
+}
+
+/// Sends over the pooled connection; `None` if the pool holds no live connection to `url`.
+async fn send_pooled(event: &Event, url: &str) -> Option<Result<(), nostr_sdk::prelude::Error>> {
+    let relay = crate::nostr_feed::pool::connected_relay(url).await?;
+    Some(
+        relay
+            .send_event(event)
+            .ok_timeout(SEND_TIMEOUT)
+            .await
+            .map(drop),
+    )
+}
+
+async fn send_own(event: &Event, url: &str) -> RelayDeliveryState {
+    let client = Client::default();
+    if client.add_relay(url).await.is_err() {
+        return RelayDeliveryState::Failed {
+            reason: "invalid_relay".to_string(),
+        };
+    }
+    // Without waiting, the send runs before the socket is up and fails at once.
+    client.connect().and_wait(CONNECT_TIMEOUT).await;
+    let state = match tokio::time::timeout(SEND_TIMEOUT, client.send_event(event)).await {
+        Ok(Ok(output)) => state_from_output(&output),
+        Ok(Err(err)) => state_from_error(&err),
+        Err(_) => RelayDeliveryState::Timeout,
+    };
+    client.disconnect().await;
+    state
+}
+
+async fn send_to_relay(event: &Event, url: &str) -> RelayDeliveryState {
+    match send_pooled(event, url).await {
+        Some(Ok(())) => return RelayDeliveryState::Confirmed,
+        Some(Err(err)) if !retry_on_own_connection(err.kind()) => return state_from_error(&err),
+        _ => {}
+    }
+    send_own(event, url).await
+}
+
 pub async fn publish_event_per_relay(
     event: Event,
     relays: Vec<String>,
@@ -511,27 +617,9 @@ pub async fn publish_event_per_relay(
     let event_ref = &event;
     let results: Vec<(String, RelayDeliveryState)> =
         futures::future::join_all(urls.into_iter().map(|url| async move {
-            let client = Client::default();
-            if client.add_relay(&url).await.is_err() {
-                return (
-                    url,
-                    RelayDeliveryState::Failed {
-                        reason: "invalid_relay".to_string(),
-                    },
-                );
-            }
-            client.connect().await;
-            let state =
-                match tokio::time::timeout(Duration::from_secs(5), client.send_event(event_ref))
-                    .await
-                {
-                    Ok(Ok(_)) => RelayDeliveryState::Confirmed,
-                    Ok(Err(err)) => RelayDeliveryState::Failed {
-                        reason: err.to_string(),
-                    },
-                    Err(_) => RelayDeliveryState::Timeout,
-                };
-            client.disconnect().await;
+            let state = tokio::time::timeout(TOTAL_SEND_TIMEOUT, send_to_relay(event_ref, &url))
+                .await
+                .unwrap_or(RelayDeliveryState::Timeout);
             (url, state)
         }))
         .await;
@@ -548,7 +636,9 @@ pub async fn publish_event_per_relay(
 mod tests {
     use super::*;
     use futures::{SinkExt, StreamExt};
-    use nostr_sdk::prelude::{EventBuilder, FinalizeEvent, Keys, Tag, Timestamp};
+    use nostr_sdk::prelude::{EventBuilder, FinalizeEvent, Keys, RelayUrl, Tag, Timestamp};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio_tungstenite::tungstenite::Message;
 
     /// A relay with an empty history that sends one chat message after EOSE.
@@ -593,5 +683,137 @@ mod tests {
         drop(rx);
         tokio::time::timeout(limit, follow).await.unwrap().unwrap();
         tokio::time::timeout(limit, relay).await.unwrap().unwrap();
+    }
+
+    /// Test relay answering every EVENT with `OK <accept>`; counts connections and events.
+    async fn ok_relay(accept: bool) -> (String, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let (connections, events) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let (c, e) = (connections.clone(), events.clone());
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                c.fetch_add(1, Ordering::SeqCst);
+                let e = e.clone();
+                tokio::spawn(async move {
+                    let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                    while let Some(Ok(frame)) = socket.next().await {
+                        let Message::Text(text) = frame else { continue };
+                        let request: serde_json::Value = serde_json::from_str(&text).unwrap();
+                        let reply = match request[0].as_str() {
+                            Some("EVENT") => {
+                                e.fetch_add(1, Ordering::SeqCst);
+                                let msg = if accept { "" } else { "blocked: no thanks" };
+                                serde_json::json!(["OK", request[1]["id"], accept, msg])
+                            }
+                            Some("REQ") => serde_json::json!(["EOSE", request[1]]),
+                            _ => continue,
+                        };
+                        let frame = Message::Text(reply.to_string().into());
+                        if socket.send(frame).await.is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        (url, connections, events)
+    }
+
+    fn note() -> Event {
+        EventBuilder::new(Kind::from_u16(1), "hi")
+            .custom_created_at(Timestamp::now())
+            .finalize(&Keys::generate())
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn publish_reports_each_relay_and_rejection_is_not_confirmed() {
+        let (good, _, good_events) = ok_relay(true).await;
+        let (bad, _, bad_events) = ok_relay(false).await;
+        let dead = "ws://127.0.0.1:1".to_string();
+        let result =
+            publish_event_per_relay(note(), vec![good.clone(), bad.clone(), dead.clone()]).await;
+        let state = |url: &String| result.iter().find(|(u, _)| u == url).unwrap().1.clone();
+        assert_eq!(state(&good), RelayDeliveryState::Confirmed);
+        match state(&bad) {
+            RelayDeliveryState::Failed { reason } => assert!(reason.contains("blocked")),
+            other => panic!("rejection must not count as sent: {other:?}"),
+        }
+        assert!(matches!(
+            state(&dead),
+            RelayDeliveryState::Failed { .. } | RelayDeliveryState::Timeout
+        ));
+        assert_eq!(good_events.load(Ordering::SeqCst), 1);
+        assert_eq!(bad_events.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn publish_reuses_a_pooled_connection_and_does_not_repeat_a_rejection() {
+        let (good, good_conns, good_events) = ok_relay(true).await;
+        let (bad, bad_conns, bad_events) = ok_relay(false).await;
+        let pool = crate::nostr_feed::pool::ScopedClient::new();
+        for url in [&good, &bad] {
+            pool.add_relay(url).await.unwrap();
+        }
+        pool.connect_and_wait(Duration::from_secs(4)).await;
+        assert_eq!(good_conns.load(Ordering::SeqCst), 1);
+
+        let result = publish_event_per_relay(note(), vec![good.clone(), bad.clone()]).await;
+        assert_eq!(result[0].1, RelayDeliveryState::Confirmed);
+        assert!(matches!(result[1].1, RelayDeliveryState::Failed { .. }));
+        // No second socket, and the refusal was not sent again on a fresh one.
+        assert_eq!(good_conns.load(Ordering::SeqCst), 1);
+        assert_eq!(bad_conns.load(Ordering::SeqCst), 1);
+        assert_eq!(good_events.load(Ordering::SeqCst), 1);
+        assert_eq!(bad_events.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn filters_are_packed_by_count_and_size() {
+        let filter = |n: u64| Filter::new().kind(Kind::from_u16(1)).limit(n as usize);
+        let many: Vec<Filter> = (0..25).map(filter).collect();
+        let sizes: Vec<usize> = pack_filters(many, 10, usize::MAX)
+            .iter()
+            .map(Vec::len)
+            .collect();
+        assert_eq!(sizes, vec![10, 10, 5]);
+
+        let one = serde_json::to_string(&filter(1)).unwrap().len();
+        let by_bytes = pack_filters((0..5).map(filter).collect(), 10, one * 2);
+        assert_eq!(by_bytes.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2, 1]);
+
+        // A filter over the limit is never dropped.
+        let big = Filter::new().ids((0..50).map(|n| EventId::from_byte_array([n; 32])));
+        let packs = pack_filters(vec![filter(1), big, filter(2)], 10, one * 2);
+        assert_eq!(packs.iter().map(Vec::len).collect::<Vec<_>>(), [1, 1, 1]);
+        assert!(pack_filters(Vec::new(), 10, 100).is_empty());
+    }
+
+    #[test]
+    fn only_a_refusal_is_not_repeated_on_a_fresh_connection() {
+        assert!(!retry_on_own_connection(ErrorKind::Rejected));
+        for kind in [ErrorKind::Timeout, ErrorKind::State, ErrorKind::Transport] {
+            assert!(retry_on_own_connection(kind));
+        }
+    }
+
+    #[test]
+    fn output_confirms_only_a_successful_relay() {
+        let url = RelayUrl::parse("wss://r.example.com").unwrap();
+        let mut output: Output<EventId> = Output::new(EventId::from_byte_array([0; 32]));
+        assert!(matches!(
+            state_from_output(&output),
+            RelayDeliveryState::Failed { .. }
+        ));
+        output.failed.insert(url.clone(), "blocked: x".into());
+        assert_eq!(
+            state_from_output(&output),
+            RelayDeliveryState::Failed {
+                reason: "blocked: x".into()
+            }
+        );
+        output.success.insert(url, ());
+        assert_eq!(state_from_output(&output), RelayDeliveryState::Confirmed);
     }
 }

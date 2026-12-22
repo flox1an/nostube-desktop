@@ -45,11 +45,14 @@ pub async fn fetch_video_by_nip19(input: &str) -> Result<VideoItem> {
     let client = super::pool::ScopedClient::new();
     let mut seen_relays = HashSet::new();
     let mut added_any = false;
+    // Hints come from a foreign link: take only a few secure ones.
+    let hint_urls =
+        super::pool::limit_hint_relays(&relay_hints.iter().map(|r| r.as_str()).collect::<Vec<_>>());
 
     for relay in DEFAULT_RELAYS
         .iter()
         .copied()
-        .chain(relay_hints.iter().map(|r| r.as_str()))
+        .chain(hint_urls.iter().map(String::as_str))
     {
         if seen_relays.insert(relay.to_string()) && client.add_relay(relay).await.is_ok() {
             added_any = true;

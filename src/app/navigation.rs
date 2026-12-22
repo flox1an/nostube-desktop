@@ -52,7 +52,7 @@ impl NosTubeApp {
         let target_pubkey = pubkey_hex.clone();
         let hide_nsfw = self.settings.nsfw_filter.hides();
         // Also ask the user's own relays, not only the built-in defaults and outbox relays.
-        let mut hint_relays = hint_relays;
+        let mut hint_relays = nostr_feed::pool::limit_hint_relays(&hint_relays);
         hint_relays.extend(self.settings.active_relays());
         self.runtime.spawn(async move {
             let result =

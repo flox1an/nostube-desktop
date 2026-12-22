@@ -182,6 +182,14 @@ impl NosTubeApp {
         }));
     }
 
+    /// Comments are only visible in the player and in shorts.
+    pub(crate) fn video_on_stage(&self) -> bool {
+        matches!(
+            self.main_view_mode,
+            crate::MainViewMode::Player | crate::MainViewMode::Shorts
+        )
+    }
+
     pub(crate) fn update_sync(&self) {
         let Some(tx) = &self.local.plan else { return };
         let plan = Plan {
@@ -194,8 +202,10 @@ impl NosTubeApp {
             video: self
                 .selected_video
                 .as_ref()
+                .filter(|_| self.video_on_stage())
                 .filter(|v| crate::is_hex_event_id(&v.id))
                 .map(|v| v.video_ref()),
+            inactive: self.window_inactive,
         };
         tx.send_if_modified(|old| {
             if *old == plan {

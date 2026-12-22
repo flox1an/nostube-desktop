@@ -227,6 +227,10 @@ pub(crate) struct NosTubeApp {
     last_video_load: Instant,
     // Hybrid Player-First navigation & author/playlist state
     main_view_mode: MainViewMode,
+    /// Last (video on stage, window inactive) pair sent to the sync plan.
+    sync_view: (bool, bool),
+    /// No window of the app is active (settings window counts as active).
+    window_inactive: bool,
     active_queue: ActiveQueue,
     author_catalog: Option<AuthorCatalog>,
     active_author_pubkey: Option<String>,
@@ -413,6 +417,8 @@ impl NosTubeApp {
             eof_advanced: false,
             last_video_load: Instant::now(),
             main_view_mode: MainViewMode::BrowseGrid,
+            sync_view: (false, false),
+            window_inactive: false,
             active_queue: ActiveQueue::GlobalFeed,
             author_catalog: None,
             active_author_pubkey: None,

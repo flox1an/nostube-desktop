@@ -14,11 +14,15 @@ use crate::moderation::policy::{ModerationPolicy, ModerationSurface};
 /// Lookback window for live discovery subscriptions (last 24 hours).
 pub const LIVE_LOOKBACK_SECS: u64 = 24 * 3600;
 
+/// Most live events requested at once; the newest ones win.
+const DISCOVERY_LIMIT: usize = 300;
+
 /// Builds the NIP-53 kind 30311 relay filter for the last 24 hours.
 pub fn build_live_discovery_filter(now_secs: u64) -> Filter {
     Filter::new()
         .kind(Kind::from_u16(KIND_LIVE_EVENT))
         .since(Timestamp::from(now_secs.saturating_sub(LIVE_LOOKBACK_SECS)))
+        .limit(DISCOVERY_LIMIT)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -300,6 +304,7 @@ mod tests {
             json["since"],
             serde_json::json!(NOW.saturating_sub(LIVE_LOOKBACK_SECS))
         );
+        assert_eq!(json["limit"], serde_json::json!(DISCOVERY_LIMIT));
     }
 
     #[test]

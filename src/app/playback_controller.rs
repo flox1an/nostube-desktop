@@ -7,6 +7,13 @@ impl NosTubeApp {
             loop {
                 cx.background_executor().timer(FRAME_POLL_INTERVAL).await;
                 let keep_running = this.update(cx, |this, cx| {
+                    // Re-plan the sync only when stage or activity flips.
+                    let view = (this.video_on_stage(), cx.active_window().is_none());
+                    if view != this.sync_view {
+                        this.sync_view = view;
+                        this.window_inactive = view.1;
+                        this.update_sync();
+                    }
                     this.resolve_profiles(cx);
                     this.resolve_personal_scores(cx);
                     let mut changed = this.poll_images();
@@ -233,6 +240,11 @@ impl NosTubeApp {
                             this.caret_phase = phase;
                             changed = true;
                         }
+                    }
+
+                    if this.community.delivery.expire_confirmed(Instant::now()) {
+                        this.delivery_panel_open &= !this.community.delivery.is_empty();
+                        changed = true;
                     }
 
                     // Expire transient toast notice
