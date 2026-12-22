@@ -9,6 +9,7 @@
 
 - **Fewer connections**: nostube asks relays less often while it is in the background, bundles its requests, and sends likes and comments over connections that are already open.
 - **Comments and live chat**: the cursor sits in the right place in long messages, and the text box is left after sending.
+- **Playlist badge**: a click on it in the player opens the playlist in the side panel.
 - A like or comment that a relay refused is no longer shown as delivered.
 - **Retry** now finishes the job: the comment or chat message appears and the text box is emptied.
 

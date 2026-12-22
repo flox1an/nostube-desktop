@@ -579,11 +579,28 @@ impl NosTubeApp {
                         .when_some(playlist_badge, |el, label| {
                             el.child(
                                 div()
+                                    .id("playlist-badge")
                                     .flex_shrink_0()
                                     .px_2()
                                     .py_1()
                                     .rounded_full()
                                     .bg(rgba(accent::tint(0x24)))
+                                    .hover(|s| s.bg(rgba(accent::tint(0x4d))))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        // A second click closes the panel, like the panel buttons.
+                                        if this.show_info_sidebar
+                                            && this.info_tab() == RightSidebarTab::Playlist
+                                        {
+                                            this.show_info_sidebar = false;
+                                            cx.notify();
+                                        } else {
+                                            this.open_right_sidebar_tab(
+                                                RightSidebarTab::Playlist,
+                                                cx,
+                                            );
+                                        }
+                                    }))
                                     .border_1()
                                     .border_color(rgba(accent::tint(0x4d)))
                                     .text_xs()
