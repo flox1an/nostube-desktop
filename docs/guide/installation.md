@@ -10,7 +10,7 @@ Nostube Desktop builds on macOS, Linux and Windows in GitHub Actions (`.github/w
 
 ## Prebuilt CI artifacts
 
-The `Build` workflow publishes three artifacts on every push to `main`:
+The `Build` workflow publishes three artifacts for every release:
 
 ### macOS (`nostube-macos-dmg`)
 

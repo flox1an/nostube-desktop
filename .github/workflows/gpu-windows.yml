@@ -1,14 +1,29 @@
 # Checks the Windows GPU video output (src/gpu_video/windows.rs) on a runner without a GPU:
-# everything is rendered by the WARP software adapter.
+# everything is rendered by the WARP software adapter. Only runs when Windows code changes.
 name: GPU video (Windows)
 
 on:
   push:
-    branches: ['main', 'gpu/windows']
+    branches: ['main']
+    paths:
+      - 'src/gpu_video.rs'
+      - 'src/gpu_video/windows.rs'
+      - 'src/mpv_control.rs'
+      - 'src/mpv_player.rs'
+      - 'src/mpv_window_output.rs'
+      - 'src/system_playback/mod.rs'
+      - 'src/system_playback/*_windows.rs'
+      - 'vendor/gpui_renderer_d3d11/**'
+      - '.github/scripts/*windows*'
+      - '.github/workflows/gpu-windows.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   GH_TOKEN: ${{ github.token }}
