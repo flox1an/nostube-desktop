@@ -70,3 +70,15 @@ all = { level = "warn", priority = -1 }
 # One changed line; see vendor/gpui_renderer_d3d11/NOSTUBE.md.
 [patch.crates-io]
 gpui_renderer_d3d11 = { path = "vendor/gpui_renderer_d3d11" }
+
+# Unoptimised image decoders take 200 ms per thumbnail instead of 3 ms, so in development
+# builds even cached images would trickle in.
+[profile.dev.package]
+image = { opt-level = 3 }
+image-webp = { opt-level = 3 }
+zune-core = { opt-level = 3 }
+zune-jpeg = { opt-level = 3 }
+png = { opt-level = 3 }
+fdeflate = { opt-level = 3 }
+miniz_oxide = { opt-level = 3 }
+sha2 = { opt-level = 3 }
