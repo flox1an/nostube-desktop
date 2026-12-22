@@ -1,17 +1,22 @@
 ## New
 
+- **Accent color**: pick any color under Settings → Appearance. Matching shades are created automatically, and one click brings the original back.
 - **Update notice**: nostube asks GitHub once a day for a new version and shows what is new. Nothing is installed automatically, and you can turn it off in the settings.
 - **French** as the eighth language.
-- **Accent color**: pick any color under Settings → Appearance. Matching shades are created automatically.
-- **Previews of running live streams** are renewed every few minutes.
+- **Playlist badge**: click it in the player to open the playlist in the side panel.
 
 ## Improved
 
+- **Live streams**: preview images of running streams are renewed every few minutes.
 - **Fewer connections**: nostube asks relays less often while it is in the background, bundles its requests, and sends likes and comments over connections that are already open.
-- **Comments and live chat**: the cursor sits in the right place in long messages, and the text box is left after sending.
-- **Playlist badge**: a click on it in the player opens the playlist in the side panel.
-- A like or comment that a relay refused is no longer shown as delivered.
-- **Retry** now finishes the job: the comment or chat message appears and the text box is emptied.
+- **Shorter texts** in the settings, in all languages.
+- The delivery list at the top clears itself once every relay has confirmed.
+
+## Fixed
+
+- **Comments and live chat**: the cursor sits in the right place in long messages, and the text box no longer keeps the focus after sending.
+- **Refused by a relay**: such a like or comment is no longer shown as delivered.
+- **Retry** now finishes the job: your comment or chat message appears and the text box is emptied.
 
 ## Good to know
 
