@@ -3,10 +3,10 @@
 use crate::accent;
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, FontWeight, MouseButton, Rgba, SharedString,
-    Stateful, Window, div, prelude::*, px, relative, rgb, rgba,
+    Window, div, prelude::*, px, relative, rgb, rgba,
 };
 
-use crate::text_edit::TextEditBuffer;
+pub use crate::components::primitives::text_input::{INPUT_BG, caret_visible, text_input};
 
 // ============================================================================
 // Palette & Theme Constants (macOS / anomalyco-hex inspired dark palette)
@@ -34,7 +34,7 @@ pub(crate) const BADGE_OVERLAY_BG: u32 = 0x000000cc;
 pub(crate) const ELEVATED_CARD_BG: u32 = CARD_BG;
 pub(crate) const ELEVATED_CARD_BORDER: u32 = CARD_BORDER;
 
-const TRANSPARENT: u32 = 0x00000000;
+pub const TRANSPARENT: u32 = 0x00000000;
 pub(crate) const HOVER_WASH: u32 = 0xffffff0a;
 const TOGGLE_OFF_TRACK: u32 = 0xffffff1a;
 const TOGGLE_OFF_TRACK_HOVER: u32 = 0xffffff24;
@@ -44,7 +44,7 @@ const BADGE_BG: u32 = 0xffffff0f;
 const SECONDARY_BTN_HOVER: u32 = 0x343446;
 const DANGER_BORDER: u32 = 0xef444438;
 const DANGER_SOFT_HOVER: u32 = 0xef444433;
-const INPUT_BORDER_HOVER: u32 = 0xffffff24;
+pub const INPUT_BORDER_HOVER: u32 = 0xffffff24;
 
 /// Sidebar background: translucent on macOS (for vibrancy/blur), solid elsewhere.
 pub fn sidebar_bg() -> Rgba {
@@ -353,117 +353,6 @@ pub fn action_button(
     };
 
     styled.into_any_element()
-}
-
-const INPUT_BG: u32 = 0x0e0e15;
-const INPUT_BORDER: u32 = 0x23232f;
-
-/// Half-period of the text caret blink, in milliseconds.
-pub const CARET_BLINK_MS: u128 = 265;
-
-/// Whether the blinking caret is in its visible phase right now. Windows with a focused
-/// text input re-render whenever this flips (see the poll loops), so the caret animates.
-pub fn caret_visible() -> bool {
-    let millis = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    (millis / CARET_BLINK_MS).is_multiple_of(2)
-}
-
-fn caret() -> Div {
-    div()
-        .flex_shrink_0()
-        .w(px(2.0))
-        .h(px(14.0))
-        .mx(px(0.5))
-        .rounded_xs()
-        .bg(if caret_visible() {
-            rgb(accent::text())
-        } else {
-            rgba(TRANSPARENT)
-        })
-}
-
-/// The app's one text input: dark box with an accent border while focused, blinking caret
-/// at the cursor, selection highlight and placeholder. Editing goes through
-/// [`TextEditBuffer::handle_key`]. Callers add `.on_click` to focus it and may append
-/// trailing children (clear button, badge, ...).
-pub fn text_input(
-    id: impl Into<ElementId>,
-    buffer: &TextEditBuffer,
-    placeholder: &str,
-    focused: bool,
-    multiline: bool,
-) -> Stateful<Div> {
-    let mut content = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .flex_1()
-        .min_w_0()
-        .text_xs()
-        .text_color(rgb(TEXT_PRIMARY));
-    content = if multiline {
-        content.flex_wrap()
-    } else {
-        content.overflow_hidden().whitespace_nowrap()
-    };
-
-    if buffer.text.is_empty() {
-        content = content.when(focused, |el| el.child(caret())).child(
-            div()
-                .text_color(rgb(TEXT_MUTED))
-                .truncate()
-                .child(SharedString::from(placeholder.to_owned())),
-        );
-    } else if focused {
-        let (before, selected, after) = buffer.render_parts();
-        content = content
-            .when(!before.is_empty(), |el| el.child(before.to_owned()))
-            .child(if selected.is_empty() {
-                caret().into_any_element()
-            } else {
-                div()
-                    .bg(rgba(accent::tint(0x55)))
-                    .rounded_xs()
-                    .child(selected.to_owned())
-                    .into_any_element()
-            })
-            .when(!after.is_empty(), |el| el.child(after.to_owned()));
-    } else {
-        // Single-line inputs cut long text off; multi-line drafts keep wrapping.
-        content = content.child(
-            div()
-                .min_w_0()
-                .when(!multiline, |el| el.truncate())
-                .child(buffer.text.clone()),
-        );
-    }
-
-    div()
-        .id(id)
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap_1()
-        .w_full()
-        .min_w_0()
-        .px_2()
-        .py_1p5()
-        .rounded_md()
-        .bg(rgb(INPUT_BG))
-        .border_1()
-        .border_color(if focused {
-            rgb(accent::fill())
-        } else {
-            rgb(INPUT_BORDER)
-        })
-        .when(!focused, |el| {
-            el.hover(|s| s.border_color(rgba(INPUT_BORDER_HOVER)))
-        })
-        .cursor_text()
-        .child(content)
 }
 
 /// The app's one checkbox: a small rounded square with a check mark when `checked`, an

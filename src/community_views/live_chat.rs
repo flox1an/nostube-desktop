@@ -582,6 +582,9 @@ impl NosTubeApp {
                             focused,
                             true,
                         )
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.blur_community_input(ActiveCommunityInput::LiveChat, cx);
+                        }))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.search_focused = false;
                             this.community.active_input = ActiveCommunityInput::LiveChat;

@@ -184,6 +184,18 @@ impl NosTubeApp {
         }
     }
 
+    /// Takes the focus from `input`, unless another input has it by now.
+    pub(crate) fn blur_community_input(
+        &mut self,
+        input: ActiveCommunityInput,
+        cx: &mut Context<Self>,
+    ) {
+        if self.community.active_input == input {
+            self.community.active_input = ActiveCommunityInput::None;
+            cx.notify();
+        }
+    }
+
     pub(crate) fn submit_comment(&mut self, cx: &mut Context<Self>) {
         let Some(video) = self.selected_video.clone() else {
             return;
@@ -218,7 +230,7 @@ impl NosTubeApp {
         };
         let req = unsigned.to_sign_request(&owner, ticket.generation);
         let key = format!("comment:{}", video_ref.canonical_key());
-        self.dispatch_signed_action(
+        let sending = self.dispatch_signed_action(
             session,
             key,
             req,
@@ -248,6 +260,9 @@ impl NosTubeApp {
             },
             cx,
         );
+        if sending {
+            self.blur_community_input(ActiveCommunityInput::Comment, cx);
+        }
     }
 
     pub(crate) fn submit_live_chat(&mut self, cx: &mut Context<Self>) {
@@ -275,7 +290,7 @@ impl NosTubeApp {
         };
         let req = unsigned.to_sign_request(&owner, ticket.generation);
         let key = format!("chat:{stream_address}");
-        self.dispatch_signed_action(
+        let sending = self.dispatch_signed_action(
             session,
             key,
             req,
@@ -306,6 +321,9 @@ impl NosTubeApp {
             },
             cx,
         );
+        if sending {
+            self.blur_community_input(ActiveCommunityInput::LiveChat, cx);
+        }
     }
 
     pub(crate) fn submit_report(&mut self, cx: &mut Context<Self>) {
