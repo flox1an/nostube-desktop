@@ -48,10 +48,11 @@ impl SparseFile {
         })
     }
 
-    pub(super) fn read_exact_at(&self, buf: &mut [u8], mut offset: u64) -> std::io::Result<()> {
+    pub(super) fn read_exact_at(&self, buf: &mut [u8], offset: u64) -> std::io::Result<()> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::FileExt;
+            let mut offset = offset;
             let mut filled = 0;
             while filled < buf.len() {
                 let n = self.file.read_at(&mut buf[filled..], offset)?;
@@ -74,10 +75,11 @@ impl SparseFile {
         }
     }
 
-    pub(super) fn write_all_at(&self, buf: &[u8], mut offset: u64) -> std::io::Result<()> {
+    pub(super) fn write_all_at(&self, buf: &[u8], offset: u64) -> std::io::Result<()> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::FileExt;
+            let mut offset = offset;
             let mut written = 0;
             while written < buf.len() {
                 let n = self.file.write_at(&buf[written..], offset)?;

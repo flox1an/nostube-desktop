@@ -26,7 +26,7 @@ pub(crate) fn home_dir() -> Option<PathBuf> {
             combined.push(path);
             return Some(PathBuf::from(combined));
         }
-        return non_empty_env("HOME").map(PathBuf::from);
+        non_empty_env("HOME").map(PathBuf::from)
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -43,7 +43,7 @@ pub(crate) fn data_dir() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     {
         let appdata = non_empty_env("APPDATA").map(PathBuf::from);
-        return resolve_windows_data_dir(appdata.as_deref(), home_dir().as_deref());
+        resolve_windows_data_dir(appdata.as_deref(), home_dir().as_deref())
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
@@ -61,7 +61,7 @@ pub(crate) fn cache_dir() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     {
         let local_appdata = non_empty_env("LOCALAPPDATA").map(PathBuf::from);
-        return resolve_windows_cache_dir(local_appdata.as_deref(), home_dir().as_deref());
+        resolve_windows_cache_dir(local_appdata.as_deref(), home_dir().as_deref())
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
@@ -142,9 +142,15 @@ mod tests {
     #[test]
     fn xdg_paths_respect_absolute_override_and_ignore_relative() {
         let home = Path::new("/home/test");
+        // Windows only considers paths with a drive absolute.
+        let custom = Path::new(if cfg!(windows) {
+            "C:/custom/config"
+        } else {
+            "/custom/config"
+        });
         assert_eq!(
-            resolve_xdg_dir(Some(Path::new("/custom/config")), Some(home), ".config"),
-            Some(PathBuf::from("/custom/config/nostube-native"))
+            resolve_xdg_dir(Some(custom), Some(home), ".config"),
+            Some(custom.join("nostube-native"))
         );
         assert_eq!(
             resolve_xdg_dir(Some(Path::new("relative/config")), Some(home), ".config"),

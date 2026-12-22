@@ -169,14 +169,24 @@ impl Render for VideoLayer {
         for old in self.stale.drain(..) {
             let _ = window.drop_image(old);
         }
-        if let Some(element) = self.render_gpu(window, cx) {
+        // With GPU output there are only frames here if mpv fell back to the software renderer.
+        if self.frame.is_none()
+            && let Some(element) = self.render_gpu(window, cx)
+        {
             return element;
         }
         let viewport = self.viewport.clone();
         let frame = self.frame.clone();
+        #[cfg(not(target_os = "macos"))]
+        let unused_gpu = self.gpu.as_ref().map(|gpu| gpu.video.clone());
         canvas(
             |_, _, _| {},
-            move |_, _, window, _| {
+            move |_bounds, _, window, _| {
+                #[cfg(not(target_os = "macos"))]
+                if let Some(video) = unused_gpu {
+                    video.place(None, window);
+                    paint_backdrop(_bounds, None, window);
+                }
                 let (Some(vp), Some(frame)) = (viewport.get(), frame) else {
                     return;
                 };

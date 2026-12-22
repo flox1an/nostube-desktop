@@ -33,6 +33,8 @@ pub(super) const MPV_EVENT_START_FILE: c_int = 6;
 pub(super) const MPV_EVENT_END_FILE: c_int = 7;
 pub(super) const MPV_EVENT_FILE_LOADED: c_int = 8;
 pub(super) const MPV_EVENT_VIDEO_RECONFIG: c_int = 17;
+#[cfg(target_os = "windows")]
+pub(super) const MPV_EVENT_PLAYBACK_RESTART: c_int = 21;
 
 // enum mpv_end_file_reason
 pub(super) const MPV_END_FILE_REASON_EOF: c_int = 0;
