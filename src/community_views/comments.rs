@@ -10,6 +10,7 @@ impl NosTubeApp {
         self.community.comment_loading = true;
         self.community.comment_reply_parent = None;
         self.community.index_videos(std::slice::from_ref(video));
+        self.load_zap_total(crate::app::zaps::video_zap_target(video), cx);
 
         let relays = self
             .session_state
@@ -232,6 +233,14 @@ impl NosTubeApp {
                             .child(crate::icons::icon(crate::icons::Icon::ThumbsDown, 13.0))
                             .child(format!("{}", summary.downvotes)),
                     )
+                    .children(crate::app::zaps::video_zap_target(video).map(|target| {
+                        self.render_zap_button(
+                            "action-zap-btn",
+                            target,
+                            crate::app::zaps::ZapButtonStyle::Row,
+                            cx,
+                        )
+                    }))
                     .child(
                         div()
                             .id("action-share-btn")
@@ -573,99 +582,86 @@ impl NosTubeApp {
             .into_any_element()
     }
 
-    pub(crate) fn handle_community_text_key(
-        &mut self,
-        key: &str,
-        key_char: Option<&str>,
-        cmd_or_ctrl: bool,
-        shift: bool,
-        alt: bool,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let active = self.community.active_input;
-        if active == ActiveCommunityInput::None {
-            return false;
-        }
-        if key == "escape" {
-            self.community.active_input = ActiveCommunityInput::None;
-            cx.notify();
-            return true;
-        }
-        if key == "enter" && cmd_or_ctrl {
-            match active {
-                ActiveCommunityInput::Comment => self.submit_comment(cx),
-                ActiveCommunityInput::LiveChat => self.submit_live_chat(cx),
-                ActiveCommunityInput::None => {}
+    /// Whether the comment or chat input has the caret and an account to write with.
+    pub(crate) fn community_input_ready(&self) -> bool {
+        self.session_state.scope.pubkey().is_some()
+            && match self.community.active_input {
+                ActiveCommunityInput::None => false,
+                ActiveCommunityInput::Comment => self.selected_video.is_some(),
+                ActiveCommunityInput::LiveChat => true,
             }
-            return true;
-        }
+    }
 
-        let clipboard = if cmd_or_ctrl && key == "v" {
-            cx.read_from_clipboard().and_then(|item| item.text())
-        } else {
-            None
-        };
-
-        let text_key = crate::text_edit::TextKey {
-            key,
-            key_char,
-            cmd: cmd_or_ctrl,
-            shift,
-            alt,
-            clipboard: clipboard.as_deref(),
-        };
-        // Chat and comments are multi-line: Enter adds a line, Cmd/Ctrl+Enter sends.
-        let opts = crate::text_edit::TextInputOptions {
-            multiline: true,
-            max_chars: None,
-        };
-        let apply_key = |buf: &mut crate::text_edit::TextEditBuffer| {
-            buf.handle_key(&text_key, opts);
-        };
-
-        match active {
-            ActiveCommunityInput::None => false,
+    /// Edits the comment or chat input that has the caret and keeps its draft in step.
+    pub(crate) fn with_community_editor<R>(
+        &mut self,
+        edit: impl FnOnce(&mut crate::text_edit::TextEditBuffer) -> R,
+    ) -> Option<R> {
+        let owner_pubkey = self.session_state.scope.pubkey()?.to_string();
+        let community = &mut self.community;
+        match community.active_input {
+            ActiveCommunityInput::None => None,
             ActiveCommunityInput::Comment => {
-                let (Some(video), Some(owner)) = (
-                    self.selected_video.as_ref(),
-                    self.session_state.scope.pubkey(),
-                ) else {
-                    return false;
-                };
-                let dk = CommentDraftKey {
-                    owner_pubkey: owner.to_string(),
-                    video_key: video.video_ref().canonical_key(),
-                    parent_comment_id: self
-                        .community
+                let key = CommentDraftKey {
+                    owner_pubkey,
+                    video_key: self.selected_video.as_ref()?.video_ref().canonical_key(),
+                    parent_comment_id: community
                         .comment_reply_parent
                         .as_ref()
                         .map(|(id, _)| id.clone()),
                 };
-                let current = self.community.comment_drafts.get_draft(&dk).to_string();
-                self.community.comment_editor.sync_text(&current);
-                apply_key(&mut self.community.comment_editor);
-                let updated = self.community.comment_editor.text.clone();
-                self.community.comment_drafts.set_draft(dk, updated);
-                cx.notify();
-                true
+                let editor = &mut community.comment_editor;
+                editor.sync_text(community.comment_drafts.get_draft(&key));
+                let result = edit(editor);
+                community.comment_drafts.set_draft(key, editor.text.clone());
+                Some(result)
             }
             ActiveCommunityInput::LiveChat => {
-                let Some(owner) = self.session_state.scope.pubkey() else {
-                    return false;
+                let key = crate::live::chat::LiveChatDraftKey {
+                    owner_pubkey,
+                    stream_address: community.live_chat.stream_address.clone(),
                 };
-                let dk = crate::live::chat::LiveChatDraftKey {
-                    owner_pubkey: owner.to_string(),
-                    stream_address: self.community.live_chat.stream_address.clone(),
-                };
-                let current = self.community.live_chat_drafts.get_draft(&dk).to_string();
-                self.community.live_chat_editor.sync_text(&current);
-                apply_key(&mut self.community.live_chat_editor);
-                let updated = self.community.live_chat_editor.text.clone();
-                self.community.live_chat_drafts.set_draft(dk, updated);
-                cx.notify();
-                true
+                let editor = &mut community.live_chat_editor;
+                editor.sync_text(community.live_chat_drafts.get_draft(&key));
+                let result = edit(editor);
+                community
+                    .live_chat_drafts
+                    .set_draft(key, editor.text.clone());
+                Some(result)
             }
         }
+    }
+
+    pub(crate) fn handle_community_text_key(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use crate::text_edit::{MULTILINE, TextKeyOutcome};
+        let active = self.community.active_input;
+        if active == ActiveCommunityInput::None {
+            return false;
+        }
+        let outcome = self.with_community_editor(|editor| {
+            crate::components::primitives::text_input::apply_key(editor, event, MULTILINE, cx)
+        });
+        match outcome {
+            // Chat and comments are multi-line: Enter adds a line, Cmd/Ctrl+Enter sends.
+            Some(TextKeyOutcome::Submit) if active == ActiveCommunityInput::Comment => {
+                self.submit_comment(cx);
+            }
+            Some(TextKeyOutcome::Submit) => self.submit_live_chat(cx),
+            Some(TextKeyOutcome::Cancel) => {
+                self.community.active_input = ActiveCommunityInput::None;
+            }
+            Some(_) => {}
+            None if event.keystroke.key == "escape" => {
+                self.community.active_input = ActiveCommunityInput::None;
+            }
+            None => return false,
+        }
+        cx.notify();
+        true
     }
 }
 

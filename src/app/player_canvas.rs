@@ -144,6 +144,17 @@ impl NosTubeApp {
                 .when(!vertical, |el| el.flex_row().items_center().gap_1p5())
                 .child(like_btn)
                 .child(comment_btn)
+                .children(super::zaps::video_zap_target(video).map(|target| {
+                    let (id, style) = if vertical {
+                        (
+                            "shorts-quick-zap-btn",
+                            super::zaps::ZapButtonStyle::Vertical,
+                        )
+                    } else {
+                        ("player-quick-zap-btn", super::zaps::ZapButtonStyle::Row)
+                    };
+                    self.render_zap_button(id, target, style, cx)
+                }))
                 .into_any_element(),
         )
     }

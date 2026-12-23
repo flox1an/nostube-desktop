@@ -16,7 +16,7 @@ gpui = "0.3"
 log = "0.4"
 gpui_platform = { version = "0.3", features = ["font-kit", "runtime_shaders", "wayland", "x11"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
-nostr = { version = "0.45", features = ["nip44", "nip46"] }
+nostr = { version = "0.45", features = ["nip44", "nip46", "nip47"] }
 nostr-sdk = "0.45"
 nostr-database = "0.45"
 negentropy = "0.5.3"

@@ -221,6 +221,10 @@ pub struct AuthorProfile {
     pub banner: Option<String>,
     pub about: Option<String>,
     pub nip05: Option<String>,
+    /// Lightning address.
+    pub lud16: Option<String>,
+    /// Read from a profile event, not only put together from search results.
+    pub from_event: bool,
 }
 
 impl AuthorProfile {

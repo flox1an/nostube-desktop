@@ -23,7 +23,7 @@ fn connect_uri_encodes_metadata_and_permissions() {
 
     assert!(uri.starts_with(&format!("nostrconnect://{client_pubkey}?")));
     // Query values must be URL-encoded in the raw URI.
-    assert!(uri.contains("name=Nostube"));
+    assert!(uri.contains("name=nostube-desktop"));
     assert!(uri.contains("url=https%3A%2F%2Fnostu.be"));
     assert!(uri.contains("image=https%3A%2F%2Fnostu.be%2Fapple-touch-icon.png"));
     assert!(uri.contains("sign_event%3A0"));

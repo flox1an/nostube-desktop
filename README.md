@@ -15,6 +15,7 @@ A native, video-focused desktop client for [NosTube](https://nostu.be) built wit
   - Loopback range-caching video proxy and Blossom thumbnail cache (with non-Blossom CDN detection and HLS segment exclusion).
 - **Community & NIP-46 remote signing**
   - Sign in via QR code / `nostrconnect://` (NIP-46); keys stay on your remote signer.
+  - Zap videos and live streams (NIP-57) with a connected wallet (Nostr Wallet Connect) or by scanning a Lightning QR code.
   - Subscriptions, comments (NIP-22/NIP-10), reactions, mutes, reports (NIP-56), and moderation presets.
   - Header **Activity / Publish Queue** showing per-relay confirmation status and retry actions.
 - **Localized UI**: English and German (`src/i18n.rs`).

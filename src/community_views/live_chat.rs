@@ -1,6 +1,7 @@
 //! Live chat panel: message rows, zaps, composer and scroll following.
 
 use crate::accent;
+use crate::components::primitives::emoji_panel::{EmojiPick, emoji_panel};
 use gpui::{HighlightStyle, Hsla};
 
 use super::*;
@@ -208,7 +209,7 @@ impl NosTubeApp {
             .into_any_element()
     }
 
-    fn render_chat_zap(
+    pub(crate) fn render_chat_zap(
         &self,
         msg: &LiveChatMessage,
         sats: u64,
@@ -438,6 +439,19 @@ impl NosTubeApp {
 
     pub(crate) fn render_live_chat_panel(&self, cx: &mut Context<Self>) -> AnyElement {
         let lang = self.settings.language;
+        let zap_button = self
+            .community
+            .active_live_stream
+            .as_ref()
+            .and_then(crate::app::zaps::live_zap_target)
+            .map(|target| {
+                self.render_zap_button(
+                    "live-chat-zap",
+                    target,
+                    crate::app::zaps::ZapButtonStyle::Row,
+                    cx,
+                )
+            });
         let chat_draft = self
             .session_state
             .scope
@@ -453,13 +467,14 @@ impl NosTubeApp {
             })
             .unwrap_or_default();
 
-        let chat_rows: Vec<AnyElement> = self
+        let mut chat_rows: Vec<AnyElement> = self
             .visible_chat_messages()
             .map(|(msg, score)| match msg.zap_amount_sats {
                 Some(sats) => self.render_chat_zap(msg, sats, cx),
                 None => self.render_chat_message(msg, score, cx),
             })
             .collect();
+        chat_rows.extend(self.render_own_chat_zap(cx));
         let show_jump = !chat_rows.is_empty() && !self.community.live_chat.should_auto_scroll();
 
         div()
@@ -554,18 +569,27 @@ impl NosTubeApp {
             )
             .child(if self.session_state.scope.pubkey().is_none() {
                 div()
-                    .id("chat-guest-signin")
-                    .px_2()
-                    .py_1p5()
-                    .rounded_md()
-                    .bg(rgba(accent::tint(0x24)))
-                    .cursor_pointer()
-                    .text_xs()
-                    .text_color(rgb(accent::text()))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.open_login_panel_for(Some(LoginReason::LiveChat), cx);
-                    }))
-                    .child(tr(lang, "live.chat_guest"))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("chat-guest-signin")
+                            .flex_1()
+                            .min_w_0()
+                            .px_2()
+                            .py_1p5()
+                            .rounded_md()
+                            .bg(rgba(accent::tint(0x24)))
+                            .cursor_pointer()
+                            .text_xs()
+                            .text_color(rgb(accent::text()))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.open_login_panel_for(Some(LoginReason::LiveChat), cx);
+                            }))
+                            .child(tr(lang, "live.chat_guest")),
+                    )
+                    .children(zap_button)
                     .into_any_element()
             } else {
                 let focused = matches!(self.community.active_input, ActiveCommunityInput::LiveChat);
@@ -576,6 +600,7 @@ impl NosTubeApp {
                     .is_some_and(|op| {
                         matches!(op.phase, OperationPhase::Signing | OperationPhase::Sending)
                     });
+                let can_send = !chat_in_flight && !chat_draft.trim().is_empty();
                 div()
                     .flex()
                     .flex_col()
@@ -602,30 +627,94 @@ impl NosTubeApp {
                     })
                     .child(
                         div()
-                            .id("live-chat-send")
-                            .self_end()
-                            .flex_shrink_0()
-                            .px_3()
-                            .py_1()
-                            .rounded_md()
-                            .bg(rgb(accent::fill()))
-                            .hover(|s| s.bg(rgb(accent::hover())))
-                            .cursor_pointer()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(accent::on_fill()))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.submit_live_chat(cx);
-                            }))
-                            .child(if chat_in_flight {
-                                tr(lang, "delivery.sending").to_string()
-                            } else {
-                                format!("{} ⌘↵", tr(lang, "live.chat_send"))
-                            }),
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(self.render_chat_emoji_button(cx))
+                            .child(div().flex_1())
+                            .children(zap_button)
+                            .child(
+                                div()
+                                    .id("live-chat-send")
+                                    .flex_shrink_0()
+                                    .px_3()
+                                    .py_1()
+                                    .rounded_md()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .map(|el| {
+                                        if can_send {
+                                            el.bg(rgb(accent::fill()))
+                                                .hover(|s| s.bg(rgb(accent::hover())))
+                                                .cursor_pointer()
+                                                .text_color(rgb(accent::on_fill()))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.submit_live_chat(cx);
+                                                }))
+                                        } else {
+                                            el.bg(rgb(BG_BUTTON)).text_color(rgb(TEXT_MUTED))
+                                        }
+                                    })
+                                    .child(if chat_in_flight {
+                                        tr(lang, "delivery.sending").to_string()
+                                    } else {
+                                        format!("{} ⌘↵", tr(lang, "live.chat_send"))
+                                    }),
+                            ),
                     )
+                    .children(self.chat_emoji_category.map(|category| {
+                        let app = cx.entity();
+                        emoji_panel(category, move |pick, window, cx| {
+                            app.update(cx, |this, cx| this.pick_chat_emoji(pick, window, cx));
+                        })
+                    }))
                     .into_any_element()
             })
             .into_any_element()
+    }
+
+    fn render_chat_emoji_button(&self, cx: &Context<Self>) -> AnyElement {
+        let open = self.chat_emoji_category.is_some();
+        let tip: SharedString = tr(self.settings.language, "live.chat_emoji").into();
+        div()
+            .id("live-chat-emoji")
+            .p_1()
+            .rounded_md()
+            .cursor_pointer()
+            .text_color(rgb(if open { accent::text() } else { TEXT_MUTED }))
+            .when(open, |el| el.bg(rgba(accent::tint(0x33))))
+            .hover(|s| s.bg(rgb(BG_BUTTON_HOVER)))
+            .tooltip(move |_, cx| Self::tooltip_view(tip.clone(), cx))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.chat_emoji_category = match this.chat_emoji_category {
+                    Some(_) => None,
+                    None => Some(0),
+                };
+                cx.notify();
+            }))
+            .child(crate::icons::icon(Icon::Smile, 16.0))
+            .into_any_element()
+    }
+
+    /// Puts an emoji at the caret of the chat input. The panel stays open for more.
+    fn pick_chat_emoji(
+        &mut self,
+        pick: EmojiPick,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        match pick {
+            EmojiPick::Category(category) => self.chat_emoji_category = Some(category),
+            EmojiPick::Emoji(emoji) => {
+                self.search_focused = false;
+                self.community.active_input = ActiveCommunityInput::LiveChat;
+                self.with_community_editor(|editor| {
+                    editor.commit_text(None, emoji, crate::text_edit::MULTILINE);
+                });
+                self.focus_handle.focus(window, cx);
+            }
+        }
+        cx.notify();
     }
 }
 

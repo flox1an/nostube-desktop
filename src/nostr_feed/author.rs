@@ -584,6 +584,8 @@ pub(super) fn apply_metadata_to_profile(content: &str, profile: &mut AuthorProfi
         .map(|u| normalize_archive_org_url(&u));
     profile.about = non_empty_trimmed_owned(metadata.about);
     profile.nip05 = non_empty_trimmed_owned(metadata.nip05);
+    profile.lud16 = non_empty_trimmed_owned(metadata.lud16);
+    profile.from_event = true;
 }
 
 pub(super) fn extract_outbox_relays(

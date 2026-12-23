@@ -15,7 +15,7 @@ use futures::Stream;
 use nostr_sdk::prelude::*;
 use serde::{Deserialize, Deserializer, Serialize};
 
-pub const APP_NAME: &str = "Nostube";
+pub const APP_NAME: &str = "nostube-desktop";
 pub const APP_URL: &str = "https://nostu.be";
 pub const APP_ICON_URL: &str = "https://nostu.be/apple-touch-icon.png";
 pub const CONNECT_PERMISSIONS: &[&str] = &[
@@ -27,6 +27,7 @@ pub const CONNECT_PERMISSIONS: &[&str] = &[
     "sign_event:1111",
     "sign_event:1311",
     "sign_event:1984",
+    "sign_event:9734",
     "sign_event:10000",
     "sign_event:10002",
     "sign_event:10020",
@@ -116,6 +117,7 @@ pub enum CommunityAction {
     Report,      // kind 1984
     LiveChat,    // kind 1311
     LegacyReply, // kind 1
+    ZapRequest,  // kind 9734, sent to a Lightning provider and never published
 }
 
 #[allow(dead_code)]
@@ -128,6 +130,7 @@ impl CommunityAction {
         Self::Report,
         Self::LiveChat,
         Self::LegacyReply,
+        Self::ZapRequest,
     ];
 
     pub fn kind(self) -> u16 {
@@ -139,6 +142,7 @@ impl CommunityAction {
             Self::Report => 1984,
             Self::LiveChat => 1311,
             Self::LegacyReply => 1,
+            Self::ZapRequest => 9734,
         }
     }
 
@@ -388,7 +392,10 @@ pub async fn sign_event_with_session(
         return SignOutcome::AccountChanged;
     }
 
-    if !has_permission_for_action(session, request.action) {
+    // Accounts paired before zaps existed lack this permission. The signer asks then.
+    if request.action != CommunityAction::ZapRequest
+        && !has_permission_for_action(session, request.action)
+    {
         return SignOutcome::PermissionMissing {
             action: request.action,
         };

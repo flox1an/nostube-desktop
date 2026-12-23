@@ -125,6 +125,8 @@ pub struct AppSettings {
     pub auto_advance_playlists: bool,
     pub auto_advance_related: bool,
     pub default_volume: f64,
+    /// What a click on the zap button sends.
+    pub default_zap_sats: u64,
     /// Plays the sound later (positive) or earlier (negative) than the picture.
     pub audio_offset_ms: i32,
     pub cache_thumbnails: bool,
@@ -160,6 +162,7 @@ impl Default for AppSettings {
             auto_advance_playlists: true,
             auto_advance_related: true,
             default_volume: DEFAULT_VOLUME,
+            default_zap_sats: crate::zaps::DEFAULT_ZAP_SATS,
             audio_offset_ms: 0,
             cache_thumbnails: true,
             cache_videos: true,
@@ -239,6 +242,9 @@ impl AppSettings {
         settings.audio_offset_ms = settings
             .audio_offset_ms
             .clamp(-MAX_AUDIO_OFFSET_MS, MAX_AUDIO_OFFSET_MS);
+        settings.default_zap_sats = settings
+            .default_zap_sats
+            .clamp(1, crate::zaps::MAX_ZAP_SATS);
         settings.chat.sanitize();
         settings
     }
@@ -534,6 +540,7 @@ mod tests {
             auto_advance_playlists: false,
             auto_advance_related: false,
             default_volume: 42.5,
+            default_zap_sats: 210,
             audio_offset_ms: -150,
             cache_thumbnails: false,
             cache_videos: false,
@@ -551,6 +558,7 @@ mod tests {
 
         assert_eq!(decoded.relays, original.relays);
         assert_eq!(decoded.blossom_servers, original.blossom_servers);
+        assert_eq!(decoded.default_zap_sats, original.default_zap_sats);
         assert_eq!(decoded.language, original.language);
         assert_eq!(decoded.nsfw_filter, original.nsfw_filter);
         assert_eq!(decoded.search_mode, original.search_mode);
@@ -589,6 +597,7 @@ mod tests {
     #[test]
     fn partial_json_uses_serde_defaults() {
         let empty: AppSettings = serde_json::from_str("{}").expect("empty object");
+        assert_eq!(empty.default_zap_sats, 21);
         assert_eq!(empty.relays, AppSettings::default_relays());
         assert_eq!(
             empty.blossom_servers,

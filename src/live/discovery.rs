@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use nostr_sdk::prelude::{Event, Filter, Kind, Timestamp};
+use nostr_sdk::prelude::{Event, Filter, Kind, PublicKey, Timestamp};
 
 use crate::live::model::{
     KIND_LIVE_EVENT, LiveStream, LiveStreamStatus, effective_status, is_live_stream_allowed,
@@ -17,12 +17,24 @@ pub const LIVE_LOOKBACK_SECS: u64 = 24 * 3600;
 /// Most live events requested at once; the newest ones win.
 const DISCOVERY_LIMIT: usize = 300;
 
+const CHANNEL_LIMIT: usize = 30;
+
 /// Builds the NIP-53 kind 30311 relay filter for the last 24 hours.
 pub fn build_live_discovery_filter(now_secs: u64) -> Filter {
     Filter::new()
         .kind(Kind::from_u16(KIND_LIVE_EVENT))
         .since(Timestamp::from(now_secs.saturating_sub(LIVE_LOOKBACK_SECS)))
         .limit(DISCOVERY_LIMIT)
+}
+
+/// Requests the recent streams of one channel: published by it, or by a service that names
+/// it as a participant.
+pub fn build_channel_live_filters(pubkey: &str, now_secs: u64) -> Vec<Filter> {
+    let Ok(author) = PublicKey::from_hex(pubkey) else {
+        return Vec::new();
+    };
+    let recent = build_live_discovery_filter(now_secs).limit(CHANNEL_LIMIT);
+    vec![recent.clone().author(author), recent.pubkey(author)]
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -237,6 +249,20 @@ impl LiveDiscoveryState {
             .collect()
     }
 
+    /// What `host` is streaming right now, if anything.
+    pub fn stream_of(
+        &self,
+        host: &str,
+        now_secs: u64,
+        policy: &ModerationPolicy,
+        mutes: &MuteListState,
+    ) -> Option<LiveStream> {
+        self.groups(now_secs, policy, mutes)
+            .live_now
+            .into_iter()
+            .find(|stream| stream.status == LiveStreamStatus::Live && stream.host_pubkey == host)
+    }
+
     /// Marks a total relay/load failure and stops the active subscription.
     pub fn mark_total_failure(&mut self, reason: impl Into<String>) {
         self.subscription.stop();
@@ -305,6 +331,17 @@ mod tests {
             serde_json::json!(NOW.saturating_sub(LIVE_LOOKBACK_SECS))
         );
         assert_eq!(json["limit"], serde_json::json!(DISCOVERY_LIMIT));
+    }
+
+    #[test]
+    fn channel_filters_ask_for_author_and_participant() {
+        let pubkey = Keys::generate().public_key().to_hex();
+        let filters = build_channel_live_filters(&pubkey, NOW);
+        let json = serde_json::to_value(&filters).expect("serialize filters");
+        assert_eq!(json[0]["authors"], serde_json::json!([pubkey]));
+        assert_eq!(json[1]["#p"], serde_json::json!([pubkey]));
+        assert_eq!(json[1]["kinds"], serde_json::json!([KIND_LIVE_EVENT]));
+        assert!(build_channel_live_filters("nonsense", NOW).is_empty());
     }
 
     #[test]
@@ -462,6 +499,11 @@ mod tests {
         assert!(hosts.contains(&host_hex));
         assert!(!hosts.contains(&pub_hex));
         assert_eq!(hosts.len(), 1);
+
+        let stream = state.stream_of(&host_hex, NOW, &policy, &mutes);
+        assert_eq!(stream.expect("live now").identifier, "hosted-show");
+        // The publisher's own stream is out of date.
+        assert_eq!(state.stream_of(&pub_hex, NOW, &policy, &mutes), None);
     }
 
     #[test]

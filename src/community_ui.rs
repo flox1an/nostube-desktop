@@ -75,6 +75,8 @@ pub struct CommunityUiState {
     pub notification_error: Option<(String, String)>,
     pub reactions: ReactionsStore,
     pub live_discovery: LiveDiscoveryState,
+    /// Streams of the channel whose page is open.
+    pub channel_live: LiveDiscoveryState,
     pub live_playback: LivePlaybackState,
     pub active_live_stream: Option<crate::live::model::LiveStream>,
     pub live_chat: LiveChatState,
@@ -145,6 +147,7 @@ impl CommunityUiState {
             notification_error: None,
             reactions: ReactionsStore::new(),
             live_discovery: LiveDiscoveryState::new(),
+            channel_live: LiveDiscoveryState::new(),
             live_playback: LivePlaybackState::default(),
             active_live_stream: None,
             live_chat: LiveChatState::new(),
@@ -271,7 +274,7 @@ fn pack_filters(filters: Vec<Filter>, max_filters: usize, max_bytes: usize) -> V
     packs
 }
 
-async fn fetch_filters_once(
+pub(crate) async fn fetch_filters_once(
     relays: &[String],
     filters: Vec<Filter>,
     timeout_secs: u64,

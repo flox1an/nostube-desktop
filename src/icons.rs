@@ -54,6 +54,7 @@ impl AssetSource for EmbeddedAssets {
             "icons/refresh-cw.svg" => Some(include_bytes!("../assets/icons/refresh-cw.svg")),
             "icons/radio.svg" => Some(include_bytes!("../assets/icons/radio.svg")),
             "icons/search.svg" => Some(include_bytes!("../assets/icons/search.svg")),
+            "icons/smile.svg" => Some(include_bytes!("../assets/icons/smile.svg")),
             "icons/zap.svg" => Some(include_bytes!("../assets/icons/zap.svg")),
             "icons/list-video.svg" => Some(include_bytes!("../assets/icons/list-video.svg")),
             "icons/settings.svg" => Some(include_bytes!("../assets/icons/settings.svg")),
@@ -100,6 +101,7 @@ impl AssetSource for EmbeddedAssets {
                 "icons/refresh-cw.svg".into(),
                 "icons/radio.svg".into(),
                 "icons/search.svg".into(),
+                "icons/smile.svg".into(),
                 "icons/zap.svg".into(),
                 "icons/sparkles.svg".into(),
                 "icons/list-video.svg".into(),
@@ -150,6 +152,7 @@ pub enum Icon {
     ListVideo,
     Settings,
     Sparkles,
+    Smile,
     Zap,
 }
 
@@ -193,6 +196,7 @@ impl Icon {
             Self::ListVideo => "icons/list-video.svg",
             Self::Settings => "icons/settings.svg",
             Self::Sparkles => "icons/sparkles.svg",
+            Self::Smile => "icons/smile.svg",
             Self::Zap => "icons/zap.svg",
         }
     }

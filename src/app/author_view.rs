@@ -465,6 +465,7 @@ impl NosTubeApp {
                                         ),
                                 ),
                         )
+                        .children(self.channel_live_banner(&profile.pubkey, cx))
                         // Tab bar (hidden when the channel has nothing at all)
                         .when(has_any_tab, |el| {
                             el.child(

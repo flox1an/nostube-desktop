@@ -48,6 +48,7 @@ mod video_proxy;
 mod video_ref;
 mod watch_history;
 mod window_fit;
+mod zaps;
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -100,6 +101,7 @@ actions!(
         FocusSearchAction,
         OpenAccountAction,
         ShowShortcutsAction,
+        ShowSystemEmojiAction,
     ]
 );
 
@@ -152,6 +154,8 @@ pub(crate) struct NosTubeApp {
     author_full_scroll_handle: ScrollHandle,
     info_scroll_handle: ScrollHandle,
     live_chat_scroll_handle: ScrollHandle,
+    /// Category of the open emoji panel below the chat input.
+    chat_emoji_category: Option<usize>,
     live_chat_jump: Option<community_views::ChatJump>,
     /// Receives new chat messages; dropping it ends the subscription.
     _live_chat_task: Option<Task<()>>,
@@ -296,6 +300,7 @@ pub(crate) struct NosTubeApp {
     // Settings state (opened in its own native macOS window)
     pub(crate) settings: AppSettings,
     settings_window: Option<WindowHandle<SettingsWindow>>,
+    zaps: app::zaps::ZapState,
     _open_settings_task: Option<Task<()>>,
     // Files queued via CLI args or OS open-file events (Finder double-click / "Open With")
     pending_open_files: Arc<std::sync::Mutex<Vec<std::path::PathBuf>>>,
@@ -363,6 +368,7 @@ impl NosTubeApp {
             author_full_scroll_handle: ScrollHandle::new(),
             info_scroll_handle: ScrollHandle::new(),
             live_chat_scroll_handle: ScrollHandle::new(),
+            chat_emoji_category: None,
             live_chat_jump: None,
             _live_chat_task: None,
             videos: Vec::new(),
@@ -478,6 +484,7 @@ impl NosTubeApp {
             right_panel_drag: None,
             settings,
             settings_window: None,
+            zaps: Default::default(),
             _open_settings_task: None,
             pending_open_files,
             _feed_task: None,
@@ -659,6 +666,8 @@ fn main() {
             KeyBinding::new(shortcut!("g"), ToggleBrowseGridAction, None),
             #[cfg(target_os = "macos")]
             KeyBinding::new("cmd-ctrl-f", ToggleFullscreenAction, None),
+            #[cfg(target_os = "macos")]
+            KeyBinding::new("cmd-ctrl-space", ShowSystemEmojiAction, None),
             KeyBinding::new("f11", ToggleFullscreenAction, None),
         ]);
         cx.set_menus([

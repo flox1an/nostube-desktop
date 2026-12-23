@@ -181,6 +181,10 @@ pub(super) struct Profiles {
 }
 
 impl Profiles {
+    pub(super) fn lightning_address(&self, pubkey: &str) -> Option<String> {
+        self.known.get(pubkey)?.lud16.clone()
+    }
+
     pub(super) fn begin_frame(&mut self) {
         self.requested.get_mut().clear();
     }

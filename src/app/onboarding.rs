@@ -95,7 +95,7 @@ impl NosTubeApp {
     }
 
     /// The step on screen. The sign-in panel takes its place while open.
-    fn onboarding_step(&self) -> Option<OnboardingStep> {
+    pub(super) fn onboarding_step(&self) -> Option<OnboardingStep> {
         self.onboarding
             .filter(|_| !self.login_panel_open)
             .map(|step| step.visible(self.account_session.is_some()))

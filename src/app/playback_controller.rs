@@ -233,6 +233,7 @@ impl NosTubeApp {
 
                     // Blink the caret of a focused text input.
                     if this.search_focused
+                        || this.zaps.dialog.is_some()
                         || this.community.active_input != community_ui::ActiveCommunityInput::None
                     {
                         let phase = ui_controls::caret_visible();
@@ -472,9 +473,28 @@ impl NosTubeApp {
     }
 
     pub(crate) fn open_settings(&mut self, cx: &mut Context<Self>) {
+        self.open_settings_window(None, cx);
+    }
+
+    pub(crate) fn open_settings_at(
+        &mut self,
+        tab: settings_ui::SettingsTab,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_settings_window(Some(tab), cx);
+    }
+
+    fn open_settings_window(
+        &mut self,
+        tab: Option<settings_ui::SettingsTab>,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(handle) = self.settings_window {
             if handle
-                .update(cx, |_, window, cx| {
+                .update(cx, |settings, window, cx| {
+                    if let Some(tab) = tab {
+                        settings.show_tab(tab, cx);
+                    }
                     window.activate_window();
                     cx.activate(true);
                 })
@@ -485,6 +505,7 @@ impl NosTubeApp {
             self.settings_window = None;
         }
 
+        let tab = tab.unwrap_or(settings_ui::SettingsTab::General);
         let main_app = cx.entity().clone();
         let lang = self.settings.language;
         let bounds = Bounds::centered(None, size(px(800.0), px(580.0)), cx);
@@ -521,7 +542,7 @@ impl NosTubeApp {
         };
 
         let open_task = cx.open_window(options, move |window, cx| {
-            cx.new(|cx| SettingsWindow::new(main_app, window, cx))
+            cx.new(|cx| SettingsWindow::new(main_app, tab, window, cx))
         });
 
         self._open_settings_task = Some(cx.spawn(async move |this, cx| {
@@ -562,6 +583,9 @@ impl NosTubeApp {
             return;
         }
 
+        if !self.login_panel_open && self.handle_zap_dialog_key(event, cx) {
+            return;
+        }
         if key == "escape" && (self.login_panel_open || self.profile_panel_open) {
             self.close_account_overlays(cx);
             return;
@@ -570,39 +594,25 @@ impl NosTubeApp {
             return;
         }
 
-        if self.handle_community_text_key(
-            key,
-            event.keystroke.key_char.as_deref(),
-            cmd_or_ctrl,
-            mods.shift,
-            mods.alt,
-            cx,
-        ) {
+        if self.handle_community_text_key(event, cx) {
             return;
         }
 
         if self.search_focused {
-            let clipboard = (cmd_or_ctrl && key == "v")
-                .then(|| cx.read_from_clipboard().and_then(|item| item.text()))
-                .flatten();
-            let text_key = text_edit::TextKey {
-                key,
-                key_char: event.keystroke.key_char.as_deref(),
-                cmd: cmd_or_ctrl,
-                shift: mods.shift,
-                alt: mods.alt,
-                clipboard: clipboard.as_deref(),
-            };
-            match self
-                .search_input
-                .handle_key(&text_key, SEARCH_INPUT_OPTIONS)
-            {
+            let input = &mut self.search_input;
+            match crate::components::primitives::text_input::apply_key(
+                input,
+                event,
+                SEARCH_INPUT_OPTIONS,
+                cx,
+            ) {
                 text_edit::TextKeyOutcome::Submit => self.submit_search(cx),
                 text_edit::TextKeyOutcome::Cancel => {
                     self.search_focused = false;
                     cx.notify();
                 }
                 text_edit::TextKeyOutcome::Edited => cx.notify(),
+                text_edit::TextKeyOutcome::Typed => return,
                 // Other Cmd/Ctrl shortcuts keep working while the search box is focused.
                 text_edit::TextKeyOutcome::Ignored if cmd_or_ctrl && key != "v" => {}
                 text_edit::TextKeyOutcome::Ignored => return,

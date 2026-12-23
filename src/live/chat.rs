@@ -29,6 +29,8 @@ pub struct LiveChatMessage {
     pub created_at: u64,
     pub stream_address: String,
     pub zap_amount_sats: Option<u64>,
+    /// The paid invoice of a zap, in lowercase.
+    pub zap_invoice: Option<String>,
 }
 
 /// Builds a relay filter for kind 1311 live chat messages and read-only kind 9735 zap receipts
@@ -251,6 +253,9 @@ impl LiveChatState {
                 created_at,
                 stream_address: self.stream_address.clone(),
                 zap_amount_sats,
+                zap_invoice: zap_amount_sats
+                    .and_then(|_| first_tag_value(event, "bolt11"))
+                    .map(|invoice| invoice.trim().to_ascii_lowercase()),
             });
             added += 1;
         }
@@ -782,6 +787,10 @@ mod tests {
         assert_eq!(state.messages[0].pubkey, sender_hex);
         assert_eq!(state.messages[0].zap_amount_sats, Some(2_100));
         assert_eq!(state.messages[0].content, "Toller Stream!");
+        assert_eq!(
+            state.messages[0].zap_invoice.as_deref(),
+            Some("lnbc21u1ptest")
+        );
         assert_eq!(state.messages[1].zap_amount_sats, Some(500));
         assert_eq!(state.messages[1].content, "");
 

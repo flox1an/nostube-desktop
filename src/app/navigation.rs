@@ -28,6 +28,7 @@ impl NosTubeApp {
         hint_relays: Vec<String>,
         cx: &mut Context<Self>,
     ) {
+        self.load_channel_live(&pubkey_hex, &hint_relays, cx);
         // Reuse cached catalog if it's already loaded for this author
         if self
             .author_catalog

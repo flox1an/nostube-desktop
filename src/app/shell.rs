@@ -302,6 +302,15 @@ impl NosTubeApp {
             .id("nostube-root")
             .relative()
             .track_focus(&self.focus_handle)
+            .when(self.has_focused_input(), |el| {
+                el.child(
+                    crate::components::primitives::system_input::system_text_input(
+                        cx.entity(),
+                        self.focus_handle.clone(),
+                    ),
+                )
+            })
+            .on_action(|_: &ShowSystemEmojiAction, window, _| window.show_character_palette())
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
                 this.open_settings(cx);
             }))

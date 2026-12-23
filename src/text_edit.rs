@@ -1,3 +1,5 @@
+mod system_input;
+
 const MAX_UNDO_ENTRIES: usize = 64;
 
 /// Minimal UTF-8 safe text editor buffer with cursor movement, selection,
@@ -7,6 +9,8 @@ pub struct TextEditBuffer {
     pub text: String,
     pub cursor: usize,
     pub anchor: Option<usize>,
+    /// Text the system is still composing.
+    pub marked: Option<std::ops::Range<usize>>,
     undo_stack: Vec<(String, usize, Option<usize>)>,
 }
 
@@ -32,6 +36,8 @@ pub enum TextKeyOutcome {
     Submit,
     /// Escape: the caller unfocuses the input.
     Cancel,
+    /// A character: the system's text input delivers it, so the caller does nothing.
+    Typed,
     /// Not a text-editing key (e.g. an unknown Cmd shortcut): let the caller handle it.
     Ignored,
 }
@@ -44,6 +50,12 @@ pub struct TextInputOptions {
     /// Maximum length in characters; further typing and paste is cut off.
     pub max_chars: Option<usize>,
 }
+
+/// Chat and comments.
+pub const MULTILINE: TextInputOptions = TextInputOptions {
+    multiline: true,
+    max_chars: None,
+};
 
 impl TextEditBuffer {
     pub fn new() -> Self {
@@ -63,6 +75,7 @@ impl TextEditBuffer {
         self.text = next.to_string();
         self.cursor = self.text.len();
         self.anchor = None;
+        self.marked = None;
         self.undo_stack.clear();
     }
 
@@ -72,12 +85,19 @@ impl TextEditBuffer {
         self.text = next.to_string();
         self.cursor = self.text.len();
         self.anchor = None;
+        self.marked = None;
         self.undo_stack.clear();
     }
 
     /// Applies one key press with the standard editing shortcuts: arrows (Alt = word,
     /// Cmd/Ctrl = line start/end, Shift extends), Home/End, Backspace/Delete, Cmd/Ctrl+A/Z/V.
+    /// Characters are not inserted here: [`Self::commit_text`] gets them from the system.
     pub fn handle_key(&mut self, key: &TextKey, opts: TextInputOptions) -> TextKeyOutcome {
+        let types = |text: &str| !text.is_empty() && !text.chars().any(char::is_control);
+        if !key.cmd && key.key_char.is_some_and(types) {
+            return TextKeyOutcome::Typed;
+        }
+        self.marked = None;
         let shift = key.shift;
         if key.key == "escape" {
             return TextKeyOutcome::Cancel;
@@ -114,14 +134,23 @@ impl TextEditBuffer {
             "end" => self.move_end(shift),
             "backspace" => self.backspace(),
             "delete" => self.delete(),
-            "space" => self.insert_limited(" ", opts),
             "enter" => self.insert_limited("\n", opts),
-            _ => match key.key_char.filter(|ch| !ch.chars().any(char::is_control)) {
-                Some(ch) if !ch.is_empty() => self.insert_limited(ch, opts),
-                _ => return TextKeyOutcome::Ignored,
-            },
+            _ => return TextKeyOutcome::Ignored,
         }
         TextKeyOutcome::Edited
+    }
+
+    /// Text that Cmd/Ctrl+C or X puts on the clipboard. X also removes it here.
+    pub fn copy_or_cut(&mut self, key: &TextKey) -> Option<String> {
+        if !key.cmd || !matches!(key.key, "c" | "x") {
+            return None;
+        }
+        let (start, end) = self.selection_range()?;
+        let copied = self.text[start..end].to_string();
+        if key.key == "x" {
+            self.backspace();
+        }
+        Some(copied)
     }
 
     /// Inserts `s` over the selection, flattening newlines for single-line inputs and
@@ -301,6 +330,7 @@ impl TextEditBuffer {
         let Some((text, cursor, anchor)) = self.undo_stack.pop() else {
             return false;
         };
+        self.marked = None;
         self.text = text;
         self.cursor = self.clamp_boundary(cursor);
         self.anchor = anchor.map(|a| self.clamp_boundary(a));
@@ -389,16 +419,39 @@ mod tests {
     fn key(name: &str) -> TextKey<'_> {
         TextKey {
             key: name,
-            key_char: Some(name),
+            key_char: (name.len() == 1).then_some(name),
             ..TextKey::default()
         }
+    }
+
+    #[test]
+    fn copy_and_cut_need_a_selection() {
+        let press = |key| TextKey {
+            key,
+            cmd: true,
+            ..TextKey::default()
+        };
+        let mut buffer = TextEditBuffer::new();
+        buffer.set_text("wss://ä.example");
+        assert_eq!(buffer.copy_or_cut(&press("c")), None);
+        buffer.select_all();
+        assert_eq!(buffer.copy_or_cut(&press("v")), None);
+        let copied = Some("wss://ä.example".to_string());
+        assert_eq!(buffer.copy_or_cut(&press("c")), copied);
+        assert_eq!(buffer.text, "wss://ä.example");
+        assert_eq!(buffer.copy_or_cut(&press("x")), copied);
+        assert_eq!(buffer.text, "");
+        assert!(buffer.undo());
+        assert_eq!(buffer.text, "wss://ä.example");
     }
 
     #[test]
     fn handle_key_single_line_enter_submits_and_paste_is_flattened() {
         let mut buf = TextEditBuffer::new();
         let opts = TextInputOptions::default();
-        assert_eq!(buf.handle_key(&key("a"), opts), TextKeyOutcome::Edited);
+        assert_eq!(buf.handle_key(&key("a"), opts), TextKeyOutcome::Typed);
+        assert_eq!(buf.text, "");
+        buf.commit_text(None, "a", opts);
         assert_eq!(buf.handle_key(&key("enter"), opts), TextKeyOutcome::Submit);
         let paste = TextKey {
             key: "v",
@@ -418,7 +471,7 @@ mod tests {
             multiline: true,
             max_chars: None,
         };
-        buf.handle_key(&key("a"), opts);
+        buf.commit_text(None, "a", opts);
         assert_eq!(buf.handle_key(&key("enter"), opts), TextKeyOutcome::Edited);
         assert_eq!(buf.text, "a\n");
         let cmd_enter = TextKey {
@@ -444,12 +497,12 @@ mod tests {
         };
         buf.handle_key(&paste, opts);
         assert_eq!(buf.text, "äbcd");
-        buf.handle_key(&key("x"), opts);
+        buf.commit_text(None, "x", opts);
         assert_eq!(buf.text, "äbcd");
         buf.handle_key(&key("left"), opts);
         buf.handle_key(&key("backspace"), opts);
         assert_eq!(buf.text, "äbd");
-        buf.handle_key(&key("x"), opts);
+        buf.commit_text(None, "x", opts);
         assert_eq!(buf.text, "äbxd");
         let unknown = TextKey {
             key: "k",

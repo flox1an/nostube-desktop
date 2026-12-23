@@ -136,6 +136,7 @@ impl NosTubeApp {
                 self.player.load_urls(vec![direct_url], Vec::new(), 0.0);
                 self.community.active_live_stream = Some(stream.clone());
                 self.load_live_chat(None, cx);
+                self.load_zap_total(crate::app::zaps::live_zap_target(&stream), cx);
                 self.follow_live_chat_stream(cx);
                 self.remember_gallery();
                 self.main_view_mode = MainViewMode::Player;
@@ -527,7 +528,22 @@ impl NosTubeApp {
                     .text_color(rgb(TEXT_PRIMARY))
                     .child(title),
             )
-            .child(self.profile_link("live-info-host", &stream.host_pubkey, None, 28., cx))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(self.profile_link("live-info-host", &stream.host_pubkey, None, 28., cx))
+                    .children(crate::app::zaps::live_zap_target(stream).map(|target| {
+                        self.render_zap_button(
+                            "live-info-zap",
+                            target,
+                            crate::app::zaps::ZapButtonStyle::Row,
+                            cx,
+                        )
+                    })),
+            )
             .when(!stream.summary.trim().is_empty(), |el| {
                 el.child(
                     div()

@@ -3,7 +3,9 @@ mod appearance_section;
 mod cache_section;
 mod filter_section;
 mod general_and_network;
+mod inputs;
 mod playback_section;
+mod wallet_section;
 
 use crate::accent;
 use gpui::{
@@ -11,24 +13,24 @@ use gpui::{
     Task, Window, div, prelude::*, px, rgb, rgba,
 };
 
-use crate::text_edit::{TextEditBuffer, TextInputOptions, TextKey, TextKeyOutcome};
+use crate::text_edit::TextEditBuffer;
 
 use crate::i18n::tr;
-use crate::settings::{AppSettings, BlossomEntry, RelayEntry};
 use crate::ui_controls::{
     CARD_BORDER, CONTENT_PANEL_BG, DIVIDER, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
     platform_shortcut, sidebar_bg, sidebar_nav_item,
 };
-use crate::{CloseWindow, NosTubeApp};
+use crate::{CloseWindow, NosTubeApp, ShowSystemEmojiAction};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SettingsTab {
+pub(crate) enum SettingsTab {
     General,
     Appearance,
     Playback,
     ContentFilter,
     Cache,
     Account,
+    Wallet,
     Relays,
     Blossom,
     LocalRelay,
@@ -38,6 +40,12 @@ pub(super) enum SettingsTab {
 pub(super) enum GeneralInputField {
     SearchService,
     ImageProxy,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum WalletInputField {
+    Amount,
+    Connection,
 }
 
 pub(crate) struct SettingsWindow {
@@ -52,6 +60,9 @@ pub(crate) struct SettingsWindow {
     pub(super) relay_input: TextEditBuffer,
     pub(super) blossom_input: TextEditBuffer,
     pub(super) preset_input: TextEditBuffer,
+    pub(super) wallet_field: WalletInputField,
+    pub(super) wallet_input: TextEditBuffer,
+    pub(super) zap_amount_input: TextEditBuffer,
     accent_picker: accent_picker::AccentPicker,
     /// Caret blink phase last rendered; the blink task re-renders when it flips.
     caret_phase: bool,
@@ -72,6 +83,7 @@ pub(crate) struct SettingsWindow {
 impl SettingsWindow {
     pub(crate) fn new(
         main_app: Entity<NosTubeApp>,
+        tab: SettingsTab,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -80,11 +92,13 @@ impl SettingsWindow {
         let mut preset_input = TextEditBuffer::new();
         let mut search_service_input = TextEditBuffer::new();
         let mut image_proxy_input = TextEditBuffer::new();
+        let mut zap_amount_input = TextEditBuffer::new();
         {
             let settings = &main_app.read(cx).settings;
             preset_input.set_text(settings.preset_pubkey.as_deref().unwrap_or_default());
             search_service_input.set_text(&settings.search_service_url);
             image_proxy_input.set_text(&settings.image_proxy_url);
+            zap_amount_input.set_text(&settings.default_zap_sats.to_string());
         }
         let accent_picker = accent_picker::AccentPicker::new(main_app.read(cx).settings.accent());
         if main_app.read(cx).community.available_presets.is_empty() {
@@ -96,7 +110,7 @@ impl SettingsWindow {
         let mut this = Self {
             main_app,
             focus_handle,
-            tab: SettingsTab::General,
+            tab,
             advanced_expanded: false,
             input_active: false,
             general_field: GeneralInputField::SearchService,
@@ -105,6 +119,9 @@ impl SettingsWindow {
             relay_input: TextEditBuffer::new(),
             blossom_input: TextEditBuffer::new(),
             preset_input,
+            wallet_field: WalletInputField::Connection,
+            wallet_input: TextEditBuffer::new(),
+            zap_amount_input,
             accent_picker,
             caret_phase: false,
             _caret_task: None,
@@ -137,71 +154,6 @@ impl SettingsWindow {
             }
         }));
         this
-    }
-
-    /// The text input on the current tab, if it has one.
-    fn tab_input(&mut self) -> Option<&mut TextEditBuffer> {
-        match self.tab {
-            SettingsTab::General => Some(match self.general_field {
-                GeneralInputField::SearchService => &mut self.search_service_input,
-                GeneralInputField::ImageProxy => &mut self.image_proxy_input,
-            }),
-            SettingsTab::Relays => Some(&mut self.relay_input),
-            SettingsTab::Blossom => Some(&mut self.blossom_input),
-            SettingsTab::ContentFilter => Some(&mut self.preset_input),
-            SettingsTab::Appearance => Some(&mut self.accent_picker.input),
-            _ => None,
-        }
-    }
-
-    pub(super) fn save_search_service_url(&mut self, cx: &mut Context<Self>) {
-        let lang = self.main_app.read(cx).settings.language;
-        let raw = self.search_service_input.text.trim().trim_end_matches('/');
-        let normalized = if raw.is_empty() {
-            crate::nostr_feed::SEARCH_SERVICE_URL.to_string()
-        } else if let Ok(parsed) = url::Url::parse(raw)
-            && matches!(parsed.scheme(), "http" | "https")
-            && parsed.has_host()
-        {
-            raw.to_string()
-        } else {
-            self.input_error = Some(tr(lang, "settings.general.invalid_url").to_string());
-            cx.notify();
-            return;
-        };
-        self.input_error = None;
-        self.search_service_input.set_text(&normalized);
-        self.main_app.update(cx, |app, cx| {
-            app.apply_settings_change(false, cx, |s, _, _| {
-                s.search_service_url = normalized.clone();
-            });
-        });
-        cx.notify();
-    }
-
-    pub(super) fn save_image_proxy_url(&mut self, cx: &mut Context<Self>) {
-        let lang = self.main_app.read(cx).settings.language;
-        let raw = self.image_proxy_input.text.trim().trim_end_matches('/');
-        let normalized = if raw.is_empty() {
-            crate::nostr_feed::IMGPROXY_BASE_URL.to_string()
-        } else if let Ok(parsed) = url::Url::parse(raw)
-            && matches!(parsed.scheme(), "http" | "https")
-            && parsed.has_host()
-        {
-            raw.to_string()
-        } else {
-            self.input_error = Some(tr(lang, "settings.general.invalid_url").to_string());
-            cx.notify();
-            return;
-        };
-        self.input_error = None;
-        self.image_proxy_input.set_text(&normalized);
-        self.main_app.update(cx, |app, cx| {
-            app.apply_settings_change(false, cx, |s, _, _| {
-                s.image_proxy_url = normalized.clone();
-            });
-        });
-        cx.notify();
     }
 
     pub(super) fn refresh_relay_stats(&mut self, cx: &mut Context<Self>) {
@@ -258,6 +210,13 @@ impl SettingsWindow {
         .detach();
     }
 
+    pub(crate) fn show_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
+        self.tab = tab;
+        self.input_active = false;
+        self.input_error = None;
+        cx.notify();
+    }
+
     fn visible_tabs(&self) -> Vec<SettingsTab> {
         let mut tabs = vec![
             SettingsTab::General,
@@ -266,6 +225,7 @@ impl SettingsWindow {
             SettingsTab::ContentFilter,
             SettingsTab::Cache,
             SettingsTab::Account,
+            SettingsTab::Wallet,
         ];
         if self.advanced_expanded {
             tabs.push(SettingsTab::Relays);
@@ -282,109 +242,6 @@ impl SettingsWindow {
         )
     }
 
-    pub(super) fn save_preset_input(&mut self, cx: &mut Context<Self>) {
-        let lang = self.main_app.read(cx).settings.language;
-        match AppSettings::parse_preset_pubkey(&self.preset_input.text, lang) {
-            Ok(normalized) => {
-                self.input_error = None;
-                self.preset_input
-                    .set_text(normalized.as_deref().unwrap_or_default());
-                self.main_app.update(cx, |app, cx| {
-                    app.select_moderation_preset(normalized.clone(), cx);
-                });
-                cx.notify();
-            }
-            Err(err) => {
-                self.input_error = Some(err);
-                cx.notify();
-            }
-        }
-    }
-
-    pub(super) fn add_relay_from_input(&mut self, cx: &mut Context<Self>) {
-        let lang = self.main_app.read(cx).settings.language;
-        let url = self.relay_input.text.trim().to_string();
-        if !(url.starts_with("wss://") || url.starts_with("ws://")) {
-            self.input_error = Some(tr(lang, "settings.relays.invalid_url").to_string());
-            cx.notify();
-            return;
-        }
-        let exists = self
-            .main_app
-            .read(cx)
-            .settings
-            .relays
-            .iter()
-            .any(|r| r.url.eq_ignore_ascii_case(&url));
-        if exists {
-            self.input_error = Some(tr(lang, "settings.relays.duplicate").to_string());
-            cx.notify();
-            return;
-        }
-        self.main_app.update(cx, |app, cx| {
-            app.apply_settings_change(true, cx, |settings, _, _| {
-                settings.relays.push(RelayEntry { url, enabled: true });
-            });
-        });
-        self.relay_input.set_text("");
-        self.input_error = None;
-        cx.notify();
-    }
-
-    pub(super) fn add_blossom_from_input(&mut self, cx: &mut Context<Self>) {
-        let lang = self.main_app.read(cx).settings.language;
-        let url = self.blossom_input.text.trim().to_string();
-        if !(url.starts_with("https://") || url.starts_with("http://")) {
-            self.input_error = Some(tr(lang, "settings.blossom.invalid_url").to_string());
-            cx.notify();
-            return;
-        }
-        let exists = self
-            .main_app
-            .read(cx)
-            .settings
-            .blossom_servers
-            .iter()
-            .any(|b| b.url.eq_ignore_ascii_case(&url));
-        if exists {
-            self.input_error = Some(tr(lang, "settings.blossom.duplicate").to_string());
-            cx.notify();
-            return;
-        }
-        self.main_app.update(cx, |app, cx| {
-            app.apply_settings_change(true, cx, |settings, _, _| {
-                settings
-                    .blossom_servers
-                    .push(BlossomEntry { url, enabled: true });
-            });
-        });
-        self.blossom_input.set_text("");
-        self.input_error = None;
-        cx.notify();
-    }
-
-    /// Paste button: inserts the clipboard into the current tab's input and focuses it.
-    pub(super) fn paste_into_input(&mut self, cx: &mut Context<Self>) {
-        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
-            return;
-        };
-        let text_key = TextKey {
-            key: "v",
-            cmd: true,
-            clipboard: Some(text.trim()),
-            ..TextKey::default()
-        };
-        let Some(input) = self.tab_input() else {
-            return;
-        };
-        // The paste button replaces the field (Cmd/Ctrl+V inside it inserts at the caret).
-        input.select_all();
-        input.handle_key(&text_key, TextInputOptions::default());
-        self.input_error = None;
-        self.input_active = true;
-        cx.notify();
-    }
-
     fn handle_key_down(
         &mut self,
         event: &KeyDownEvent,
@@ -392,49 +249,9 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) {
         let key = event.keystroke.key.as_str();
-        let mods = &event.keystroke.modifiers;
-        let cmd_or_ctrl = mods.platform || mods.control;
 
         if self.input_active && self.tab_input().is_some() {
-            let clipboard = (cmd_or_ctrl && key == "v")
-                .then(|| cx.read_from_clipboard().and_then(|item| item.text()))
-                .flatten();
-            let text_key = TextKey {
-                key,
-                key_char: event.keystroke.key_char.as_deref(),
-                cmd: cmd_or_ctrl,
-                shift: mods.shift,
-                alt: mods.alt,
-                clipboard: clipboard.as_deref(),
-            };
-            let Some(input) = self.tab_input() else {
-                return;
-            };
-            match input.handle_key(&text_key, TextInputOptions::default()) {
-                TextKeyOutcome::Submit => match self.tab {
-                    SettingsTab::General => match self.general_field {
-                        GeneralInputField::SearchService => self.save_search_service_url(cx),
-                        GeneralInputField::ImageProxy => self.save_image_proxy_url(cx),
-                    },
-                    SettingsTab::Relays => self.add_relay_from_input(cx),
-                    SettingsTab::Blossom => self.add_blossom_from_input(cx),
-                    SettingsTab::ContentFilter => self.save_preset_input(cx),
-                    SettingsTab::Appearance => self.submit_accent_input(cx),
-                    _ => {}
-                },
-                TextKeyOutcome::Cancel => {
-                    self.input_active = false;
-                    cx.notify();
-                }
-                TextKeyOutcome::Edited => {
-                    self.input_error = None;
-                    if self.tab == SettingsTab::Appearance {
-                        self.preview_accent_input(cx);
-                    }
-                    cx.notify();
-                }
-                TextKeyOutcome::Ignored => {}
-            }
+            self.handle_input_key(event, cx);
             return;
         }
         if key == "escape" && self.tab == SettingsTab::Appearance && self.accent_picker.open {
@@ -475,7 +292,7 @@ impl SettingsWindow {
                 }
                 "left" if Self::is_advanced_tab(self.tab) => {
                     self.advanced_expanded = false;
-                    self.tab = SettingsTab::Account;
+                    self.tab = SettingsTab::Wallet;
                     self.input_error = None;
                     cx.notify();
                 }
@@ -508,12 +325,7 @@ impl Render for SettingsWindow {
                 label,
                 badge,
                 active,
-                cx.listener(move |this, _, _, cx| {
-                    this.tab = tab;
-                    this.input_active = false;
-                    this.input_error = None;
-                    cx.notify();
-                }),
+                cx.listener(move |this, _, _, cx| this.show_tab(tab, cx)),
             )
         };
 
@@ -526,6 +338,7 @@ impl Render for SettingsWindow {
             }
             SettingsTab::Cache => cache_section::render_cache(self, &settings, cx),
             SettingsTab::Account => general_and_network::render_account(self, &settings, cx),
+            SettingsTab::Wallet => wallet_section::render_wallet(self, &settings, cx),
             SettingsTab::Relays => general_and_network::render_relays(self, &settings, cx),
             SettingsTab::Blossom => general_and_network::render_blossom(self, &settings, cx),
             SettingsTab::LocalRelay => general_and_network::render_local_relay(self, &settings, cx),
@@ -555,7 +368,7 @@ impl Render for SettingsWindow {
             .on_click(cx.listener(|this, _, _, cx| {
                 this.advanced_expanded = !this.advanced_expanded;
                 if !this.advanced_expanded && Self::is_advanced_tab(this.tab) {
-                    this.tab = SettingsTab::Account;
+                    this.tab = SettingsTab::Wallet;
                     this.input_active = false;
                     this.input_error = None;
                 }
@@ -674,6 +487,15 @@ impl Render for SettingsWindow {
                 self.tab == SettingsTab::Account,
                 cx,
             ))
+            .child(nav_item(
+                "settings-tab-wallet",
+                "ϟ",
+                tr(lang, "settings.tab.wallet"),
+                None,
+                SettingsTab::Wallet,
+                self.tab == SettingsTab::Wallet,
+                cx,
+            ))
             .child(div().h(px(1.0)).mx_2().my_2().bg(rgba(DIVIDER)))
             .child(advanced_toggle);
 
@@ -771,6 +593,15 @@ impl Render for SettingsWindow {
             .id("settings-window-root")
             .track_focus(&self.focus_handle)
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
+            .when(self.input_active, |el| {
+                el.child(
+                    crate::components::primitives::system_input::system_text_input(
+                        cx.entity(),
+                        self.focus_handle.clone(),
+                    ),
+                )
+            })
+            .on_action(|_: &ShowSystemEmojiAction, window, _| window.show_character_palette())
             .on_key_down(cx.listener(Self::handle_key_down))
             .flex()
             .flex_row()

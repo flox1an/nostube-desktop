@@ -44,6 +44,7 @@ impl NosTubeApp {
         self.login_qr = None;
         self.cancel_login_attempt();
         self.load_account_profile(pubkey.clone(), cx);
+        self.load_wallet(&pubkey);
         self.on_community_account_activated(&pubkey, cx);
         // Restore input context after login without auto-publishing any action.
         match reason {
@@ -290,6 +291,9 @@ impl NosTubeApp {
     pub(crate) fn logout_account(&mut self, cx: &mut Context<Self>) {
         let lang = self.settings.language;
         if let Some(session) = self.account_session.clone() {
+            if !self.disconnect_wallet(cx) {
+                return;
+            }
             if let Err(err) = keychain::delete_session() {
                 let detail = truncate_chars(&err.to_string(), 36);
                 self.set_notice(tf(lang, "notice.keychain_delete_failed", &[&detail]), cx);
@@ -297,6 +301,7 @@ impl NosTubeApp {
             }
             self.account_session = None;
             self.session_state.logout();
+            self.zaps.dialog = None;
             self.on_community_logout();
             self.leave_account_views();
             self.update_sync();
