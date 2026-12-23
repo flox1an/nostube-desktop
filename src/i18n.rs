@@ -459,6 +459,30 @@ catalogue! { main:
     "info.show_more" => ("Mehr anzeigen", "Show more"),
     "info.show_less" => ("Weniger anzeigen", "Show less"),
     "info.chapters" => ("Kapitel", "Chapters"),
+    "startup.no_runtime" => (
+        "nostube konnte nicht starten: Das System stellt keine weiteren Threads bereit.",
+        "nostube could not start: the system provides no more threads.",
+    ),
+    "startup.no_display" => (
+        "Kein Bildschirm gefunden: Weder WAYLAND_DISPLAY noch DISPLAY ist nutzbar. Starte nostube in der Desktop-Sitzung, nicht über SSH.",
+        "No display found: neither WAYLAND_DISPLAY nor DISPLAY is usable. Start nostube inside the desktop session, not over SSH.",
+    ),
+    "startup.no_window" => (
+        "Das Fenster konnte nicht geöffnet werden.",
+        "The window could not be opened.",
+    ),
+    "startup.no_window_linux" => (
+        "Das Fenster konnte nicht geöffnet werden. Meist fehlt ein Grafiktreiber für Vulkan oder OpenGL. „vulkaninfo --summary“ und „eglinfo -B“ zeigen, was vorhanden ist.",
+        "The window could not be opened. Usually a graphics driver for Vulkan or OpenGL is missing. “vulkaninfo --summary” and “eglinfo -B” show what is available.",
+    ),
+    "startup.no_player" => (
+        "Der Videoplayer (libmpv) konnte nicht gestartet werden.",
+        "The video player (libmpv) could not be started.",
+    ),
+    "startup.crashed" => (
+        "nostube ist beim Start abgestürzt: {}",
+        "nostube crashed while starting: {}",
+    ),
     "notice.crash_report" => (
         "Nach einem Absturz liegt ein Bericht in {}",
         "There is a report of a crash in {}",

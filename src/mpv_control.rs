@@ -664,7 +664,7 @@ pub(super) fn control_loop(
     };
 
     let poll_interval = Duration::from_millis(100);
-    let mut last_poll = Instant::now() - poll_interval;
+    let mut last_poll = crate::past_instant(poll_interval);
 
     // The user may switch to an AirPlay speaker at any time.
     let latency_interval = Duration::from_secs(1);

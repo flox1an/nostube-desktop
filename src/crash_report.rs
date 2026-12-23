@@ -26,6 +26,10 @@ pub(crate) fn install() {
     std::panic::set_hook(Box::new(move |info| {
         write_report(info);
         previous(info);
+        let message = panic_message(info);
+        if !is_follow_up(message) {
+            crate::startup::report_panic(&redact(message));
+        }
     }));
 }
 

@@ -322,8 +322,9 @@ pub async fn fetch_image_bgra(
         if is_image_proxy(&Url::parse(url)?) {
             bail!("image proxy disabled");
         }
-        static DIRECT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
-        DIRECT.get_or_init(|| {
+        static DIRECT: std::sync::OnceLock<reqwest::Result<reqwest::Client>> =
+            std::sync::OnceLock::new();
+        let direct = DIRECT.get_or_init(|| {
             reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(10))
                 .redirect(reqwest::redirect::Policy::custom(|attempt| {
@@ -336,8 +337,11 @@ pub async fn fetch_image_bgra(
                     }
                 }))
                 .build()
-                .expect("build direct image client")
-        })
+        });
+        match direct {
+            Ok(client) => client,
+            Err(err) => bail!("no image client: {err}"),
+        }
     };
     let cache = crate::media_cache::MediaCache::global();
     let bytes = if refresh {

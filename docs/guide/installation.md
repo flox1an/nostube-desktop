@@ -23,7 +23,7 @@ The `Build` workflow publishes three artifacts for every release:
 
 ### Linux (`nostube-linux-deb`)
 
-- Built on **Ubuntu 24.04** (`amd64`). Install with `apt` (not bare `dpkg -i`) so all runtime dependencies (`libmpv2 | libmpv1`, `libfontconfig1`, `libvulkan1`, `libxkbcommon0`, `libxkbcommon-x11-0`, `libdbus-1-3`, `libsecret-1-0`, `libegl1`, `libwayland-*`) are resolved automatically:
+- Built on **Ubuntu 24.04** (`amd64`). Install with `apt` (not bare `dpkg -i`) so all runtime dependencies (`libmpv2`, `libfontconfig1`, `libvulkan1`, `libxkbcommon0`, `libxkbcommon-x11-0`, `libdbus-1-3`, `libsecret-1-0`, `libegl1`, `libwayland-*`) are resolved automatically:
 
   ```bash
   sudo apt install ./nostube_0.1.0_amd64.deb

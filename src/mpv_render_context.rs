@@ -26,7 +26,10 @@ pub(super) fn create_gl_render_context(
         get_proc_address: gpu.proc_address_fn(),
         get_proc_address_ctx: ptr::null_mut(),
     };
-    gpu.make_current();
+    // mpv would call OpenGL without a context.
+    if !gpu.make_current() {
+        return None;
+    }
     #[cfg(target_os = "linux")]
     let native_display = gpu.va_display().map(|data| MpvRenderParam {
         param_type: MPV_RENDER_PARAM_WL_DISPLAY,

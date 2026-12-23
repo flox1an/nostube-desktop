@@ -176,10 +176,10 @@ impl GpuVideo {
     }
 
     /// Makes the GL context current on this thread. Every `mpv_render_*` call needs that,
-    /// and only one thread may hold the context at a time.
-    pub(crate) fn make_current(&self) {
+    /// and only one thread may hold the context at a time. Returns whether it worked.
+    pub(crate) fn make_current(&self) -> bool {
         // SAFETY: The context lives as long as `self`.
-        unsafe { CGLSetCurrentContext(self.context) };
+        unsafe { CGLSetCurrentContext(self.context) == 0 }
     }
 
     pub(crate) fn release_current(&self) {

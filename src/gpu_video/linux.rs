@@ -35,10 +35,10 @@ use crate::app::video_layer::{VideoViewport, contain_fit};
 
 mod egl_surface;
 
-/// Whether [`GpuVideo::new`] is worth trying, asked before the window exists: GPUI picks
+/// Whether [`GpuVideo::new`] is worth trying, asked before the window exists: GPUI uses
 /// Wayland and no software rendering was requested.
-pub(crate) fn is_expected() -> bool {
-    gpui::guess_compositor() == "Wayland" && !requested_renderer("software")
+pub(crate) fn is_expected(compositor: &str) -> bool {
+    compositor == "Wayland" && !requested_renderer("software")
 }
 
 fn requested_renderer(name: &str) -> bool {
@@ -262,7 +262,8 @@ unsafe impl Sync for GpuVideo {}
 impl GpuVideo {
     /// Creates the output underneath `window`, or `None` if it has to do without.
     pub(crate) fn new(window: &Window) -> Option<Self> {
-        if !is_expected() {
+        let handle = HasWindowHandle::window_handle(window).map(|handle| handle.as_raw());
+        if !matches!(handle, Ok(RawWindowHandle::Wayland(_))) || requested_renderer("software") {
             return None;
         }
         Self::create(window)
@@ -330,11 +331,12 @@ impl GpuVideo {
     }
 
     /// Makes the GL context current on this thread. Every `mpv_render_*` call needs that,
-    /// and only one thread may hold the context at a time.
-    pub(crate) fn make_current(&self) {
-        if let Err(err) = self.gl.make_current() {
-            eprintln!("gpu_video: eglMakeCurrent failed: {err}");
-        }
+    /// and only one thread may hold the context at a time. Returns whether it worked.
+    pub(crate) fn make_current(&self) -> bool {
+        self.gl
+            .make_current()
+            .inspect_err(|err| eprintln!("gpu_video: eglMakeCurrent failed: {err}"))
+            .is_ok()
     }
 
     pub(crate) fn release_current(&self) {

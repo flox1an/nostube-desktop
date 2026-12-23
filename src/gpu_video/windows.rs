@@ -71,7 +71,9 @@ impl GpuVideo {
     }
 
     /// There is no GL context on Windows.
-    pub(crate) fn make_current(&self) {}
+    pub(crate) fn make_current(&self) -> bool {
+        true
+    }
 
     pub(crate) fn release_current(&self) {}
 

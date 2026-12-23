@@ -1,3 +1,13 @@
+/// Like the standard macro, which panics when stderr cannot be written to, for example because
+/// the terminal is gone. Declared before the modules, so that all of them use it.
+#[cfg(not(test))]
+macro_rules! eprintln {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr(), $($arg)*);
+    }};
+}
+
 mod accent;
 mod app;
 mod audio_latency;
@@ -28,6 +38,7 @@ mod persist;
 mod profiles;
 mod settings;
 mod settings_ui;
+mod startup;
 mod stderr_log;
 mod system_playback;
 mod text_edit;
@@ -93,6 +104,12 @@ actions!(
 );
 
 const APP_NAME: &str = "nostube";
+/// Mostly a matter of graphics drivers, which look different on Linux.
+const WINDOW_ERROR: &str = if cfg!(target_os = "linux") {
+    "startup.no_window_linux"
+} else {
+    "startup.no_window"
+};
 const FETCH_VIDEO_LIMIT: usize = 30;
 const SEARCH_RESULT_LIMIT: usize = 50;
 const SEARCH_INPUT_MAX_CHARS: usize = 256;
@@ -389,8 +406,8 @@ impl NosTubeApp {
             related_generation: 0,
             history: WatchHistory::load(),
             last_history_save: Instant::now(),
-            last_history_tick: Instant::now() - Duration::from_secs(2),
-            last_shorts_wheel: Instant::now() - Duration::from_secs(1),
+            last_history_tick: past_instant(Duration::from_secs(2)),
+            last_shorts_wheel: past_instant(Duration::from_secs(1)),
             account_session: None,
             private_mutes_decrypted_for: None,
             session_state: community::session::SessionState::guest(),
@@ -566,7 +583,7 @@ fn main() {
         tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
-            .expect("failed to initialize Tokio runtime"),
+            .unwrap_or_else(|err| startup::fail("startup.no_runtime", &err.to_string())),
     );
 
     let new_installation = app::onboarding::is_new_installation();
@@ -580,6 +597,7 @@ fn main() {
     media_url::set_own_servers(&settings.active_blossom_servers());
     accent::set(settings.accent());
     let lang = settings.language;
+    startup::set_language(lang);
 
     let player = (!gpu_video::NEEDS_WINDOW).then(|| create_player(&settings, None));
 
@@ -588,9 +606,17 @@ fn main() {
     let pending_for_urls = pending_open_files.clone();
     let pending_for_app = pending_open_files.clone();
 
+    // Before GPUI starts, which takes an inherited connection out of the environment.
+    #[cfg(target_os = "linux")]
+    let x11_fallback = startup::x11_fallback();
     let app = application()
         .with_assets(icons::EmbeddedAssets)
         .with_quit_mode(QuitMode::LastWindowClosed);
+    #[cfg(target_os = "linux")]
+    let app = match x11_fallback {
+        Some(request) => app.with_windowing(request),
+        None => app,
+    };
     app.on_open_urls(move |urls| {
         let paths: Vec<std::path::PathBuf> = urls
             .into_iter()
@@ -616,11 +642,7 @@ fn main() {
         #[cfg(target_os = "linux")]
         if cx.compositor_name() == "headless" {
             // GPUI would go on with an invisible window.
-            eprintln!(
-                "No display found: neither WAYLAND_DISPLAY nor DISPLAY is usable. \
-                 Start nostube from a terminal inside the desktop session (not over SSH)."
-            );
-            std::process::exit(1);
+            startup::fail("startup.no_display", "");
         }
 
         cx.on_action(|_: &QuitApp, cx| cx.quit());
@@ -685,10 +707,10 @@ fn main() {
             focus: true,
             // The GPU video output sits underneath the window; see `video_layer`.
             window_background: if cfg!(not(target_os = "macos"))
-                && player
-                    .as_ref()
-                    .map_or_else(gpu_video::is_expected, |p| p.gpu_video().is_some())
-            {
+                && player.as_ref().map_or_else(
+                    || gpu_video::is_expected(cx.compositor_name()),
+                    |p| p.gpu_video().is_some(),
+                ) {
                 gpui::WindowBackgroundAppearance::Transparent
             } else {
                 gpui::WindowBackgroundAppearance::Opaque
@@ -718,15 +740,21 @@ fn main() {
         });
         cx.spawn(async move |_| {
             // Without Vulkan on Linux, for example. Don't linger without a window.
-            if let Err(err) = window.await {
-                eprintln!("Failed to open the window: {err:#}");
-                std::process::exit(1);
+            match window.await {
+                Ok(_) => startup::window_opened(),
+                Err(err) => startup::fail(WINDOW_ERROR, &format!("{err:#}")),
             }
         })
         .detach();
 
         cx.activate(true);
     });
+}
+
+/// `ago` before now, or now if the system has not been running for that long.
+fn past_instant(ago: Duration) -> Instant {
+    let now = Instant::now();
+    now.checked_sub(ago).unwrap_or(now)
 }
 
 fn create_player(settings: &AppSettings, window: Option<&Window>) -> MpvPlayer {
@@ -737,8 +765,7 @@ fn create_player(settings: &AppSettings, window: Option<&Window>) -> MpvPlayer {
             player
         }
         Err(err) => {
-            eprintln!("Failed to initialize libmpv: {err}");
-            std::process::exit(1);
+            startup::fail("startup.no_player", &err.to_string());
         }
     }
 }

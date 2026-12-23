@@ -22,9 +22,10 @@ struct Writer {
     idle: Condvar,
 }
 
-fn writer() -> &'static Arc<Writer> {
-    static WRITER: OnceLock<Arc<Writer>> = OnceLock::new();
-    WRITER.get_or_init(|| {
+/// `None` if the system refuses another thread.
+fn writer() -> Option<&'static Arc<Writer>> {
+    static WRITER: OnceLock<Option<Arc<Writer>>> = OnceLock::new();
+    let writer = WRITER.get_or_init(|| {
         let writer = Arc::new(Writer {
             queue: Mutex::new(Queue::default()),
             wake: Condvar::new(),
@@ -34,9 +35,11 @@ fn writer() -> &'static Arc<Writer> {
         std::thread::Builder::new()
             .name("persist-writer".into())
             .spawn(move || worker_loop(&worker))
-            .expect("spawn persist writer thread");
-        writer
-    })
+            .inspect_err(|err| eprintln!("[persist] no writer thread: {err}"))
+            .ok()?;
+        Some(writer)
+    });
+    writer.as_ref()
 }
 
 fn worker_loop(writer: &Writer) {
@@ -53,15 +56,22 @@ fn worker_loop(writer: &Writer) {
                 queue = writer.wake.wait(queue).unwrap_or_else(|e| e.into_inner());
             }
         };
-        if let Err(err) = write_atomic(&path, &bytes) {
-            eprintln!("[persist] failed writing {}: {err}", path.display());
-        }
+        write_or_log(&path, &bytes);
+    }
+}
+
+fn write_or_log(path: &Path, bytes: &[u8]) {
+    if let Err(err) = write_atomic(path, bytes) {
+        eprintln!("[persist] failed writing {}: {err}", path.display());
     }
 }
 
 /// Queues `bytes` to be written atomically to `path` on the writer thread.
 pub fn write_in_background(path: PathBuf, bytes: Vec<u8>) {
-    let writer = writer();
+    let Some(writer) = writer() else {
+        write_or_log(&path, &bytes);
+        return;
+    };
     let mut queue = writer.queue.lock().unwrap_or_else(|e| e.into_inner());
     coalesce(&mut queue.pending, path, bytes);
     writer.wake.notify_one();
@@ -69,7 +79,9 @@ pub fn write_in_background(path: PathBuf, bytes: Vec<u8>) {
 
 /// Blocks until every queued write has finished (call before the process exits).
 pub fn flush() {
-    let writer = writer();
+    let Some(writer) = writer() else {
+        return;
+    };
     let mut queue = writer.queue.lock().unwrap_or_else(|e| e.into_inner());
     while queue.busy || !queue.pending.is_empty() {
         queue = writer.idle.wait(queue).unwrap_or_else(|e| e.into_inner());

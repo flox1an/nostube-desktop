@@ -37,7 +37,7 @@ pub(crate) const MPV_OWNS_OUTPUT: bool = cfg!(target_os = "windows");
 pub(crate) const NEEDS_WINDOW: bool = cfg!(target_os = "linux");
 
 #[cfg(not(target_os = "linux"))]
-pub(crate) fn is_expected() -> bool {
+pub(crate) fn is_expected(_compositor: &str) -> bool {
     false
 }
 
