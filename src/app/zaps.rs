@@ -62,7 +62,7 @@ pub(crate) struct ZapState {
     pub(crate) wallet: Option<Wallet>,
     pub(crate) wallet_connecting: bool,
     pub(crate) payments: HashMap<String, Payment>,
-    /// Sats per target, from valid receipts and own confirmed zaps.
+    /// Sats per target, from receipts (not checked with the provider) and own confirmed zaps.
     totals: HashMap<String, u64>,
     pub(crate) dialog: Option<ZapDialog>,
     attempts: u64,
@@ -157,15 +157,12 @@ impl NosTubeApp {
             return;
         };
         let key = target.key();
-        let known = self.known_lightning_address(&target.recipient);
         self.spawn_tokio_update(
-            flow::fetch_total(target, self.zap_relays(), known),
+            flow::fetch_total(target, self.zap_relays()),
             move |this, total, _| {
-                if let Some(total) = total {
-                    // A zap confirmed just now may not have its receipt yet.
-                    let known = this.zaps.totals.entry(key).or_default();
-                    *known = (*known).max(total);
-                }
+                // A zap confirmed just now may not have its receipt yet.
+                let known = this.zaps.totals.entry(key).or_default();
+                *known = (*known).max(total);
             },
             cx,
         );

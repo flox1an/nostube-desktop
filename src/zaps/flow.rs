@@ -204,7 +204,7 @@ pub async fn wait_until_paid(target: ZapTarget, prepared: Prepared) -> bool {
             let receipts = fetch_receipts(&target, &prepared.relays, Some(since)).await;
             if receipts
                 .iter()
-                .filter_map(|receipt| valid_receipt(receipt, &target, pubkey))
+                .filter_map(|receipt| valid_receipt(receipt, &target, Some(pubkey)))
                 .any(|(paid, _)| paid == bolt11)
             {
                 return true;
@@ -214,22 +214,9 @@ pub async fn wait_until_paid(target: ZapTarget, prepared: Prepared) -> bool {
     false
 }
 
-/// Sats zapped so far, counting valid receipts only. `None` if that cannot be checked.
-pub async fn fetch_total(
-    target: ZapTarget,
-    relays: Vec<String>,
-    known_address: Option<String>,
-) -> Option<u64> {
+/// Sats zapped so far, from the receipts on the relays. Asks neither for the Lightning
+/// address nor its provider: that waits until someone zaps.
+pub async fn fetch_total(target: ZapTarget, relays: Vec<String>) -> u64 {
     let receipts = fetch_receipts(&target, &receipt_relays(&target, &relays), None).await;
-    if receipts.is_empty() {
-        return Some(0);
-    }
-    let address = match known_address {
-        Some(address) => address,
-        None => lightning_address(&target.recipient, &relays, None)
-            .await
-            .ok()?,
-    };
-    let provider = lnurl::fetch_endpoint(&address).await.ok()?.nostr_pubkey?;
-    Some(total_sats(&receipts, &target, &provider))
+    total_sats(&receipts, &target)
 }

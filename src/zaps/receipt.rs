@@ -16,15 +16,16 @@ fn tag<'a>(event: &'a Event, name: &str) -> Option<&'a str> {
     })
 }
 
-/// The paid invoice (lowercase) and its sats, if the receipt is a zap of `target` signed by
-/// the recipient's provider. Anyone can publish a receipt, so everything else is ignored.
+/// The paid invoice (lowercase) and its sats, if the receipt is a zap of `target`. Anyone can
+/// publish a receipt: only one signed by the recipient's provider proves a payment. Without
+/// `provider_pubkey` that is not checked.
 pub fn valid_receipt(
     receipt: &Event,
     target: &ZapTarget,
-    provider_pubkey: &str,
+    provider_pubkey: Option<&str>,
 ) -> Option<(String, u64)> {
     if receipt.kind.as_u16() != KIND_ZAP_RECEIPT
-        || receipt.pubkey.to_hex() != provider_pubkey
+        || provider_pubkey.is_some_and(|provider| receipt.pubkey.to_hex() != provider)
         || receipt.verify().is_err()
     {
         return None;
@@ -48,11 +49,13 @@ pub fn valid_receipt(
         .then(|| (bolt11.trim().to_ascii_lowercase(), msats / 1_000))
 }
 
-/// Sats of all valid receipts. An invoice counts once, however many receipts it has.
-pub fn total_sats(receipts: &[Event], target: &ZapTarget, provider_pubkey: &str) -> u64 {
+/// Sats of all receipts for `target`. An invoice counts once, however many receipts it has.
+/// The provider is not asked for its key, because this runs whenever a video is opened. The
+/// sum is therefore only as honest as the people who publish receipts.
+pub fn total_sats(receipts: &[Event], target: &ZapTarget) -> u64 {
     receipts
         .iter()
-        .filter_map(|receipt| valid_receipt(receipt, target, provider_pubkey))
+        .filter_map(|receipt| valid_receipt(receipt, target, None))
         .collect::<HashMap<_, _>>()
         .into_values()
         .fold(0, u64::saturating_add)
@@ -107,7 +110,7 @@ mod tests {
 
         let good = receipt(&provider, "lnbc210n1pabc", &request("21000"), &id);
         assert_eq!(
-            valid_receipt(&good, &target, &key),
+            valid_receipt(&good, &target, Some(&key)),
             Some(("lnbc210n1pabc".into(), 21))
         );
         let forged = receipt(&sender, "lnbc210n1pabd", &request("21000"), &id);
@@ -120,7 +123,7 @@ mod tests {
         );
         let garbage = receipt(&provider, "lnbc210n1pabg", "{}", &id);
         for bad in [&forged, &wrong_amount, &elsewhere, &garbage] {
-            assert_eq!(valid_receipt(bad, &target, &key), None);
+            assert_eq!(valid_receipt(bad, &target, Some(&key)), None);
         }
 
         // An older version of an addressable video has another id but the same address.
@@ -152,6 +155,7 @@ mod tests {
             garbage,
             by_address,
         ];
-        assert_eq!(total_sats(&all, &target, &key), 121);
+        // The forged receipt counts here: nobody asked for the key of the provider.
+        assert_eq!(total_sats(&all, &target), 142);
     }
 }
