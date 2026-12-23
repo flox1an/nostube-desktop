@@ -1,17 +1,21 @@
-## Fixed
+## New
 
-- **Linux with X11**: nostube crashed at startup on systems where OpenGL (EGL) offers no display for X11. It now goes on with Vulkan. Thanks to @alopatindev for the report ([#2](https://github.com/flox1an/nostube-desktop/issues/2)).
-- **Linux**: if the Wayland compositor named by `WAYLAND_DISPLAY` does not answer, nostube uses X11 instead of crashing.
-- **Lost terminal**: nostube no longer crashes when it cannot write its messages to the terminal it was started from.
+- **Zaps**: send sats to videos, Shorts and live streams with the bolt button. A click sends the default amount, holding it down or a right click lets you choose the amount and add a comment. Connect a wallet with Nostr Wallet Connect under Settings → Zaps & Wallet, or scan the QR code with any Lightning wallet.
+- **Zaps show up at once**: with a connected wallet, your zap counts and appears in the live chat as soon as you click. A check mark tells you when it is paid. If it fails, it is taken back and you see why.
+- **Emojis in the live chat**: a menu below the input field.
+- **Live banner**: if a channel is live, its page shows the stream on top, with title, preview and number of viewers. A click opens it.
 
 ## Improved
 
-- **Errors at startup are visible** without a terminal: as a notification on Linux and as a message box on Windows. If no graphics driver was found, the message says how to check.
-- **Video**: if the graphics card cannot be used when nostube starts, it falls back to software rendering in more cases.
-- **Debian package**: it now requires `libmpv2`. The app never worked with `libmpv1`, which the package used to accept.
+- **Text fields** now take their text from the system. This enables dictation, accents, input methods such as Japanese, and on the Mac the emoji dialog (Ctrl+Cmd+Space).
+- **Settings**: better text fields for servers and relays.
+- **Live chat**: “Send” is only active when there is something to send.
+- **Signer apps** now show nostube as “nostube-desktop”. Existing connections keep their old name until you sign in again.
 
 ## Good to know
 
+- **Zaps are new**: try a small amount first. If you signed in with an older version, your signer app may ask you to approve each zap.
+- **Text input** has only been tried on the Mac so far. Please report problems on Windows and Linux.
 - **Windows is experimental.** GPU output has not been tested on real graphics hardware yet, and the mini player shows no picture there. `NOSTUBE_VIDEO_RENDERER=software` turns GPU output off.
 - **macOS**: the app is not notarized, so macOS warns when you first open it.
 - **Linux**: a working Vulkan or OpenGL driver is required. On X11 the video is rendered in software. Japanese text needs an installed Japanese font.

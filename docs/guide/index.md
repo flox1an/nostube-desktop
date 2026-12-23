@@ -6,7 +6,8 @@ Nostube Desktop is a native desktop client for videos on [Nostr](https://nostr.c
 
 - **Video player:** native playback with hardware decoding, subtitles, chapters taken from timestamps in the description, and playback speed control.
 - **Shorts:** a looping vertical player. Scroll, use the arrow keys or swipe to move to the next Short.
-- **Live streams:** a stream list with live badges and the live chat.
+- **Live streams:** a stream list with live badges and the live chat. A channel that is live shows its stream on top of its page.
+- **Zaps:** send Lightning payments to videos and live streams, with a connected wallet (Nostr Wallet Connect) or by scanning a QR code.
 - **Browsing:** a home grid with Continue Watching and subscriptions, search with filters, tags, playlists and creator channels.
 - **Local relay:** an embedded SQLite relay keeps the events you have seen. The app starts from it immediately, pages through it while you scroll and can search it offline.
 - **Local video files:** open `.mp4`, `.mov` and `.mkv` files from the command line or via configurable desktop file associations (macOS **Settings → Playback → File Associations**, Linux `.desktop` entry).
@@ -45,6 +46,7 @@ Nostube Desktop is a native desktop client for videos on [Nostr](https://nostr.c
 | Cmd+F               | Focus search                              |
 | Cmd+R               | Refresh the current feed                  |
 | S / Cmd+,           | Open settings                             |
+| Ctrl+Cmd+Space      | Emoji dialog in a text field (macOS)      |
 | ?                   | Show all shortcuts                        |
 
 Single-key shortcuts are disabled while you type in a text field or while an overlay is open. On Linux and Windows, use Ctrl instead of Cmd. Settings also have a button at the top right there.

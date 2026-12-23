@@ -53,6 +53,8 @@ Windows is [not tested yet](./installation#windows), but builds are wired up in 
 
 You sign in with Nostr Connect (NIP-46): your private key (nsec) stays in your signer app and never reaches Nostube Desktop. The app stores only its own connection to the signer: a client key that it created for this connection, the signer's public key, your public key, the relays used to reach the signer and the permissions you granted.
 
+If you connect a wallet for zaps, its Nostr Wallet Connect string is stored in the same place, as account `nwc-` followed by your public key. This string allows payments. "Disconnect" in the settings and signing out delete it.
+
 This connection is kept **only in the credential store**, never in the data or cache folder. Deleting those folders therefore does **not** sign you out.
 
 To remove the login:
