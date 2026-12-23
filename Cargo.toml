@@ -67,9 +67,10 @@ unused_imports = "warn"
 [lints.clippy]
 all = { level = "warn", priority = -1 }
 
-# One changed line; see vendor/gpui_renderer_d3d11/NOSTUBE.md.
+# Small changes only; see the NOSTUBE.md in the directories.
 [patch.crates-io]
 gpui_renderer_d3d11 = { path = "vendor/gpui_renderer_d3d11" }
+khronos-egl = { path = "vendor/khronos-egl" }
 
 # Unoptimised image decoders take 200 ms per thumbnail instead of 3 ms, so in development
 # builds even cached images would trickle in.
