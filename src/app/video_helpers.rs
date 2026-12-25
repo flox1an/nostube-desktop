@@ -552,6 +552,8 @@ pub(crate) fn adhoc_video_from_local_path(path: &std::path::Path) -> VideoItem {
         .unwrap_or_else(|| path_str.clone());
     let mime_type = crate::file_associations::mime_type_for_path(path).map(str::to_string);
 
+    let text_tracks = crate::local_file::sidecar_subtitles(&absolute);
+
     VideoItem {
         id: format!("file:{path_str}"),
         kind: 34235,
@@ -574,7 +576,7 @@ pub(crate) fn adhoc_video_from_local_path(path: &std::path::Path) -> VideoItem {
             fallback_urls: Vec::new(),
             is_hls: false,
         }],
-        text_tracks: Vec::new(),
+        text_tracks,
         tags: Vec::new(),
         content_warning: None,
         alias_ids: Vec::new(),

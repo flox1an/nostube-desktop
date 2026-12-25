@@ -10,7 +10,11 @@ impl NosTubeApp {
         if self.show_info_sidebar || self.is_live_mode() || self.is_gallery_mode() {
             return None;
         }
-        let video = self.selected_video.as_ref()?;
+        // A local file has nobody to like, answer or zap.
+        let video = self
+            .selected_video
+            .as_ref()
+            .filter(|video| !is_local_video_item(video))?;
         let video_ref = video.video_ref();
         let owner = self.session_state.scope.pubkey();
         let blocked = &self

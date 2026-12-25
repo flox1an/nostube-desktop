@@ -287,6 +287,8 @@ impl NosTubeApp {
         let title = truncate_chars(&item.title, 36);
         let notice = tf(lang, "notice.playing", &[&title]);
         self.open_video_internal(item, ActiveQueue::GlobalFeed, cx);
+        // The picture gets the room; the panel holds only facts about the file.
+        self.show_info_sidebar = false;
         self.set_notice(notice, cx);
     }
 

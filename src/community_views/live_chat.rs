@@ -9,6 +9,7 @@ use crate::community_ui::follow_live_chat;
 use crate::icons::Icon;
 use crate::live::chat::LiveChatMessage;
 use crate::moderation::relatr::{TrustLevel, fetch_scores};
+use crate::settings::ChatImages;
 
 const LARGE_ZAP_SATS: u64 = 5_000;
 /// Older messages are dropped while following along; "Load older" brings them back.
@@ -148,8 +149,16 @@ impl NosTubeApp {
         } else {
             &styles[1..]
         };
+        let host = self.live_chat_host();
+        let (content, pictures) = self.inline_images(
+            &format!("live-chat-{}", msg.id),
+            &msg.content,
+            &msg.pubkey,
+            host.as_deref(),
+            cx,
+        );
         let text = self
-            .build_rich_text(&msg.content, false)
+            .build_rich_text(&content, false)
             .with_author(&lead, &name, &msg.pubkey);
 
         div()
@@ -165,6 +174,7 @@ impl NosTubeApp {
                 styles,
                 cx,
             ))
+            .children(pictures)
             .child(
                 div()
                     .absolute()
@@ -218,6 +228,14 @@ impl NosTubeApp {
         let appearance = &self.settings.chat;
         let em = f32::from(appearance.font_size);
         let large = sats >= LARGE_ZAP_SATS;
+        let host = self.live_chat_host();
+        let (content, pictures) = self.inline_images(
+            &format!("live-chat-{}", msg.id),
+            &msg.content,
+            &msg.pubkey,
+            host.as_deref(),
+            cx,
+        );
         div()
             .flex()
             .flex_col()
@@ -255,15 +273,23 @@ impl NosTubeApp {
                     })
                     .child(crate::components::zap_badge(sats)),
             )
-            .when(!msg.content.trim().is_empty(), |el| {
+            .when(!content.trim().is_empty(), |el| {
                 el.child(self.render_rich_text(
                     SharedString::from(format!("live-chat-body-{}", msg.id)),
-                    &msg.content,
+                    &content,
                     false,
                     cx,
                 ))
             })
+            .children(pictures)
             .into_any_element()
+    }
+
+    fn live_chat_host(&self) -> Option<String> {
+        self.community
+            .active_live_stream
+            .as_ref()
+            .map(|stream| stream.host_pubkey.clone())
     }
 
     /// The stream's own relays carry its chat; the user's relays may have it too.
@@ -401,7 +427,8 @@ impl NosTubeApp {
     }
 
     fn wants_personal_scores(&self) -> bool {
-        self.settings.chat.trust_badges || self.settings.chat.min_trust_percent > 0
+        let chat = &self.settings.chat;
+        chat.trust_badges || chat.min_trust_percent > 0 || chat.images == ChatImages::Trusted
     }
 
     /// The messages to show, with the known trust score of their authors. Mutes are checked

@@ -383,6 +383,7 @@ impl NosTubeApp {
             return;
         }
         let len = queue_videos.len() as isize;
+        let direction = offset.signum();
         let next_idx = if let Some(current) = &self.selected_video {
             if let Some(pos) = queue_videos.iter().position(|v| v.id == current.id) {
                 (pos as isize + offset).clamp(0, len - 1) as usize
@@ -405,6 +406,7 @@ impl NosTubeApp {
             self.load_more_shorts(cx);
         }
         let queue = self.active_queue.clone();
+        self.shorts_direction = direction;
         if let Some(win) = window {
             self.open_video(next_video, queue, win, cx);
         } else {

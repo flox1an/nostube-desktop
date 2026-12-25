@@ -16,6 +16,8 @@ pub(crate) use crate::blossom::normalize_extension;
 const MAX_CONCURRENT_VIDEO_DOWNLOADS: usize = 2;
 const DEFAULT_MAX_CACHE_BYTES: u64 = 2048 * 1024 * 1024;
 /// Sentinel for "total cache size not measured yet" in `MediaCache::approx_bytes`.
+/// A bigger picture is not downloaded to the end.
+const MAX_IMAGE_DOWNLOAD_BYTES: usize = 16 * 1024 * 1024;
 const UNKNOWN_SIZE: u64 = u64::MAX;
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -268,7 +270,7 @@ impl MediaCache {
         store: bool,
     ) -> Result<Vec<u8>> {
         let target = classify_url(url);
-        let response = client
+        let mut response = client
             .get(url)
             .send()
             .await
@@ -282,11 +284,17 @@ impl MediaCache {
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned);
 
-        let bytes = response
-            .bytes()
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
             .await
             .with_context(|| format!("failed to read image bytes: {url}"))?
-            .to_vec();
+        {
+            if bytes.len() + chunk.len() > MAX_IMAGE_DOWNLOAD_BYTES {
+                anyhow::bail!("image too large: {url}");
+            }
+            bytes.extend_from_slice(&chunk);
+        }
 
         if store
             && !bytes.is_empty()

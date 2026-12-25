@@ -43,6 +43,7 @@ const GROUPS: [(&str, &[Shortcut]); 4] = [
         "group.view",
         &[
             (FULLSCREEN, "fullscreen"),
+            ("t", "keep_on_top"),
             ("i mod+i", "info"),
             ("d", "discussion"),
         ],

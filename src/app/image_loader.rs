@@ -1,5 +1,6 @@
 use crate::components::{Thumbnail, ThumbnailSize, thumbnail};
 use crate::*;
+use anyhow::Context as _;
 use gpui::Div;
 use nostr_feed::ImageRequest;
 use std::cell::RefCell;
@@ -14,26 +15,54 @@ const PROXY_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(5);
 /// The preview of a running stream shows the current picture under an unchanging URL.
 const LIVE_IMAGE_MAX_AGE: Duration = Duration::from_secs(5 * 60);
 
-type DecodedImage = (u32, u32, Vec<u8>);
+type DecodedImage = Vec<image::Frame>;
+
+/// A cold proxy takes longer for an animation, which has no fallback that would hide it.
+const ANIMATION_TIMEOUT: Duration = Duration::from_secs(15);
+
+fn still_frames(w: u32, h: u32, pixels: Vec<u8>) -> Option<DecodedImage> {
+    image::RgbaImage::from_raw(w, h, pixels).map(|buffer| vec![image::Frame::new(buffer)])
+}
 
 /// Tries `urls` in order and returns the first image that downloads and decodes.
 /// Each attempt takes its own `semaphore` permit, so one slow cascade cannot hold a
 /// download slot for all of its fallbacks.
 async fn fetch_first_image(
     urls: &[String],
-    max_w: u32,
-    max_h: u32,
+    kind: ImageKind,
     cache_thumbnails: bool,
     use_proxy: bool,
     refresh: bool,
     semaphore: &Semaphore,
 ) -> Option<DecodedImage> {
+    let (max_w, max_h) = kind.bounds();
     for (idx, url) in urls.iter().enumerate() {
         let Ok(_permit) = semaphore.acquire().await else {
             return None;
         };
-        let fetch =
-            nostr_feed::fetch_image_bgra(url, max_w, max_h, cache_thumbnails, use_proxy, refresh);
+        let fetch = async {
+            if kind == ImageKind::ChatInline {
+                let load = nostr_feed::fetch_image_frames(
+                    url,
+                    max_w,
+                    max_h,
+                    cache_thumbnails,
+                    use_proxy,
+                    refresh,
+                );
+                return tokio::time::timeout(ANIMATION_TIMEOUT, load).await?;
+            }
+            let (w, h, pixels) = nostr_feed::fetch_image_bgra(
+                url,
+                max_w,
+                max_h,
+                cache_thumbnails,
+                use_proxy,
+                refresh,
+            )
+            .await?;
+            still_frames(w, h, pixels).context("image of the wrong size")
+        };
         let has_fallback = idx + 1 < urls.len();
         let proxy_base = nostr_feed::image_proxy_url();
         let fetched = if has_fallback && url.starts_with(&proxy_base) {
@@ -163,6 +192,15 @@ impl NosTubeApp {
             .slot((kind, url.to_owned()), || ImageRequest::single(url, author))
     }
 
+    /// A picture linked in a chat message or comment, or None once loading it failed.
+    pub(crate) fn chat_image(&self, url: &str, author: &str) -> Option<ImageSlot> {
+        let key = (ImageKind::ChatInline, url.to_owned());
+        if self.images.cache.borrow().has_failed(&key) {
+            return None;
+        }
+        Some(self.images.slot(key, || ImageRequest::single(url, author)))
+    }
+
     /// Like [`Self::image`] for the preview of a stream, which is renewed while it runs.
     pub(crate) fn stream_image(&self, stream: &crate::live::model::LiveStream) -> ImageSlot {
         let url = stream.image_url.as_deref().unwrap_or_default().trim();
@@ -228,7 +266,6 @@ impl NosTubeApp {
             let mut changes = self.images.generation.subscribe();
             let generation = *changes.borrow();
             self.runtime.spawn(async move {
-                let (w, h) = key.0.bounds();
                 let urls = request.candidates(key.0, proxy, &servers);
                 let max_age = request.max_age;
                 let send = |image| {
@@ -247,7 +284,7 @@ impl NosTubeApp {
                         _ => false,
                     };
                     let fetch =
-                        |refresh| fetch_first_image(&urls, w, h, disk, proxy, refresh, &semaphore);
+                        |refresh| fetch_first_image(&urls, key.0, disk, proxy, refresh, &semaphore);
                     send(fetch(expired).await);
                     // The old picture is on screen already; replace it once the new one is here.
                     if old && let Some(image) = fetch(true).await {
@@ -283,7 +320,7 @@ impl NosTubeApp {
                 }
                 let updated = this.update(cx, |this, cx| {
                     let current = *this.images.generation.borrow();
-                    let mut any_loaded = false;
+                    let mut redraw = false;
                     for ImageResult {
                         generation,
                         key,
@@ -294,11 +331,12 @@ impl NosTubeApp {
                         if generation != current {
                             continue;
                         }
-                        let image = image.and_then(|(w, h, pixels)| {
-                            let bytes = pixels.len();
-                            bgra_to_render_image(w, h, pixels).map(|image| (image, bytes))
+                        let image = image.map(|frames| {
+                            let bytes = frames.iter().map(|f| f.buffer().as_raw().len()).sum();
+                            (Arc::new(RenderImage::new(frames)), bytes)
                         });
-                        any_loaded |= image.is_some();
+                        // A chat picture that failed turns back into its link.
+                        redraw |= image.is_some() || key.0 == ImageKind::ChatInline;
                         let evicted = this.images.cache.borrow_mut().finish(
                             key,
                             image,
@@ -307,7 +345,7 @@ impl NosTubeApp {
                         );
                         this.stale_frames.extend(evicted);
                     }
-                    if any_loaded {
+                    if redraw {
                         cx.notify();
                     }
                 });

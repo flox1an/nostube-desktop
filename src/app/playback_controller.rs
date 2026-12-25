@@ -17,6 +17,7 @@ impl NosTubeApp {
                     this.resolve_profiles(cx);
                     this.resolve_personal_scores(cx);
                     let mut changed = this.poll_images();
+                    this.update_shorts_preload();
 
                     let pending_files: Vec<std::path::PathBuf> = this
                         .pending_open_files
@@ -541,12 +542,20 @@ impl NosTubeApp {
             ..Default::default()
         };
 
+        let on_top = self.keep_on_top;
         let open_task = cx.open_window(options, move |window, cx| {
             cx.new(|cx| SettingsWindow::new(main_app, tab, window, cx))
         });
 
         self._open_settings_task = Some(cx.spawn(async move |this, cx| {
             if let Ok(handle) = open_task.await {
+                // A pinned player would otherwise cover its own settings.
+                if on_top
+                    && let Ok(Some(native)) =
+                        handle.update(cx, |_, window, _| window_top::handle(window))
+                {
+                    native.set(true);
+                }
                 let _ = this.update(cx, |this, _| {
                     this.settings_window = Some(handle);
                 });
@@ -703,6 +712,7 @@ impl NosTubeApp {
                 self.note_user_activity();
                 cx.notify();
             }
+            "t" => self.toggle_keep_on_top(window, cx),
             "i" => {
                 self.toggle_info_sidebar(window, cx);
             }

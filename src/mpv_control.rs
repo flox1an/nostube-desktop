@@ -157,8 +157,8 @@ impl ControlContext {
             } => {
                 self.load = load;
                 let urls: Vec<Source> = urls.iter().filter_map(|u| Source::new(u)).collect();
-                let subtitles: Vec<String> =
-                    subtitles.iter().filter_map(|s| clean_http_url(s)).collect();
+                let own_file = !urls.is_empty() && urls.iter().all(Source::is_own_file);
+                let subtitles = subtitle_sources(&subtitles, own_file);
 
                 if urls.is_empty() {
                     self.fallback_urls.clear();
@@ -744,5 +744,32 @@ mod tests {
             pause_while_stepping(false, Some(false)),
             (Some(false), false)
         );
+    }
+}
+
+/// Subtitles in events are web addresses. Only a file the user opened brings local ones.
+fn subtitle_sources(subtitles: &[String], own_file: bool) -> Vec<String> {
+    subtitles
+        .iter()
+        .filter_map(|raw| {
+            clean_http_url(raw).or_else(|| {
+                (own_file && std::path::Path::new(raw).is_absolute()).then(|| raw.clone())
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod subtitle_tests {
+    use super::*;
+
+    #[test]
+    fn local_subtitles_need_a_local_video() {
+        let subs = [
+            "/tmp/a.srt".to_owned(),
+            "https://x.example/a.vtt".to_owned(),
+        ];
+        assert_eq!(subtitle_sources(&subs, true), subs);
+        assert_eq!(subtitle_sources(&subs, false), subs[1..]);
     }
 }

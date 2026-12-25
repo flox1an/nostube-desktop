@@ -407,6 +407,10 @@ pub async fn fetch_comments_and_reactions(
     video_ref: VideoRef,
     relays: Vec<String>,
 ) -> Result<(Vec<Event>, Vec<Event>), String> {
+    // Last line of defence: an id that is a file path never leaves the device.
+    if video_ref.event_id.starts_with("file:") {
+        return Ok((Vec::new(), Vec::new()));
+    }
     let filters = crate::local_relay::interaction_filters(&video_ref);
     let mut events = fetch_filters_once(&relays, filters.clone(), 4).await?;
     // A deletion points to the interaction, not necessarily to the video. Include

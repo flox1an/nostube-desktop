@@ -84,6 +84,11 @@ impl<K: Clone + Eq + Hash, T: Clone, R> ImageCache<K, T, R> {
                 .is_none_or(|failure| failure.retry_at.is_some_and(|at| at <= now))
     }
 
+    /// Whether the last attempt failed and nothing is loaded.
+    pub(crate) fn has_failed(&self, key: &K) -> bool {
+        !self.loaded.contains_key(key) && self.failed.contains_key(key)
+    }
+
     /// The loaded image for `key`, marked as used in this frame.
     pub(crate) fn get(&self, key: &K) -> Option<T> {
         let entry = self.loaded.get(key)?;

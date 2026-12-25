@@ -4,9 +4,8 @@ use crate::components::primitives::language_picker;
 use crate::i18n::{tf, tr};
 use crate::settings::{AppSettings, SearchMode};
 use crate::ui_controls::{
-    ButtonVariant, DANGER_TEXT, SUCCESS, SegmentItem, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
-    action_button, pane_header, segmented_control, setting_row, setting_section, text_input,
-    toggle_switch,
+    ButtonVariant, DANGER_TEXT, SUCCESS, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, action_button,
+    pane_header, setting_row, setting_section, text_input, toggle_switch,
 };
 
 use super::{GeneralInputField, SettingsWindow};
@@ -33,34 +32,21 @@ pub(super) fn render_general(
     });
 
     let search_mode = settings.search_mode;
-    let search_mode_control = segmented_control(vec![
-        SegmentItem {
-            id: "search-mode-online-btn".into(),
-            label: tr(lang, "search.mode_online").into(),
-            active: search_mode == SearchMode::Online,
-            on_click: Box::new(cx.listener(|this, _, _, cx| {
-                this.main_app.update(cx, |app, cx| {
-                    app.apply_settings_change(false, cx, |s, _, _| {
-                        s.search_mode = SearchMode::Online;
-                    });
+    let online_search_toggle = toggle_switch(
+        "online-search-toggle",
+        search_mode == SearchMode::Online,
+        cx.listener(|this, _, _, cx| {
+            this.main_app.update(cx, |app, cx| {
+                app.apply_settings_change(false, cx, |s, _, _| {
+                    s.search_mode = match s.search_mode {
+                        SearchMode::Online => SearchMode::Offline,
+                        SearchMode::Offline => SearchMode::Online,
+                    };
                 });
-                cx.notify();
-            })),
-        },
-        SegmentItem {
-            id: "search-mode-offline-btn".into(),
-            label: tr(lang, "search.mode_offline").into(),
-            active: search_mode == SearchMode::Offline,
-            on_click: Box::new(cx.listener(|this, _, _, cx| {
-                this.main_app.update(cx, |app, cx| {
-                    app.apply_settings_change(false, cx, |s, _, _| {
-                        s.search_mode = SearchMode::Offline;
-                    });
-                });
-                cx.notify();
-            })),
-        },
-    ]);
+            });
+            cx.notify();
+        }),
+    );
 
     let image_proxy_toggle = toggle_switch(
         "image-proxy-toggle",
@@ -87,7 +73,7 @@ pub(super) fn render_general(
         setting_row(
             tr(lang, "settings.general.search_mode"),
             Some(tr(lang, "settings.general.search_mode_desc")),
-            search_mode_control,
+            online_search_toggle,
         ),
     ];
 

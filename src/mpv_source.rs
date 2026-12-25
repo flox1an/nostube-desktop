@@ -301,6 +301,11 @@ impl Source {
         Some(Self { url, trust })
     }
 
+    /// A file of the user's own, not a download.
+    pub(super) fn is_own_file(&self) -> bool {
+        self.trust == Trust::Own
+    }
+
     /// Sets the limits for the next `loadfile`. The source must not be loaded if this fails.
     pub(super) fn apply(&self, mpv: *mut MpvHandle) -> bool {
         options(self.trust).iter().all(|(name, value)| {

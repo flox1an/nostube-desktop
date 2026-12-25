@@ -52,6 +52,16 @@ pub enum SearchMode {
     Offline,
 }
 
+/// Whose linked pictures are loaded without a click.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChatImages {
+    #[default]
+    Trusted,
+    All,
+    Off,
+}
+
 /// How the live chat looks. Defaults match the web app, plus avatars.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -63,6 +73,8 @@ pub struct ChatAppearance {
     pub trust_badges: bool,
     /// Hides senders whose known trust score is below this percentage; 0 = off.
     pub min_trust_percent: u8,
+    /// Also applies to comments.
+    pub images: ChatImages,
 }
 
 impl ChatAppearance {
@@ -90,6 +102,7 @@ impl Default for ChatAppearance {
             timestamps: false,
             trust_badges: true,
             min_trust_percent: 0,
+            images: ChatImages::Trusted,
         }
     }
 }
@@ -518,6 +531,7 @@ mod tests {
                 timestamps: true,
                 trust_badges: false,
                 min_trust_percent: 70,
+                images: ChatImages::All,
             },
             relays: vec![
                 RelayEntry {

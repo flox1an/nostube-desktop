@@ -53,6 +53,8 @@ pub(crate) enum ImageKind {
     Avatar,
     Banner,
     Poster,
+    /// A picture linked in a chat message or comment. It may move.
+    ChatInline,
 }
 
 impl ImageKind {
@@ -62,6 +64,7 @@ impl ImageKind {
             Self::Avatar => (128, 128),
             Self::Banner => (1200, 300),
             Self::Poster => (480, 270),
+            Self::ChatInline => (320, 320),
         }
     }
 
@@ -70,6 +73,7 @@ impl ImageKind {
             Self::Avatar => "profile-avatar-v1",
             Self::Banner => "embed-card-v1",
             Self::Video | Self::Poster => "feed-preview-v1",
+            Self::ChatInline => "chat-inline-v1",
         }
     }
 }
@@ -97,9 +101,12 @@ fn proxied_thumbnail_url(source_url: &str, author_pubkey: &str, kind: ImageKind)
     };
     let encoded = utf8_percent_encode(source_url, NON_ALPHANUMERIC);
     let base = image_proxy_url();
-    Some(format!(
-        "{base}/insecure/f:webp/q:82/rs:fit:{w}:{h}/plain/{encoded}"
-    ))
+    let options = if kind == ImageKind::ChatInline {
+        format!("f:webp/q:75/rs:fit:{w}:{h}/anim:1")
+    } else {
+        format!("f:webp/q:82/rs:fit:{w}:{h}")
+    };
+    Some(format!("{base}/insecure/{options}/plain/{encoded}"))
 }
 
 /// Key by the first usable event image, regardless of which fallback succeeds.
@@ -235,6 +242,10 @@ pub(super) fn image_candidates<'a>(
         }
         if use_proxy && let Some(proxied) = proxied_thumbnail_url(image, author, kind) {
             push(proxied);
+            // Pictures from strangers must not tell their server who is watching.
+            if kind == ImageKind::ChatInline {
+                continue;
+            }
         }
         push(image.to_owned());
         if let Some((hash, ext, _)) = parse_blossom_asset_url(image) {
@@ -308,11 +319,38 @@ pub async fn fetch_image_bgra(
     use_proxy: bool,
     refresh: bool,
 ) -> Result<(u32, u32, Vec<u8>)> {
-    if !is_http_url(url) {
-        bail!("image URL must be http or https: {url}");
-    }
     if max_w == 0 || max_h == 0 {
         bail!("image dimensions must be greater than zero");
+    }
+    let bytes = fetch_image_data(url, cache_enabled, use_proxy, refresh).await?;
+    tokio::task::spawn_blocking(move || decode_image_bgra(&bytes, max_w, max_h))
+        .await
+        .context("image decode task panicked")?
+}
+
+/// [`fetch_image_bgra`] for a picture that may move: all its frames.
+pub async fn fetch_image_frames(
+    url: &str,
+    max_w: u32,
+    max_h: u32,
+    cache_enabled: bool,
+    use_proxy: bool,
+    refresh: bool,
+) -> Result<Vec<image::Frame>> {
+    let bytes = fetch_image_data(url, cache_enabled, use_proxy, refresh).await?;
+    tokio::task::spawn_blocking(move || crate::animated_image::decode_frames(&bytes, max_w, max_h))
+        .await
+        .context("image decode task panicked")?
+}
+
+async fn fetch_image_data(
+    url: &str,
+    cache_enabled: bool,
+    use_proxy: bool,
+    refresh: bool,
+) -> Result<Vec<u8>> {
+    if !is_http_url(url) {
+        bail!("image URL must be http or https: {url}");
     }
 
     // A raw event URL can redirect to the proxy even if the cascade excluded it.
@@ -326,6 +364,7 @@ pub async fn fetch_image_bgra(
             std::sync::OnceLock::new();
         let direct = DIRECT.get_or_init(|| {
             reqwest::Client::builder()
+                .user_agent("nostube")
                 .timeout(std::time::Duration::from_secs(10))
                 .redirect(reqwest::redirect::Policy::custom(|attempt| {
                     if is_image_proxy(attempt.url()) {
@@ -344,15 +383,11 @@ pub async fn fetch_image_bgra(
         }
     };
     let cache = crate::media_cache::MediaCache::global();
-    let bytes = if refresh {
-        cache.download_image(client, url, cache_enabled).await?
+    if refresh {
+        cache.download_image(client, url, cache_enabled).await
     } else {
-        cache.fetch_image_bytes(client, url, cache_enabled).await?
-    };
-
-    tokio::task::spawn_blocking(move || decode_image_bgra(&bytes, max_w, max_h))
-        .await
-        .context("image decode task panicked")?
+        cache.fetch_image_bytes(client, url, cache_enabled).await
+    }
 }
 
 /// Downloads an image thumbnail, resizes to fit within 480x270 preserving aspect ratio,

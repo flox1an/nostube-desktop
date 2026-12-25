@@ -309,6 +309,8 @@ impl MpvPlayer {
             (c"hwdec", hwdec),
             (c"keep-open", c"yes"),
             (c"ytdl", c"no"),
+            // The app finds the subtitle files itself, so that its menu lists them.
+            (c"sub-auto", c"no"),
             (c"cache", c"yes"),
             (c"demuxer-max-bytes", c"64MiB"),
             (c"network-timeout", c"15"),

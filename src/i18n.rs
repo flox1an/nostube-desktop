@@ -316,6 +316,13 @@ catalogue! { main:
     "profile.copy_npub" => ("npub kopieren", "Copy npub"),
     "profile.check_signer" => ("Signer prüfen", "Check signer"),
     "profile.logout" => ("Abmelden", "Sign out"),
+    "profile.mine" => ("Mein Profil", "My profile"),
+    "local.file" => ("Lokale Datei", "Local file"),
+    "local.folder" => ("Ordner", "Folder"),
+    "local.size" => ("Größe", "Size"),
+    "local.resolution" => ("Auflösung", "Resolution"),
+    "local.duration" => ("Dauer", "Duration"),
+    "local.reveal" => ("Im Ordner zeigen", "Show in folder"),
 
     // Transient notices
     "notice.feed_error" => ("Feed-Fehler: {}", "Feed error: {}"),
@@ -399,8 +406,8 @@ catalogue! { main:
     "search.placeholder" => ("Videos oder #Tag suchen", "Search videos or #tag"),
     "search.mode_online" => ("Online", "Online"),
     "search.mode_offline" => ("Offline", "Offline"),
-    "settings.general.search_mode" => ("Suche & Empfehlungen", "Search & recommendations"),
-    "settings.general.search_mode_desc" => ("Online nutzt den Such- und Empfehlungsdienst. Offline sucht nur auf diesem Gerät, ohne Empfehlungen.", "Online uses the search and recommendation service. Offline searches only this device, without recommendations."),
+    "settings.general.search_mode" => ("Online-Suche & Empfehlungen", "Online search & recommendations"),
+    "settings.general.search_mode_desc" => ("Nutzt den Such- und Empfehlungsdienst. Aus: Suche nur auf diesem Gerät, ohne Empfehlungen.", "Uses the search and recommendation service. Off: search only this device, without recommendations."),
     "settings.general.image_proxy" => ("Bild-Proxy", "Image proxy"),
     "settings.general.image_proxy_desc" => ("Lädt Bilder verkleinert über einen nostube-Dienst, der auch fehlende Vorschaubilder erzeugt. Ohne Proxy kommen sie direkt von den Quellen.", "Loads smaller images through a nostube service, which also creates missing thumbnails. Without the proxy, they come straight from their sources."),
     "settings.general.search_service_url" => ("Suchservice-URL", "Search service URL"),
@@ -612,6 +619,11 @@ catalogue! { main:
     "settings.appearance.chat_timestamps" => ("Uhrzeit", "Timestamps"),
     "settings.appearance.chat_trust" => ("Vertrauens-Badges", "Trust badges"),
     "settings.appearance.chat_trust_desc" => ("Fragt den Dienst Relatr nach den Leuten im Chat, ohne dein Konto zu nennen.", "Asks the service Relatr about the people in the chat, without naming your account."),
+    "settings.appearance.chat_images" => ("Bilder in Chat und Kommentaren", "Pictures in chat and comments"),
+    "settings.appearance.chat_images_desc" => ("Vertrauenswürdig: du, Streamer oder Videoautor, Abos und Leute mit grünem oder gelbem Schild. Andere erst nach Klick.", "Trusted: you, the streamer or video author, subscriptions and people with a green or yellow shield. Others after a click."),
+    "settings.appearance.chat_images_trusted" => ("Vertrauenswürdige", "Trusted"),
+    "settings.appearance.chat_images_all" => ("Alle", "All"),
+    "live.chat_show_image" => ("Bild anzeigen · {}", "Show picture · {}"),
     "settings.appearance.chat_min_trust" => ("Mindestvertrauen", "Minimum trust"),
     "settings.appearance.chat_min_trust_desc" => (
         "Blendet Konten mit niedrigerem Wert aus. Konten ohne Wert bleiben sichtbar.",
@@ -880,6 +892,11 @@ catalogue! { main:
         "Toggle Browse Grid",
     ),
     "menu.toggle_fullscreen" => ("Vollbild umschalten", "Toggle Fullscreen"),
+    "menu.keep_on_top" => ("Immer im Vordergrund", "Keep on Top"),
+    "on_top.on" => ("Fenster bleibt im Vordergrund", "Window stays on top"),
+    "on_top.off" => ("Fenster nicht mehr angeheftet", "Window no longer pinned"),
+    "on_top.unsupported" => ("Auf diesem System nicht möglich", "Not possible on this system"),
+    "on_top.release" => ("Nicht mehr im Vordergrund halten", "Stop keeping on top"),
 
     // Community v1 navigation
     "nav.feed" => ("Start", "Home"),

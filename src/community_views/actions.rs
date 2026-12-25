@@ -1,4 +1,5 @@
 use super::*;
+use crate::is_local_video_item;
 
 /// Applies an event that reached a relay: clears the draft, shows the comment, ...
 pub(crate) type FinishDelivery =
@@ -160,6 +161,9 @@ impl NosTubeApp {
         polarity: ReactionPolarity,
         cx: &mut Context<Self>,
     ) {
+        if is_local_video_item(&video) {
+            return;
+        }
         let Some(session) = self.account_session.clone() else {
             self.open_login_panel_for(Some(LoginReason::Reaction), cx);
             return;
@@ -213,6 +217,9 @@ impl NosTubeApp {
         let Some(video) = self.selected_video.clone() else {
             return;
         };
+        if is_local_video_item(&video) {
+            return;
+        }
         let Some(session) = self.account_session.clone() else {
             self.open_login_panel_for(Some(LoginReason::Comment), cx);
             return;

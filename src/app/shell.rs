@@ -356,6 +356,9 @@ impl NosTubeApp {
                 this.note_user_activity();
                 cx.notify();
             }))
+            .on_action(cx.listener(|this, _: &ToggleKeepOnTopAction, window, cx| {
+                this.toggle_keep_on_top(window, cx);
+            }))
             .on_key_down(cx.listener(Self::handle_key_down))
             .on_mouse_down(
                 MouseButton::Left,

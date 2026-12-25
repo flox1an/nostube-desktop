@@ -101,7 +101,8 @@ pub use self::types::{
 };
 pub(crate) use self::url_media::{ImageKind, ImageRequest};
 pub use self::url_media::{
-    extract_author_from_nip19, fetch_image_bgra, format_duration, video_thumbnail_key,
+    extract_author_from_nip19, fetch_image_bgra, fetch_image_frames, format_duration,
+    video_thumbnail_key,
 };
 #[cfg(test)]
 use self::url_media::{image_candidates, video_frame_thumbnail_url};

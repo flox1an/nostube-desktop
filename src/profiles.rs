@@ -181,6 +181,11 @@ pub(super) struct Profiles {
 }
 
 impl Profiles {
+    /// What is known about a person, without asking for it.
+    pub(crate) fn get(&self, key: &str) -> Option<Arc<AuthorProfile>> {
+        self.known.get(key).cloned()
+    }
+
     pub(super) fn lightning_address(&self, pubkey: &str) -> Option<String> {
         self.known.get(pubkey)?.lud16.clone()
     }
@@ -373,16 +378,25 @@ impl NosTubeApp {
     }
 
     pub(super) fn author_label(&self, video: &VideoItem) -> String {
+        if is_local_video_item(video) {
+            return tr(self.settings.language, "local.file").to_string();
+        }
         self.profile_labels(&video.pubkey, video.author_name.as_deref())
             .0
     }
 
     pub(super) fn video_identity(&self, video: &VideoItem) -> AnyElement {
+        if is_local_video_item(video) {
+            return self.local_file_badge();
+        }
         self.profile_identity(&video.pubkey, video.author_name.as_deref(), 20.)
     }
 
     /// The author of a video, linked to their profile.
     pub(super) fn video_author_link(&self, video: &VideoItem, cx: &Context<Self>) -> AnyElement {
+        if is_local_video_item(video) {
+            return self.local_file_badge();
+        }
         self.profile_link(
             "video-author",
             &video.pubkey,
@@ -390,6 +404,22 @@ impl NosTubeApp {
             20.,
             cx,
         )
+    }
+
+    /// Stands where the author would be: in the history and wherever else a file is listed.
+    fn local_file_badge(&self) -> AnyElement {
+        div()
+            .flex()
+            .child(
+                div()
+                    .px_1p5()
+                    .rounded_sm()
+                    .bg(rgb(BG_BUTTON))
+                    .text_xs()
+                    .text_color(rgb(TEXT_SECONDARY))
+                    .child(tr(self.settings.language, "local.file")),
+            )
+            .into_any_element()
     }
 
     /// Avatar and name that open the person's profile.

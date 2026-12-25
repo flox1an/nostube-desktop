@@ -1,5 +1,6 @@
 use super::*;
 use crate::accent;
+use crate::is_local_video_item;
 
 impl NosTubeApp {
     pub(crate) fn load_video_community_data(&mut self, video: &VideoItem, cx: &mut Context<Self>) {
@@ -9,6 +10,11 @@ impl NosTubeApp {
         self.community.comment_events.clear();
         self.community.comment_loading = true;
         self.community.comment_reply_parent = None;
+        // The id of a local file is its path, which no relay must learn.
+        if is_local_video_item(video) {
+            self.community.comment_loading = false;
+            return;
+        }
         self.community.index_videos(std::slice::from_ref(video));
         self.load_zap_total(crate::app::zaps::video_zap_target(video), cx);
 
@@ -728,18 +734,28 @@ fn flatten_comments(
                                 .child(tr(lang, "comments.reply")),
                         ),
                 )
-                .child(
+                .child({
+                    let (content, pictures) = app.inline_images(
+                        &format!("comment-{}", node.id),
+                        &node.content,
+                        &node.pubkey,
+                        app.selected_video
+                            .as_ref()
+                            .map(|video| video.pubkey.as_str()),
+                        cx,
+                    );
                     div()
                         .pl(px(30.))
                         .text_sm()
                         .text_color(rgb(TEXT_PRIMARY))
                         .child(app.render_rich_text(
                             SharedString::from(format!("comment-body-{}", node.id)),
-                            &node.content,
+                            &content,
                             false,
                             cx,
-                        )),
-                )
+                        ))
+                        .children(pictures)
+                })
                 .into_any_element(),
         );
         flatten_comments(app, &node.replies, highlighted_id, out, lang, cx);

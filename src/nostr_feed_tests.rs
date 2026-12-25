@@ -1459,6 +1459,20 @@ fn image_kinds_select_preset_bounds_and_ordered_mirrors() {
 }
 
 #[test]
+fn chat_pictures_never_fall_back_to_their_own_server_behind_the_proxy() {
+    let link = "https://cdn.test/meme.gif";
+    let proxied = image_candidates(ImageKind::ChatInline, [link], "", true, &[]);
+    assert_eq!(proxied.len(), 1);
+    assert!(proxied[0].starts_with(&format!(
+        "{IMGPROXY_BASE_URL}/insecure/f:webp/q:75/rs:fit:320:320/anim:1/plain/"
+    )));
+    assert_eq!(
+        image_candidates(ImageKind::ChatInline, [link], "", false, &[]),
+        [link]
+    );
+}
+
+#[test]
 fn disabled_proxy_excludes_event_supplied_proxy_and_keeps_raw_fallback() {
     let mut video =
         video_with_primary_url("https://cdn.test/video.mp4", KIND_REGULAR_VIDEO, "author");

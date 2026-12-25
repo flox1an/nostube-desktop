@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::*;
 
 use crate::i18n::tr;
-use crate::settings::{AppSettings, ChatAppearance};
+use crate::settings::{AppSettings, ChatAppearance, ChatImages};
 use crate::ui_controls::*;
 
 use super::SettingsWindow;
@@ -127,6 +127,35 @@ pub(super) fn render_appearance(
             },
             |chat, percent| chat.min_trust_percent = percent,
             cx,
+        ),
+    ));
+
+    let images = [
+        (
+            ChatImages::Trusted,
+            "trusted",
+            "settings.appearance.chat_images_trusted",
+        ),
+        (
+            ChatImages::All,
+            "all",
+            "settings.appearance.chat_images_all",
+        ),
+        (ChatImages::Off, "off", "settings.appearance.off"),
+    ];
+    chat_rows.push(setting_row(
+        tr(lang, "settings.appearance.chat_images"),
+        Some(tr(lang, "settings.appearance.chat_images_desc")),
+        segmented_control(
+            images
+                .into_iter()
+                .map(|(value, id, label)| SegmentItem {
+                    id: SharedString::from(format!("chat-images-{id}")).into(),
+                    label: tr(lang, label).into(),
+                    active: value == chat.images,
+                    on_click: Box::new(change_chat(cx, move |chat| chat.images = value)),
+                })
+                .collect(),
         ),
     ));
 

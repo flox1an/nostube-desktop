@@ -9,9 +9,12 @@ macro_rules! eprintln {
 }
 
 mod accent;
+mod animated_image;
 mod app;
+mod app_menu;
 mod audio_latency;
 mod blossom;
+mod chat_images;
 mod community;
 #[cfg(test)]
 mod community_acceptance_tests;
@@ -26,6 +29,7 @@ mod icons;
 mod image_cache;
 mod keychain;
 mod live;
+mod local_file;
 mod local_relay;
 mod media_cache;
 mod media_url;
@@ -48,6 +52,7 @@ mod video_proxy;
 mod video_ref;
 mod watch_history;
 mod window_fit;
+mod window_top;
 mod zaps;
 
 use std::cell::Cell;
@@ -98,6 +103,7 @@ actions!(
         ToggleInfoSidebarAction,
         ToggleBrowseGridAction,
         ToggleFullscreenAction,
+        ToggleKeepOnTopAction,
         FocusSearchAction,
         OpenAccountAction,
         ShowShortcutsAction,
@@ -212,6 +218,11 @@ pub(crate) struct NosTubeApp {
     last_history_save: Instant,
     last_history_tick: Instant,
     last_shorts_wheel: Instant,
+    /// 1 or -1: which way the user went through the Shorts last.
+    shorts_direction: isize,
+    /// The window stays in front of other apps. Off again after a restart.
+    keep_on_top: bool,
+    shorts_preload: app::shorts_preload::ShortsPreload,
     // NIP-46 remote signer account
     account_session: Option<Nip46Session>,
     /// Private mute-list ciphertext last sent to the signer for decryption.
@@ -301,6 +312,8 @@ pub(crate) struct NosTubeApp {
     pub(crate) settings: AppSettings,
     settings_window: Option<WindowHandle<SettingsWindow>>,
     zaps: app::zaps::ZapState,
+    /// Picture links the user asked to see although their author is not trusted.
+    revealed_images: std::collections::HashSet<String>,
     _open_settings_task: Option<Task<()>>,
     // Files queued via CLI args or OS open-file events (Finder double-click / "Open With")
     pending_open_files: Arc<std::sync::Mutex<Vec<std::path::PathBuf>>>,
@@ -414,12 +427,16 @@ impl NosTubeApp {
             last_history_save: Instant::now(),
             last_history_tick: past_instant(Duration::from_secs(2)),
             last_shorts_wheel: past_instant(Duration::from_secs(1)),
+            shorts_direction: 1,
+            keep_on_top: false,
+            shorts_preload: Default::default(),
             account_session: None,
             private_mutes_decrypted_for: None,
             session_state: community::session::SessionState::guest(),
             community: community_ui::CommunityUiState::load(),
             profiles: Default::default(),
             personal_scores: moderation::trust_cache::PersonalScores::load(),
+            revealed_images: Default::default(),
             local: Default::default(),
             account_signer_online: None,
             onboarding: None,
@@ -670,37 +687,7 @@ fn main() {
             KeyBinding::new("cmd-ctrl-space", ShowSystemEmojiAction, None),
             KeyBinding::new("f11", ToggleFullscreenAction, None),
         ]);
-        cx.set_menus([
-            Menu::new(APP_NAME).items([
-                MenuItem::action(tr(lang, "menu.account"), OpenAccountAction),
-                MenuItem::action(tr(lang, "menu.settings"), OpenSettings),
-                MenuItem::separator(),
-                MenuItem::os_submenu(tr(lang, "menu.services"), SystemMenuType::Services),
-                MenuItem::separator(),
-                MenuItem::action(tr(lang, "menu.quit"), QuitApp),
-            ]),
-            Menu::new(tr(lang, "menu.file")).items([
-                MenuItem::action(tr(lang, "menu.open_clipboard"), PastePlayAction),
-                MenuItem::action(tr(lang, "menu.refresh_feed"), RefreshFeedAction),
-            ]),
-            Menu::new(tr(lang, "menu.playback")).items([
-                MenuItem::action(tr(lang, "menu.play_pause"), TogglePlayPauseAction),
-                MenuItem::action(tr(lang, "menu.mute_unmute"), ToggleMuteAction),
-            ]),
-            Menu::new(tr(lang, "menu.view")).items([
-                MenuItem::action(tr(lang, "menu.search"), FocusSearchAction),
-                MenuItem::separator(),
-                MenuItem::action(
-                    tr(lang, "menu.toggle_info_sidebar"),
-                    ToggleInfoSidebarAction,
-                ),
-                MenuItem::action(tr(lang, "menu.toggle_browse_grid"), ToggleBrowseGridAction),
-                MenuItem::separator(),
-                MenuItem::action(tr(lang, "menu.toggle_fullscreen"), ToggleFullscreenAction),
-                MenuItem::separator(),
-                MenuItem::action(i18n::shortcuts::tr(lang, "title"), ShowShortcutsAction),
-            ]),
-        ]);
+        cx.set_menus(app_menu::menus(lang, false));
 
         #[cfg(target_os = "macos")]
         set_macos_dock_icon();
