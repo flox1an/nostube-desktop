@@ -29,6 +29,8 @@ impl NosTubeApp {
         cx: &mut Context<Self>,
     ) {
         self.load_channel_live(&pubkey_hex, &hint_relays, cx);
+        let clip_relays = nostr_feed::pool::limit_hint_relays(&hint_relays);
+        self.load_clips(&pubkey_hex, clip_relays, cx);
         // Reuse cached catalog if it's already loaded for this author
         if self
             .author_catalog
@@ -52,9 +54,15 @@ impl NosTubeApp {
         self.read_local_author(cx);
         let target_pubkey = pubkey_hex.clone();
         let hide_nsfw = self.settings.nsfw_filter.hides();
-        // Also ask the user's own relays, not only the built-in defaults and outbox relays.
-        let mut hint_relays = nostr_feed::pool::limit_hint_relays(&hint_relays);
-        hint_relays.extend(self.settings.active_relays());
+        // Prioritize author's NIP-65 outbox relays, then hint relays, then configured feed relays.
+        let limited_hints = nostr_feed::pool::limit_hint_relays(&hint_relays);
+        let author_relays = self.cached_author_relays(&target_pubkey);
+        let hint_relays = community::outbox::author_content_relays(
+            author_relays.as_ref(),
+            &limited_hints,
+            &self.settings.active_relays(),
+        );
+        self.resolve_author_relays(vec![target_pubkey.clone()], cx);
         self.runtime.spawn(async move {
             let result =
                 nostr_feed::fetch_author_catalog(&target_pubkey, &hint_relays, hide_nsfw).await;
@@ -211,20 +219,7 @@ impl NosTubeApp {
         let current_state = self.player.state();
         let subs = subtitle_urls(&video);
         let has_subs = !subs.is_empty();
-        let mut play_urls = video.video_urls.clone();
-        if self.settings.cache_videos && !is_local_video_item(&video) {
-            let cache = media_cache::MediaCache::global();
-            if let Some(cached_path) = cache.find_cached_video(&video.video_urls) {
-                let local_str = cached_path.to_string_lossy().into_owned();
-                eprintln!("[media_cache] video cache hit: {local_str}");
-                play_urls.insert(0, local_str);
-            } else if let Some(ref proxy) = self.video_proxy
-                && let Some(proxy_url) = proxy.proxy_url_for(video.video_urls.clone())
-            {
-                eprintln!("[video_proxy] streaming via loopback cache proxy: {proxy_url}");
-                play_urls.insert(0, proxy_url);
-            }
-        }
+        let play_urls = self.playback_urls(&video);
 
         let lang = self.settings.language;
         let resume_secs = self.history.resume_position(&video.id);

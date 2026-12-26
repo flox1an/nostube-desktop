@@ -293,7 +293,7 @@ impl Drop for GpuVideo {
 
 /// # Safety
 /// `layer` must be a `CALayer`.
-unsafe fn set_background(layer: &AnyObject, color: Rgba) {
+pub(crate) unsafe fn set_background(layer: &AnyObject, color: Rgba) {
     let color = NSColor::colorWithSRGBRed_green_blue_alpha(
         color.r.into(),
         color.g.into(),

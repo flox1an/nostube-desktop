@@ -111,7 +111,7 @@ impl TempDir {
     }
 
     fn source(&self, raw: &str) -> Source {
-        Source::with_cache(raw, &self.0.join("cache")).unwrap()
+        Source::with_foreign(raw, &[&self.0.join("cache")]).unwrap()
     }
 }
 
@@ -170,7 +170,7 @@ fn foreign_sources_cannot_open_the_users_files() {
 fn trusts_only_files_outside_the_cache() {
     let root = std::env::temp_dir();
     let cache = root.join("cache");
-    let trust = |raw: &str| Source::with_cache(raw, &cache).map(|source| source.trust);
+    let trust = |raw: &str| Source::with_foreign(raw, &[&cache]).map(|source| source.trust);
     let path = |path: PathBuf| path.to_str().unwrap().to_string();
     assert_eq!(trust(&path(root.join("a.mp4"))), Some(Trust::Own));
     assert_eq!(trust(&path(cache.join("a.mp4"))), Some(Trust::Strict));
@@ -178,6 +178,6 @@ fn trusts_only_files_outside_the_cache() {
     for raw in ["", "a.mp4", "../a.mp4", "lavf://x", "file:///a.mp4", "-"] {
         assert_eq!(trust(raw), None, "{raw}");
     }
-    let odd = Source::with_cache("ht\ttp://cdn.example/a.mp4", &cache).unwrap();
+    let odd = Source::with_foreign("ht\ttp://cdn.example/a.mp4", &[&cache]).unwrap();
     assert_eq!(odd.url, "http://cdn.example/a.mp4");
 }

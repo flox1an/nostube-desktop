@@ -235,6 +235,11 @@ impl NosTubeApp {
                     // Blink the caret of a focused text input.
                     if this.search_focused
                         || this.zaps.dialog.is_some()
+                        || this
+                            .library
+                            .dialog
+                            .as_ref()
+                            .is_some_and(|dialog| dialog.typing)
                         || this.community.active_input != community_ui::ActiveCommunityInput::None
                     {
                         let phase = ui_controls::caret_visible();
@@ -592,7 +597,15 @@ impl NosTubeApp {
             return;
         }
 
-        if !self.login_panel_open && self.handle_zap_dialog_key(event, cx) {
+        if !self.login_panel_open
+            && (self.handle_zap_dialog_key(event, cx) || self.handle_library_dialog_key(event, cx))
+        {
+            return;
+        }
+        if self.cast_dialog_open() {
+            if event.keystroke.key == "escape" {
+                self.close_cast_dialog(cx);
+            }
             return;
         }
         if key == "escape" && (self.login_panel_open || self.profile_panel_open) {
@@ -760,17 +773,7 @@ impl NosTubeApp {
         let lang = self.settings.language;
         let pos = self.playback.position.max(0.0);
         let subs = subtitle_urls(&video);
-        let mut play_urls = video.video_urls.clone();
-        if self.settings.cache_videos && !is_local_video_item(&video) {
-            let cache = media_cache::MediaCache::global();
-            if let Some(cached_path) = cache.find_cached_video(&video.video_urls) {
-                play_urls.insert(0, cached_path.to_string_lossy().into_owned());
-            } else if let Some(ref proxy) = self.video_proxy
-                && let Some(proxy_url) = proxy.proxy_url_for(video.video_urls.clone())
-            {
-                play_urls.insert(0, proxy_url);
-            }
-        }
+        let play_urls = self.playback_urls(&video);
         self.playback.buffering = true;
         self.playback.eof = false;
         self.playback.status_text = tr(lang, "player.connecting").to_string();

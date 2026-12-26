@@ -20,6 +20,8 @@ pub(crate) fn menus(lang: Language, keep_on_top: bool) -> Vec<Menu> {
         Menu::new(tr(lang, "menu.playback")).items([
             MenuItem::action(tr(lang, "menu.play_pause"), TogglePlayPauseAction),
             MenuItem::action(tr(lang, "menu.mute_unmute"), ToggleMuteAction),
+            MenuItem::separator(),
+            MenuItem::action(tr(lang, "menu.cast"), CastAction),
         ]),
         Menu::new(tr(lang, "menu.view")).items([
             MenuItem::action(tr(lang, "menu.search"), FocusSearchAction),

@@ -6,6 +6,7 @@ use url::Url;
 
 use crate::settings::RelayEntry;
 
+#[allow(dead_code)]
 pub const KIND_RELAY_LIST: u16 = 10002;
 
 /// Identifies whether the app is currently browsing as a guest or a signed-in account.
@@ -182,6 +183,16 @@ impl SessionState {
     pub fn relay_plan(&self, local_relays: &[RelayEntry]) -> RelayPlan {
         merge_relay_plan(local_relays, &self.nip65_relays)
     }
+
+    /// Own NIP-65 Inbox (`read = true`) relay URLs.
+    pub fn own_inbox_relays(&self) -> Vec<String> {
+        crate::community::outbox::inbox_urls(&self.nip65_relays)
+    }
+
+    /// Own NIP-65 Outbox (`write = true`) relay URLs.
+    pub fn own_outbox_relays(&self) -> Vec<String> {
+        crate::community::outbox::outbox_urls(&self.nip65_relays)
+    }
 }
 
 /// Normalizes a WebSocket relay URL (lowercase scheme/host, strip trailing slash, reject non-ws).
@@ -209,48 +220,7 @@ pub fn normalize_relay_url(raw: &str) -> Option<String> {
 /// Parses a NIP-65 (kind 10002) relay list event into deduplicated `RelayTarget` entries.
 #[allow(dead_code)]
 pub fn parse_nip65_relay_targets(event: &Event) -> Vec<RelayTarget> {
-    if event.kind.as_u16() != KIND_RELAY_LIST {
-        return Vec::new();
-    }
-    let mut order: Vec<String> = Vec::new();
-    let mut merged: HashMap<String, (bool, bool)> = HashMap::new();
-
-    for tag in event.tags.iter() {
-        let slice = tag.as_slice();
-        if slice.first().map(String::as_str) != Some("r") {
-            continue;
-        }
-        let Some(raw_url) = slice.get(1) else {
-            continue;
-        };
-        let Some(url) = normalize_relay_url(raw_url) else {
-            continue;
-        };
-        let (read, write) = match slice
-            .get(2)
-            .map(|s| s.trim().to_ascii_lowercase())
-            .as_deref()
-        {
-            Some("read") => (true, false),
-            Some("write") => (false, true),
-            None | Some("") => (true, true),
-            Some(_) => continue,
-        };
-        let entry = merged.entry(url.clone()).or_insert_with(|| {
-            order.push(url);
-            (false, false)
-        });
-        entry.0 |= read;
-        entry.1 |= write;
-    }
-
-    order
-        .into_iter()
-        .filter_map(|url| {
-            let (read, write) = merged.remove(&url)?;
-            (read || write).then_some(RelayTarget { url, read, write })
-        })
-        .collect()
+    crate::community::outbox::parse_nip65_relay_configs(event)
 }
 
 /// Merges local relay settings with NIP-65 targets while respecting disabled local relays.

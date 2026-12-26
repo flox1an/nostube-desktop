@@ -138,6 +138,8 @@ impl NosTubeApp {
                 self.load_live_chat(None, cx);
                 self.load_zap_total(crate::app::zaps::live_zap_target(&stream), cx);
                 self.follow_live_chat_stream(cx);
+                self.load_stream_panels(&stream, cx);
+                self.load_clips(&stream.host_pubkey, stream.relays.clone(), cx);
                 self.remember_gallery();
                 self.main_view_mode = MainViewMode::Player;
                 self.show_info_sidebar = true;
@@ -467,7 +469,7 @@ impl NosTubeApp {
     pub(crate) fn render_live_info_content(
         &self,
         stream: &LiveStream,
-        cx: &Context<Self>,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let lang = self.settings.language;
         let st_badge = match stream.status {
@@ -519,7 +521,9 @@ impl NosTubeApp {
                                 .text_color(rgb(TEXT_SECONDARY))
                                 .child(format!("{viewers}")),
                         )
-                    }),
+                    })
+                    .child(div().flex_1())
+                    .child(self.cast_button("live-cast-btn", cx)),
             )
             .child(
                 div()
@@ -571,6 +575,8 @@ impl NosTubeApp {
                         })),
                 )
             })
+            .children(self.render_stream_panels(stream, cx))
+            .children(self.render_stream_clips(stream, cx))
             .when_some(stream.streaming_url.clone(), |el, url| {
                 el.child(
                     div()

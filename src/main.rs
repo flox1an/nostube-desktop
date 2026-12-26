@@ -9,11 +9,13 @@ macro_rules! eprintln {
 }
 
 mod accent;
+mod airplay;
 mod animated_image;
 mod app;
 mod app_menu;
 mod audio_latency;
 mod blossom;
+mod cast;
 mod chat_images;
 mod community;
 #[cfg(test)]
@@ -31,6 +33,7 @@ mod keychain;
 mod live;
 mod local_file;
 mod local_relay;
+mod markdown;
 mod media_cache;
 mod media_url;
 mod moderation;
@@ -40,6 +43,7 @@ mod nostr_feed;
 mod paths;
 mod persist;
 mod profiles;
+mod saved_videos;
 mod settings;
 mod settings_ui;
 mod startup;
@@ -104,6 +108,7 @@ actions!(
         ToggleBrowseGridAction,
         ToggleFullscreenAction,
         ToggleKeepOnTopAction,
+        CastAction,
         FocusSearchAction,
         OpenAccountAction,
         ShowShortcutsAction,
@@ -312,6 +317,9 @@ pub(crate) struct NosTubeApp {
     pub(crate) settings: AppSettings,
     settings_window: Option<WindowHandle<SettingsWindow>>,
     zaps: app::zaps::ZapState,
+    library: app::library_lists::LibraryState,
+    alerts: app::channel_alerts::AlertState,
+    cast: app::cast_dialog::CastState,
     /// Picture links the user asked to see although their author is not trusted.
     revealed_images: std::collections::HashSet<String>,
     _open_settings_task: Option<Task<()>>,
@@ -502,6 +510,9 @@ impl NosTubeApp {
             settings,
             settings_window: None,
             zaps: Default::default(),
+            library: Default::default(),
+            alerts: app::channel_alerts::AlertState::load(),
+            cast: Default::default(),
             _open_settings_task: None,
             pending_open_files,
             _feed_task: None,
@@ -536,6 +547,7 @@ impl NosTubeApp {
         app.start_poll_loop(cx);
         app.announce_crash_report(cx);
         app.start_update_checks(cx);
+        app.start_channel_alerts(cx);
         app
     }
 
@@ -603,6 +615,7 @@ macro_rules! shortcut {
 fn main() {
     stderr_log::init();
     crash_report::install();
+    startup::choose_tls();
     let runtime = Arc::new(
         tokio::runtime::Builder::new_multi_thread()
             .enable_all()

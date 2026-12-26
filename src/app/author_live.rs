@@ -16,11 +16,13 @@ impl NosTubeApp {
     ) {
         let request = self.community.channel_live.begin_initial_load();
         let filters = build_channel_live_filters(pubkey, now_unix_secs());
-        let mut relays = self
-            .session_state
-            .relay_plan(&self.settings.relays)
-            .read_relays;
-        relays.extend(nostr_feed::pool::limit_hint_relays(hint_relays));
+        let author_relays = self.cached_author_relays(pubkey);
+        let relays = community::outbox::channel_live_banner_relays(
+            &self.settings.active_relays(),
+            author_relays.as_ref(),
+            hint_relays,
+        );
+        self.resolve_author_relays(vec![pubkey.to_string()], cx);
 
         // What is stored comes first, then what the relays have.
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();

@@ -5,6 +5,8 @@ use crate::accent;
 use crate::components::ThumbnailSize;
 use crate::*;
 
+const CARD_GROUP: &str = "video-card";
+
 fn thumbnail_height(width: f32, portrait: bool) -> f32 {
     if portrait {
         width * 1.5
@@ -202,6 +204,45 @@ impl NosTubeApp {
             .into_any_element()
     }
 
+    /// Opens the save dialog. It shows under the pointer, or while the video is on the
+    /// user's list for later.
+    fn card_save_button(
+        &self,
+        id_prefix: &'static str,
+        idx: usize,
+        video: &VideoItem,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if is_local_video_item(video) {
+            return None;
+        }
+        let later = self.library.saved.is_later(video);
+        let hint: SharedString = tr(self.settings.language, "library.save_title").into();
+        let video = video.clone();
+        Some(
+            div()
+                .id(SharedString::from(format!("{id_prefix}-save-{idx}")))
+                .absolute()
+                .top(px(8.0))
+                .left(px(8.0))
+                .p_1p5()
+                .rounded_md()
+                .bg(rgba(0x000000cc))
+                .hover(|s| s.bg(rgb(BG_BUTTON_HOVER)))
+                .text_color(rgb(if later { accent::text() } else { 0xffffff }))
+                .when(!later, |el| {
+                    el.invisible().group_hover(CARD_GROUP, |s| s.visible())
+                })
+                .tooltip(move |_, cx| Self::tooltip_view(hint.clone(), cx))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.open_save_dialog(video.clone(), cx);
+                }))
+                .child(icons::icon(icons::Icon::Bookmark, 14.0))
+                .into_any_element(),
+        )
+    }
+
     pub(crate) fn render_grid_card(
         &self,
         id_prefix: &'static str,
@@ -233,6 +274,7 @@ impl NosTubeApp {
 
         div()
             .id((id_prefix, idx))
+            .group(CARD_GROUP)
             .flex()
             .flex_col()
             .flex_shrink_0()
@@ -269,7 +311,8 @@ impl NosTubeApp {
                                 .text_color(rgb(0xffffff))
                                 .child(tr(lang, "common.nsfw")),
                         )
-                    }),
+                    })
+                    .children(self.card_save_button(id_prefix, idx, video, cx)),
             )
             .child(
                 div()

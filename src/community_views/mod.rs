@@ -44,14 +44,18 @@ use crate::{
 
 mod actions;
 pub(crate) use actions::FinishDelivery;
+mod clips;
 mod comments;
 mod history;
 mod live;
 mod live_chat;
 pub(crate) use live_chat::ChatJump;
+mod outbox_sync;
 mod overlays;
 mod pages;
+pub(crate) mod panels;
 pub(crate) mod playlists;
+mod raids;
 mod subscriptions;
 
 impl NosTubeApp {
@@ -62,6 +66,8 @@ impl NosTubeApp {
         self.update_sync();
         self.read_local_account(cx);
         self.read_local_comments(cx);
+        self.sync_own_nip65(cx);
+        self.sync_private_mute_list(cx);
         let relays = self
             .session_state
             .relay_plan(&self.settings.relays)
@@ -315,9 +321,12 @@ impl NosTubeApp {
 
     pub(crate) fn toggle_mute_author(&mut self, pubkey: String, cx: &mut Context<Self>) {
         if self.community.mutes.is_muted(&pubkey) {
+            let private_update = self.community.mutes.build_unmute_private_plaintext(&pubkey);
             self.community.mutes.unmute_local(&pubkey);
+            self.publish_mute_list_change(pubkey, false, private_update, cx);
         } else {
             self.community.mutes.mute_local(&pubkey);
+            self.publish_mute_list_change(pubkey, true, None, cx);
         }
         self.community.save_persisted();
         cx.notify();

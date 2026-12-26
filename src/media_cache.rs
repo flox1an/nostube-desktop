@@ -462,96 +462,19 @@ impl MediaCache {
     }
 
     async fn download_video_to_cache(&self, url: &str, target: &CacheTarget) -> Result<PathBuf> {
-        let mut response = video_http_client()
-            .get(url)
-            .send()
-            .await
-            .with_context(|| format!("failed to request video: {url}"))?
-            .error_for_status()
-            .with_context(|| format!("video request returned error: {url}"))?;
-
-        let content_type = response
-            .headers()
-            .get(reqwest::header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned);
-
-        // Skip HTML error pages or HLS/DASH manifests/segments served under deceptive URLs.
-        if let Some(ct) = content_type.as_deref() {
-            let lower = ct.to_ascii_lowercase();
-            if lower.contains("mpegurl")
-                || lower.contains("dash+xml")
-                || lower.contains("mp2t")
-                || lower.starts_with("text/html")
-            {
-                bail!("non-cacheable content-type: {ct}");
-            }
-        }
-
         let dir = self.fan_out_dir(target);
         tokio::fs::create_dir_all(&dir)
             .await
             .with_context(|| format!("failed to create cache dir {}", dir.display()))?;
-
         let tmp_path = temp_file_path(&dir, target.key());
-        let mut file = tokio::fs::File::create(&tmp_path)
-            .await
-            .with_context(|| format!("failed to create temp file {}", tmp_path.display()))?;
-
-        let mut hasher = Sha256::new();
-        let mut head_bytes = Vec::with_capacity(64);
-        let mut total_bytes: u64 = 0;
-
-        let stream_result: Result<()> = async {
-            while let Some(chunk) = response
-                .chunk()
-                .await
-                .context("failed reading video chunk")?
-            {
-                if chunk.is_empty() {
-                    continue;
-                }
-                if head_bytes.len() < 64 {
-                    let take = (64 - head_bytes.len()).min(chunk.len());
-                    head_bytes.extend_from_slice(&chunk[..take]);
-                }
-                hasher.update(&chunk);
-                file.write_all(&chunk)
-                    .await
-                    .context("failed writing video chunk")?;
-                total_bytes += chunk.len() as u64;
-            }
-            file.flush().await.context("failed flushing video file")?;
-            Ok(())
-        }
-        .await;
-
-        drop(file);
-
-        if let Err(err) = stream_result {
-            let _ = tokio::fs::remove_file(&tmp_path).await;
-            return Err(err);
-        }
-
-        if total_bytes == 0 {
-            let _ = tokio::fs::remove_file(&tmp_path).await;
-            bail!("empty video response");
-        }
-
-        if let CacheTarget::Blossom { sha256, .. } = target {
-            let actual = hex_encode(&hasher.finalize());
-            if actual != *sha256 {
+        let downloaded = download_video(url, &tmp_path, |_, _| {}).await;
+        let (ext, total_bytes) = match downloaded {
+            Ok(done) => done,
+            Err(err) => {
                 let _ = tokio::fs::remove_file(&tmp_path).await;
-                bail!("Blossom video SHA-256 mismatch: expected {sha256}, got {actual}");
+                return Err(err);
             }
-        }
-
-        let ext = resolve_extension(
-            target.url_ext(),
-            content_type.as_deref(),
-            Some(&head_bytes),
-            MediaKind::Video,
-        );
+        };
         let final_path = self.file_path(target, &ext);
 
         if let Err(err) = tokio::fs::rename(&tmp_path, &final_path).await {
@@ -657,6 +580,102 @@ impl Drop for InFlightGuard {
             guard.remove(&self.key);
         }
     }
+}
+
+/// Loads a video into `path` and returns its file extension and size. Blossom files are
+/// checked against their hash. After an error, the caller removes what is there.
+pub(crate) async fn download_video(
+    url: &str,
+    path: &Path,
+    mut progress: impl FnMut(u64, Option<u64>),
+) -> Result<(String, u64)> {
+    let mut response = video_http_client()
+        .get(url)
+        .send()
+        .await
+        .with_context(|| format!("failed to request video: {url}"))?
+        .error_for_status()
+        .with_context(|| format!("video request returned error: {url}"))?;
+
+    let content_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+
+    // Skip HTML error pages or HLS/DASH manifests/segments served under deceptive URLs.
+    if let Some(ct) = content_type.as_deref() {
+        let lower = ct.to_ascii_lowercase();
+        if lower.contains("mpegurl")
+            || lower.contains("dash+xml")
+            || lower.contains("mp2t")
+            || lower.starts_with("text/html")
+        {
+            bail!("non-cacheable content-type: {ct}");
+        }
+    }
+
+    let expected_bytes = response.content_length();
+    let mut file = tokio::fs::File::create(path)
+        .await
+        .with_context(|| format!("failed to create temp file {}", path.display()))?;
+
+    let mut hasher = Sha256::new();
+    let mut head_bytes = Vec::with_capacity(64);
+    let mut total_bytes: u64 = 0;
+
+    let stream_result: Result<()> = async {
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .context("failed reading video chunk")?
+        {
+            if chunk.is_empty() {
+                continue;
+            }
+            if head_bytes.len() < 64 {
+                let take = (64 - head_bytes.len()).min(chunk.len());
+                head_bytes.extend_from_slice(&chunk[..take]);
+            }
+            hasher.update(&chunk);
+            file.write_all(&chunk)
+                .await
+                .context("failed writing video chunk")?;
+            total_bytes += chunk.len() as u64;
+            progress(total_bytes, expected_bytes);
+        }
+        file.flush().await.context("failed flushing video file")?;
+        Ok(())
+    }
+    .await;
+
+    drop(file);
+
+    stream_result?;
+
+    if total_bytes == 0 {
+        bail!("empty video response");
+    }
+
+    let target = classify_url(url);
+    if let CacheTarget::Blossom { sha256, .. } = &target {
+        let actual = hex_encode(&hasher.finalize());
+        if actual != *sha256 {
+            bail!("Blossom video SHA-256 mismatch: expected {sha256}, got {actual}");
+        }
+    }
+
+    let ext = resolve_extension(
+        target.url_ext(),
+        content_type.as_deref(),
+        Some(&head_bytes),
+        MediaKind::Video,
+    );
+    Ok((ext, total_bytes))
+}
+
+pub(crate) fn hash_text(text: &str) -> String {
+    sha256_hex(text.as_bytes())
 }
 
 pub(crate) fn video_http_client() -> &'static reqwest::Client {

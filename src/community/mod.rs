@@ -1,9 +1,12 @@
+pub mod channel_alerts;
 pub mod comments;
 pub mod delivery;
 pub mod discovery;
 pub mod follows;
 pub mod library;
 pub mod notifications;
+pub mod outbox;
+pub mod playlist_edit;
 pub mod reactions;
 pub mod session;
 pub mod subscriptions;

@@ -69,8 +69,17 @@ pub(crate) fn assess_video(
 ) -> VideoAssessment {
     let surface = ModerationSurface::Feed;
     let decision = policy.evaluate_video(&video.into(), surface);
+    let muted = !matches!(surface, ModerationSurface::Profile)
+        && mutes.is_video_muted(
+            &video.id,
+            &video.alias_ids,
+            &video.pubkey,
+            &video.tags,
+            &video.title,
+            &video.description,
+        );
     VideoAssessment {
-        hidden: decision.is_hidden() || mutes.is_hidden_in_surface(&video.pubkey, surface),
+        hidden: decision.is_hidden() || muted,
         nsfw_reason: match decision {
             ModerationDecision::Warn { reason } | ModerationDecision::Hide { reason } => {
                 Some(reason)

@@ -8,7 +8,7 @@ use crate::ui_controls::{
     pane_header, setting_row, setting_section, text_input, toggle_switch,
 };
 
-use super::{GeneralInputField, SettingsWindow};
+use super::{GeneralInputField, RelayInputField, SettingsWindow};
 
 pub(super) fn render_general(
     this: &mut SettingsWindow,
@@ -61,6 +61,25 @@ pub(super) fn render_general(
         }),
     );
 
+    let alert_toggle = |id: &'static str, on, change: fn(&mut AppSettings)| {
+        toggle_switch(
+            id,
+            on,
+            cx.listener(move |this, _, _, cx| {
+                this.main_app.update(cx, |app, cx| {
+                    app.apply_settings_change(false, cx, |s, _, _| change(s));
+                });
+                cx.notify();
+            }),
+        )
+    };
+    let alert_live = alert_toggle("alert-live-toggle", settings.alert_live, |s| {
+        s.alert_live = !s.alert_live;
+    });
+    let alert_videos = alert_toggle("alert-videos-toggle", settings.alert_videos, |s| {
+        s.alert_videos = !s.alert_videos;
+    });
+
     let mut rows = vec![
         div()
             .child(setting_row(
@@ -74,6 +93,16 @@ pub(super) fn render_general(
             tr(lang, "settings.general.search_mode"),
             Some(tr(lang, "settings.general.search_mode_desc")),
             online_search_toggle,
+        ),
+        setting_row(
+            tr(lang, "settings.general.alert_live"),
+            Some(tr(lang, "settings.general.alert_live_desc")),
+            alert_live,
+        ),
+        setting_row(
+            tr(lang, "settings.general.alert_videos"),
+            Some(tr(lang, "settings.general.alert_videos_desc")),
+            alert_videos,
         ),
     ];
 
@@ -366,10 +395,11 @@ pub(super) fn render_relays(
                             "relay-input-box",
                             &this.relay_input,
                             tr(lang, "settings.relays.placeholder"),
-                            this.input_active,
+                            this.input_active && this.relay_field == RelayInputField::Feed,
                             false,
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
+                            this.relay_field = RelayInputField::Feed;
                             this.input_active = true;
                             cx.notify();
                         })),
@@ -380,6 +410,7 @@ pub(super) fn render_relays(
                     tr(lang, "common.paste"),
                     ButtonVariant::Secondary,
                     cx.listener(|this, _, _, cx| {
+                        this.relay_field = RelayInputField::Feed;
                         this.paste_into_input(cx);
                     }),
                 ))
@@ -435,6 +466,24 @@ pub(super) fn render_relays(
             cx.notify();
         }),
     )))
+    .child(
+        div()
+            .h(px(1.0))
+            .w_full()
+            .bg(rgba(crate::ui_controls::DIVIDER)),
+    )
+    .child(super::relay_sections::render_nip65_section(
+        this, settings, cx,
+    ))
+    .child(
+        div()
+            .h(px(1.0))
+            .w_full()
+            .bg(rgba(crate::ui_controls::DIVIDER)),
+    )
+    .child(super::relay_sections::render_private_relays_section(
+        this, settings, cx,
+    ))
     .into_any_element()
 }
 

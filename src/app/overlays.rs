@@ -174,6 +174,7 @@ impl NosTubeApp {
                     LoginReason::Follow => "login.reason.follow",
                     LoginReason::Report => "login.reason.report",
                     LoginReason::Subscriptions => "login.reason.subscriptions",
+                    LoginReason::Playlist => "login.reason.playlist",
                 };
                 el.child(
                     div()

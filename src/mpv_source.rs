@@ -279,18 +279,22 @@ impl Source {
     /// `None` for anything but HTTP(S) and absolute paths: mpv knows many other protocols
     /// and would take the rest for a relative path.
     pub(super) fn new(raw: &str) -> Option<Self> {
-        Self::with_cache(raw, crate::media_cache::MediaCache::global().root())
+        let saved = crate::saved_videos::folder();
+        Self::with_foreign(
+            raw,
+            &[crate::media_cache::MediaCache::global().root(), &saved],
+        )
     }
 
-    fn with_cache(raw: &str, cache_root: &Path) -> Option<Self> {
+    fn with_foreign(raw: &str, foreign: &[&Path]) -> Option<Self> {
         let raw = raw.trim();
         if let Some(url) = clean_http_url(raw) {
             let trust = Trust::Strict;
             return Some(Self { url, trust });
         }
         let path = Path::new(raw);
-        // Cached files are foreign, although mpv takes any local file for harmless.
-        let trust = if path.starts_with(cache_root) {
+        // Cached and saved files are foreign, although mpv takes any local file for harmless.
+        let trust = if foreign.iter().any(|dir| path.starts_with(dir)) {
             Trust::Strict
         } else if path.is_absolute() {
             Trust::Own

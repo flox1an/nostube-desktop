@@ -201,6 +201,15 @@ impl NosTubeApp {
         Some(self.images.slot(key, || ImageRequest::single(url, author)))
     }
 
+    /// A picture in a streamer's panel, or None once loading it failed.
+    pub(crate) fn panel_image(&self, url: &str, author: &str) -> Option<ImageSlot> {
+        let key = (ImageKind::Video, url.to_owned());
+        if self.images.cache.borrow().has_failed(&key) {
+            return None;
+        }
+        Some(self.images.slot(key, || ImageRequest::single(url, author)))
+    }
+
     /// Like [`Self::image`] for the preview of a stream, which is renewed while it runs.
     pub(crate) fn stream_image(&self, stream: &crate::live::model::LiveStream) -> ImageSlot {
         let url = stream.image_url.as_deref().unwrap_or_default().trim();

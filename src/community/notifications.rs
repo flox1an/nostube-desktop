@@ -199,7 +199,7 @@ impl NotificationsState {
             let author_pubkey = normalize_hex(&event.pubkey.to_hex());
             if author_pubkey.is_empty()
                 || author_pubkey == owner
-                || mutes.is_muted(&author_pubkey)
+                || mutes.is_comment_muted(&event.id.to_hex(), &author_pubkey, &event.content)
                 || blocked.contains(&author_pubkey)
             {
                 continue;

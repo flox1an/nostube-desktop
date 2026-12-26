@@ -293,7 +293,7 @@ impl NosTubeApp {
     }
 
     /// The stream's own relays carry its chat; the user's relays may have it too.
-    fn live_chat_relays(&self) -> Vec<String> {
+    pub(super) fn live_chat_relays(&self) -> Vec<String> {
         let mut relays = self
             .session_state
             .relay_plan(&self.settings.relays)
@@ -383,6 +383,7 @@ impl NosTubeApp {
                     events.push(event);
                 }
                 let updated = this.update(cx, |this, cx| {
+                    this.follow_raids(sub_id, &events, cx);
                     if this.ingest_live_chat(sub_id, &events) > 0 {
                         // Not under someone reading older messages.
                         if this.community.live_chat.should_auto_scroll() {
@@ -452,7 +453,12 @@ impl NosTubeApp {
             .iter()
             .filter_map(move |msg| {
                 let author = msg.pubkey.as_str();
-                if blocked.contains(author) || self.community.mutes.is_muted(author) {
+                if blocked.contains(author)
+                    || self
+                        .community
+                        .mutes
+                        .is_chat_message_muted(&msg.id, author, &msg.content)
+                {
                     return None;
                 }
                 // Never ask about the user's own account: it would tell the service who asks.

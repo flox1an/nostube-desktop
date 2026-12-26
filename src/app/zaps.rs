@@ -138,9 +138,16 @@ pub(crate) fn zap_error_text(lang: Language, error: &ZapError) -> String {
 }
 
 impl NosTubeApp {
-    fn zap_relays(&self) -> Vec<String> {
-        let plan = self.session_state.relay_plan(&self.settings.relays);
-        plan.read_relays
+    fn zap_relays_for(&self, target: &ZapTarget) -> Vec<String> {
+        let recipient = self.cached_author_relays(&target.recipient);
+        crate::community::outbox::zap_request_relays(
+            &target.relays,
+            recipient.as_ref(),
+            None,
+            &self.settings.active_relays(),
+            &self.session_state.own_outbox_relays(),
+            &self.default_zap_relays(),
+        )
     }
 
     fn known_lightning_address(&self, pubkey: &str) -> Option<String> {
@@ -157,8 +164,10 @@ impl NosTubeApp {
             return;
         };
         let key = target.key();
+        let relays = self.zap_relays_for(&target);
+        self.resolve_author_relays(vec![target.recipient.clone()], cx);
         self.spawn_tokio_update(
-            flow::fetch_total(target, self.zap_relays()),
+            flow::fetch_total(target, relays),
             move |this, total, _| {
                 // A zap confirmed just now may not have its receipt yet.
                 let known = this.zaps.totals.entry(key).or_default();
@@ -276,7 +285,7 @@ impl NosTubeApp {
             comment,
             timestamp_secs: (is_current_video && self.playback.position >= 1.0)
                 .then_some(self.playback.position as u64),
-            relays: self.zap_relays(),
+            relays: self.zap_relays_for(&target),
             known_address: self.known_lightning_address(&target.recipient),
             signer: self
                 .account_session

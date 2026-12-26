@@ -1,3 +1,4 @@
+mod fit;
 mod subtitles;
 
 use crate::accent;
@@ -31,7 +32,8 @@ impl NosTubeApp {
         )
     }
 
-    pub(crate) fn render_transport_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// `width` is what the bar has: the window without the side panel.
+    pub(crate) fn render_transport_bar(&self, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let lang = self.settings.language;
         let state = &self.playback;
         let is_live = self.is_live_mode();
@@ -43,8 +45,6 @@ impl NosTubeApp {
                 .active_plan
                 .as_ref()
                 .is_some_and(|plan| plan.show_progress_bar);
-        let show_skip_buttons =
-            show_progress_bar && !matches!(self.main_view_mode, MainViewMode::Shorts);
 
         let duration_for_label = if state.duration > 0.0 {
             state.duration
@@ -115,6 +115,14 @@ impl NosTubeApp {
             "—".to_string()
         };
         let playlist_badge = self.playlist_progress_badge();
+        let quick_actions = matches!(self.main_view_mode, MainViewMode::Player)
+            .then(|| self.render_player_quick_actions(false, cx))
+            .flatten();
+        let fit = fit::bar_fit(width, quick_actions.is_some(), playlist_badge.is_some());
+        let show_skip_buttons = fit.skip_ten
+            && show_progress_bar
+            && !matches!(self.main_view_mode, MainViewMode::Shorts);
+        let jumps_to_live = is_live && !show_progress_bar;
 
         let progress_bounds = self.progress_bounds.clone();
         let volume_bounds = self.volume_bounds.clone();
@@ -426,13 +434,15 @@ impl NosTubeApp {
                                         .bg(rgb(0xffffff)),
                                 ),
                         )
-                        .child(
-                            div()
-                                .w(px(36.0))
-                                .text_xs()
-                                .text_color(rgb(TEXT_SECONDARY))
-                                .child(volume_text),
-                        ),
+                        .when(fit.volume_percent, |el| {
+                            el.child(
+                                div()
+                                    .w(px(36.0))
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .child(volume_text),
+                            )
+                        }),
                 )
                 .child(
                     // Center: Prev · -10s · Play/Pause · +10s · Next
@@ -442,7 +452,7 @@ impl NosTubeApp {
                         .items_center()
                         .flex_shrink_0()
                         .gap_1()
-                        .child(
+                        .when(fit.previous_next, |el| el.child(
                             div()
                                 .id("prev-video-btn")
                                 .px_2()
@@ -455,8 +465,7 @@ impl NosTubeApp {
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.play_adjacent_video(-1, Some(window), cx);
                                 }))
-                                .child(icons::icon(icons::Icon::SkipBack, 16.0)),
-                        )
+                                .child(icons::icon(icons::Icon::SkipBack, 16.0))))
                         .when(show_skip_buttons, |el| {
                             el.child(
                                 div()
@@ -545,7 +554,7 @@ impl NosTubeApp {
                                     .child("10"),
                             )
                         })
-                        .child(
+                        .when(fit.previous_next, |el| el.child(
                             div()
                                 .id("next-video-btn")
                                 .px_2()
@@ -558,8 +567,7 @@ impl NosTubeApp {
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.play_adjacent_video(1, Some(window), cx);
                                 }))
-                                .child(icons::icon(icons::Icon::SkipForward, 16.0)),
-                        ),
+                                .child(icons::icon(icons::Icon::SkipForward, 16.0)))),
                 )
                 .child(
                     // Right: Playlist Auto badge · Speed · CC · Stream badge · Fullscreen
@@ -571,7 +579,7 @@ impl NosTubeApp {
                         .flex_1()
                         .min_w_0()
                         .gap_1()
-                        .when_some(playlist_badge, |el, label| {
+                        .when_some(playlist_badge.filter(|_| fit.badges), |el, label| {
                             el.child(
                                 div()
                                     .id("playlist-badge")
@@ -604,7 +612,7 @@ impl NosTubeApp {
                                     .child(label),
                             )
                         })
-                        .child(
+                        .when(fit.speed_subtitles, |el| el.child(
                             div()
                                 .id("speed-btn")
                                 .px_2()
@@ -625,16 +633,18 @@ impl NosTubeApp {
                                     this.cycle_speed(cx);
                                     this.note_user_activity();
                                 }))
-                                .child(speed_label),
+                                .child(speed_label)))
+                        .when_some(
+                            self.render_subtitle_picker(cx)
+                                .filter(|_| fit.speed_subtitles),
+                            |el, picker| el.child(picker),
                         )
-                        .when_some(self.render_subtitle_picker(cx), |el, picker| el.child(picker))
-                        .when(matches!(self.main_view_mode, MainViewMode::Player), |el| {
-                            el.when_some(
-                                self.render_player_quick_actions(false, cx),
-                                |el, actions| el.child(actions),
-                            )
+                        .when_some(quick_actions.filter(|_| fit.actions), |el, actions| {
+                            el.child(actions)
                         })
-                        .child(if is_live && !show_progress_bar {
+                        .when(
+                            if jumps_to_live { fit.speed_subtitles } else { fit.badges },
+                            |el| el.child(if jumps_to_live {
                             let tip: SharedString = tr(lang, "live.jump_live_edge").into();
                             div()
                                 .id("sync-live-edge-btn")
@@ -668,7 +678,8 @@ impl NosTubeApp {
                                 .whitespace_nowrap()
                                 .child(badge_label)
                                 .into_any_element()
-                        })
+                        }),
+                        )
                         .child(
                             div()
                                 .id("transport-fullscreen-btn")

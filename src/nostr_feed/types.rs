@@ -241,7 +241,7 @@ impl AuthorProfile {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlaylistRef {
     pub kind: Option<u16>,
     pub pubkey: Option<String>,

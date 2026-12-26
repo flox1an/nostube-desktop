@@ -23,6 +23,7 @@ pub const CONNECT_PERMISSIONS: &[&str] = &[
     "sign_event:0",
     "sign_event:1",
     "sign_event:3",
+    "sign_event:5",
     "sign_event:7",
     "sign_event:1111",
     "sign_event:1311",
@@ -31,7 +32,9 @@ pub const CONNECT_PERMISSIONS: &[&str] = &[
     "sign_event:10000",
     "sign_event:10002",
     "sign_event:10020",
-    // Read the private (encrypted) part of the user's own mute list.
+    "sign_event:30005",
+    // Read and update the private (encrypted) part of the user's own mute list.
+    "nip44_encrypt",
     "nip44_decrypt",
     "nip04_decrypt",
 ];
@@ -111,6 +114,7 @@ impl Nip46Session {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CommunityAction {
     FollowSet,   // kind 10020
+    RelayList,   // kind 10002
     MuteList,    // kind 10000
     Comment,     // kind 1111
     Reaction,    // kind 7
@@ -118,12 +122,15 @@ pub enum CommunityAction {
     LiveChat,    // kind 1311
     LegacyReply, // kind 1
     ZapRequest,  // kind 9734, sent to a Lightning provider and never published
+    Playlist,    // kind 30005
+    Deletion,    // kind 5
 }
 
 #[allow(dead_code)]
 impl CommunityAction {
     pub const ALL: &'static [Self] = &[
         Self::FollowSet,
+        Self::RelayList,
         Self::MuteList,
         Self::Comment,
         Self::Reaction,
@@ -131,11 +138,14 @@ impl CommunityAction {
         Self::LiveChat,
         Self::LegacyReply,
         Self::ZapRequest,
+        Self::Playlist,
+        Self::Deletion,
     ];
 
     pub fn kind(self) -> u16 {
         match self {
             Self::FollowSet => 10020,
+            Self::RelayList => 10002,
             Self::MuteList => 10000,
             Self::Comment => 1111,
             Self::Reaction => 7,
@@ -143,6 +153,8 @@ impl CommunityAction {
             Self::LiveChat => 1311,
             Self::LegacyReply => 1,
             Self::ZapRequest => 9734,
+            Self::Playlist => 30005,
+            Self::Deletion => 5,
         }
     }
 
@@ -632,6 +644,61 @@ pub async fn decrypt_own_content(
         Ok(result) => result,
         Err(_) => Err(anyhow::anyhow!(
             "timed out waiting for remote signer decrypt"
+        )),
+    }
+}
+
+/// Asks the remote signer to encrypt `plaintext` to the user's own pubkey using NIP-44 v2
+/// (NIP-51 private list content).
+pub async fn encrypt_own_content(
+    session: &Nip46Session,
+    plaintext: &str,
+    timeout: Duration,
+) -> Result<String> {
+    let keys = keys_from_secret_hex(&session.client_secret_hex)?;
+    let remote_pubkey = public_key_from_hex_strict(&session.remote_pubkey)
+        .context("invalid remote signer pubkey in NIP-46 session")?;
+    let client_pubkey = keys.public_key();
+    let client = Client::default();
+    let deadline = Instant::now() + timeout;
+
+    let operation = async {
+        add_relays(&client, &session.relays).await?;
+        client.connect().and_wait(CONNECT_WAIT.min(timeout)).await;
+
+        let mut notifications = client.notifications();
+        client
+            .subscribe(chat_filter(client_pubkey))
+            .await
+            .context("failed to subscribe to NIP-46 relays")?;
+
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            bail!("timed out waiting for remote signer");
+        }
+        let result = send_request(
+            &client,
+            &keys,
+            &remote_pubkey,
+            "nip44_encrypt",
+            vec![session.user_pubkey.clone(), plaintext.to_string()],
+            &mut notifications,
+            None,
+            remaining,
+        )
+        .await?;
+        result
+            .as_str()
+            .map(str::to_owned)
+            .context("remote signer returned a non-string encrypt result")
+    };
+
+    let outcome = tokio::time::timeout(timeout, operation).await;
+    client.disconnect().await;
+    match outcome {
+        Ok(result) => result,
+        Err(_) => Err(anyhow::anyhow!(
+            "timed out waiting for remote signer encrypt"
         )),
     }
 }

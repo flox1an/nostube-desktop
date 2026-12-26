@@ -300,7 +300,9 @@ pub fn build_comment_tree(
         }
 
         let pubkey = normalize_hex(&event.pubkey.to_hex());
-        if mutes.is_muted(&pubkey) || blocked_normalized.contains(&pubkey) {
+        if mutes.is_comment_muted(&id, &pubkey, &event.content)
+            || blocked_normalized.contains(&pubkey)
+        {
             continue;
         }
 

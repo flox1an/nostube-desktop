@@ -59,12 +59,22 @@ impl NosTubeApp {
                     .child(video.title.clone()),
             )
             .children(rows)
-            .child(div().flex().child(action_button(
-                "local-reveal-btn",
-                tr(lang, "local.reveal"),
-                ButtonVariant::Secondary,
-                cx.listener(move |_, _, _, cx| cx.reveal_path(&path)),
-            )))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(action_button(
+                        "local-reveal-btn",
+                        tr(lang, "local.reveal"),
+                        ButtonVariant::Secondary,
+                        cx.listener(move |_, _, _, cx| cx.reveal_path(&path)),
+                    ))
+                    // A Chromecast cannot get files of this computer.
+                    .when(cfg!(target_os = "macos"), |el| {
+                        el.child(self.cast_button("local-cast-btn", cx))
+                    }),
+            )
             .into_any_element()
     }
 }

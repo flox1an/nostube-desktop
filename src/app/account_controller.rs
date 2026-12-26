@@ -60,6 +60,7 @@ impl NosTubeApp {
             | Some(LoginReason::Follow)
             | Some(LoginReason::Report)
             | Some(LoginReason::Subscriptions)
+            | Some(LoginReason::Playlist)
             | None => {}
         }
         if !persist {

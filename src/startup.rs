@@ -11,6 +11,13 @@ use crate::i18n::{Language, tf, tr};
 static LANGUAGE: OnceLock<Language> = OnceLock::new();
 static WINDOW_OPEN: AtomicBool = AtomicBool::new(false);
 
+/// Dependencies bring two TLS implementations along, and without a choice every connection
+/// panics. Has to run before the first one.
+pub(crate) fn choose_tls() {
+    // An error means that the choice was already made.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+}
+
 /// Messages are in English until the settings are loaded.
 pub(crate) fn set_language(language: Language) {
     let _ = LANGUAGE.set(language);
@@ -57,7 +64,7 @@ fn show(text: &str) {
     let body = escape_markup(text);
     let thread = std::thread::Builder::new().name("startup-error".into());
     let started = thread.spawn(move || {
-        if let Err(err) = notify(&body) {
+        if let Err(err) = notify(crate::APP_NAME, &body, true) {
             eprintln!("[startup] cannot show a notification: {err}");
         }
         let _ = done.send(());
@@ -68,7 +75,7 @@ fn show(text: &str) {
 }
 
 #[cfg(target_os = "linux")]
-fn notify(body: &str) -> zbus::Result<()> {
+pub(crate) fn notify(title: &str, body: &str, critical: bool) -> zbus::Result<()> {
     use std::collections::HashMap;
     use zbus::zvariant::Value;
 
@@ -76,7 +83,8 @@ fn notify(body: &str) -> zbus::Result<()> {
     let connection = zbus::blocking::connection::Builder::session()?
         .method_timeout(std::time::Duration::from_secs(2))
         .build()?;
-    let critical = HashMap::from([("urgency", Value::from(2u8))]);
+    let urgency = if critical { 2u8 } else { 1 };
+    let hints = HashMap::from([("urgency", Value::from(urgency))]);
     let no_actions: [&str; 0] = [];
     connection.call_method(
         Some(SERVICE),
@@ -88,10 +96,10 @@ fn notify(body: &str) -> zbus::Result<()> {
             crate::APP_NAME,
             0u32,
             crate::APP_NAME,
-            crate::APP_NAME,
+            title,
             body,
             no_actions,
-            critical,
+            hints,
             -1i32,
         ),
     )?;
@@ -100,7 +108,7 @@ fn notify(body: &str) -> zbus::Result<()> {
 
 /// Notification servers may read the text as markup.
 #[cfg(any(target_os = "linux", test))]
-fn escape_markup(text: &str) -> String {
+pub(crate) fn escape_markup(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -165,6 +173,13 @@ fn without_dead_wayland(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tls_connections_can_be_set_up() {
+        super::choose_tls();
+
+        assert!(rustls::crypto::CryptoProvider::get_default().is_some());
+    }
 
     #[test]
     fn details_follow_the_message() {

@@ -156,7 +156,16 @@ impl DiscoveryFeedState {
                     return false;
                 }
 
-                if mutes.is_hidden_in_surface(&item.pubkey, mod_surface) {
+                if !matches!(mod_surface, ModerationSurface::Profile)
+                    && mutes.is_video_muted(
+                        &item.id,
+                        &item.alias_ids,
+                        &item.pubkey,
+                        &item.tags,
+                        &item.title,
+                        &item.description,
+                    )
+                {
                     return false;
                 }
 

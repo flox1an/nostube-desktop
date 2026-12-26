@@ -382,6 +382,44 @@ fn find_local_video_title(bech32: &str, lists: &[&[VideoItem]]) -> Option<String
     None
 }
 
+/// How links look. Those that start before `from` are left out.
+fn link_highlights(built: &BuiltRichText, from: usize) -> Vec<(Range<usize>, HighlightStyle)> {
+    let ts_style = HighlightStyle {
+        color: Some(rgb(accent::text()).into()),
+        font_weight: Some(FontWeight::MEDIUM),
+        background_color: Some(rgba(accent::tint(0x22)).into()),
+        ..Default::default()
+    };
+    let mention_style = HighlightStyle {
+        color: Some(rgb(accent::text()).into()),
+        font_weight: Some(FontWeight::SEMIBOLD),
+        ..Default::default()
+    };
+    let link_style = HighlightStyle {
+        color: Some(rgb(accent::text()).into()),
+        font_weight: Some(FontWeight::MEDIUM),
+        underline: Some(gpui::UnderlineStyle {
+            thickness: px(1.0),
+            color: Some(rgb(accent::text()).into()),
+            wavy: false,
+        }),
+        ..Default::default()
+    };
+    built
+        .spans
+        .iter()
+        .filter(|s| s.range.start >= from)
+        .map(|s| {
+            let style = match s.action {
+                RichLinkAction::Timestamp(_) => ts_style,
+                RichLinkAction::Profile { .. } => mention_style,
+                RichLinkAction::Nip19Video(_) | RichLinkAction::Url(_) => link_style,
+            };
+            (s.range.clone(), style)
+        })
+        .collect()
+}
+
 impl NosTubeApp {
     fn find_local_video_by_nip19(&self, bech32: &str) -> Option<VideoItem> {
         let parsed = Nip19::from_bech32(bech32).ok()?;
@@ -496,44 +534,35 @@ impl NosTubeApp {
         lead_styles: &[(Range<usize>, HighlightStyle)],
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let ts_style = HighlightStyle {
-            color: Some(rgb(accent::text()).into()),
-            font_weight: Some(FontWeight::MEDIUM),
-            background_color: Some(rgba(accent::tint(0x22)).into()),
-            ..Default::default()
-        };
-        let mention_style = HighlightStyle {
-            color: Some(rgb(accent::text()).into()),
-            font_weight: Some(FontWeight::SEMIBOLD),
-            ..Default::default()
-        };
-        let link_style = HighlightStyle {
-            color: Some(rgb(accent::text()).into()),
-            font_weight: Some(FontWeight::MEDIUM),
-            underline: Some(gpui::UnderlineStyle {
-                thickness: px(1.0),
-                color: Some(rgb(accent::text()).into()),
-                wavy: false,
-            }),
-            ..Default::default()
-        };
-
-        let ranges: Vec<Range<usize>> = built.spans.iter().map(|s| s.range.clone()).collect();
         let styled_to = lead_styles.last().map_or(0, |(range, _)| range.end);
-        let links = built
-            .spans
+        let highlights = lead_styles
             .iter()
-            .filter(|s| s.range.start >= styled_to)
-            .map(|s| {
-                let style = match s.action {
-                    RichLinkAction::Timestamp(_) => ts_style,
-                    RichLinkAction::Profile { .. } => mention_style,
-                    RichLinkAction::Nip19Video(_) | RichLinkAction::Url(_) => link_style,
-                };
-                (s.range.clone(), style)
-            });
-        let highlights: Vec<(Range<usize>, HighlightStyle)> =
-            lead_styles.iter().cloned().chain(links).collect();
+            .cloned()
+            .chain(link_highlights(&built, styled_to))
+            .collect();
+        self.clickable_text(id, built, highlights, cx)
+    }
+
+    /// Text with clickable links, on top of `styles` for any part of it.
+    pub(crate) fn linked_text(
+        &self,
+        id: impl Into<ElementId>,
+        built: BuiltRichText,
+        styles: Vec<(Range<usize>, HighlightStyle)>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let highlights = gpui::combine_highlights(styles, link_highlights(&built, 0)).collect();
+        self.clickable_text(id, built, highlights, cx)
+    }
+
+    fn clickable_text(
+        &self,
+        id: impl Into<ElementId>,
+        built: BuiltRichText,
+        highlights: Vec<(Range<usize>, HighlightStyle)>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ranges: Vec<Range<usize>> = built.spans.iter().map(|s| s.range.clone()).collect();
         let actions: Vec<RichLinkAction> = built.spans.into_iter().map(|s| s.action).collect();
         let app = cx.entity().downgrade();
 

@@ -80,6 +80,10 @@ pub struct CommunityUiState {
     pub live_playback: LivePlaybackState,
     pub active_live_stream: Option<crate::live::model::LiveStream>,
     pub live_chat: LiveChatState,
+    pub raids: crate::live::raid::Raids,
+    /// Clips from the streams of a channel, newest first.
+    pub(crate) clips: HashMap<String, Vec<VideoItem>>,
+    pub(crate) stream_panels: crate::community_views::panels::StreamPanels,
     pub live_chat_drafts: LiveChatDraftStore,
     pub notifications: NotificationsState,
     pub contact_import: Option<ContactImportPreview>,
@@ -97,6 +101,8 @@ pub struct CommunityUiState {
     pub available_presets: Vec<ModerationPreset>,
     pub presets_loading: bool,
     pub presets_error: Option<String>,
+    /// 30-minute TTL cache + in-flight deduplication for author NIP-65 `kind 10002` lists.
+    pub author_relays: crate::community::outbox::AuthorRelayCache,
 }
 
 impl Default for CommunityUiState {
@@ -151,6 +157,9 @@ impl CommunityUiState {
             live_playback: LivePlaybackState::default(),
             active_live_stream: None,
             live_chat: LiveChatState::new(),
+            raids: Default::default(),
+            clips: HashMap::new(),
+            stream_panels: Default::default(),
             live_chat_drafts: LiveChatDraftStore::new(),
             notifications: NotificationsState::new(),
             contact_import: None,
@@ -167,6 +176,7 @@ impl CommunityUiState {
             available_presets: Vec::new(),
             presets_loading: false,
             presets_error: None,
+            author_relays: crate::community::outbox::AuthorRelayCache::default(),
         }
     }
 
@@ -403,6 +413,39 @@ pub async fn fetch_kind3_events(
     fetch_filters_once(&relays, vec![filter], 5).await
 }
 
+/// Fetches NIP-65 `kind 10002` relay list events for a batch of author pubkeys.
+pub async fn fetch_nip65_relay_lists(
+    pubkeys: Vec<String>,
+    relays: Vec<String>,
+) -> Result<Vec<Event>, String> {
+    let pks: Vec<PublicKey> = pubkeys
+        .iter()
+        .filter_map(|pk| PublicKey::from_hex(pk.trim()).ok())
+        .collect();
+    if pks.is_empty() {
+        return Ok(Vec::new());
+    }
+    let filter = Filter::new()
+        .kind(Kind::from_u16(crate::community::outbox::KIND_RELAY_LIST))
+        .authors(pks)
+        .limit(pubkeys.len().saturating_mul(2).max(5));
+    fetch_filters_once(&relays, vec![filter], 5).await
+}
+
+/// Fetches NIP-51 `kind 10000` mute list events for `pubkey_hex` from `relays`
+/// (typically `outbox::private_list_relays`, with Private Relays highest priority).
+pub async fn fetch_mute_list_events(
+    pubkey_hex: String,
+    relays: Vec<String>,
+) -> Result<Vec<Event>, String> {
+    let pk = PublicKey::from_hex(&pubkey_hex).map_err(|e| e.to_string())?;
+    let filter = Filter::new()
+        .kind(Kind::from_u16(KIND_MUTE_LIST))
+        .author(pk)
+        .limit(5);
+    fetch_filters_once(&relays, vec![filter], 5).await
+}
+
 pub async fn fetch_comments_and_reactions(
     video_ref: VideoRef,
     relays: Vec<String>,
@@ -497,7 +540,11 @@ pub async fn follow_live_chat(
     let mut notifications = client.notifications();
     // Overlaps with the history request; the chat drops duplicates.
     let since = nostr_sdk::prelude::Timestamp::from(now_unix_secs().saturating_sub(60));
-    let filter = build_live_chat_filter(&stream_address, None, INITIAL_CHAT_LIMIT).since(since);
+    let filter = build_live_chat_filter(&stream_address, None, INITIAL_CHAT_LIMIT)
+        .kind(nostr_sdk::prelude::Kind::from_u16(
+            crate::live::raid::KIND_RAID,
+        ))
+        .since(since);
     if let Err(err) = client.subscribe(filter).await {
         eprintln!("[live-chat] subscription failed: {err}");
     }
@@ -670,6 +717,10 @@ mod tests {
                     continue;
                 }
                 assert_eq!(request[2]["#a"][0], address);
+                let kinds = request[2]["kinds"].as_array().unwrap();
+                for kind in [1311, 1312, 9735] {
+                    assert!(kinds.contains(&serde_json::json!(kind)));
+                }
                 for reply in [
                     serde_json::json!(["EOSE", request[1]]),
                     serde_json::json!(["EVENT", request[1], sent]),

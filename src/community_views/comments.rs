@@ -18,10 +18,13 @@ impl NosTubeApp {
         self.community.index_videos(std::slice::from_ref(video));
         self.load_zap_total(crate::app::zaps::video_zap_target(video), cx);
 
-        let relays = self
-            .session_state
-            .relay_plan(&self.settings.relays)
-            .read_relays;
+        let author_relays = self.cached_author_relays(&video.pubkey);
+        let relays = crate::community::outbox::comment_read_relays(
+            None,
+            author_relays.as_ref(),
+            &self.settings.active_relays(),
+        );
+        self.resolve_author_relays(vec![video.pubkey.clone()], cx);
         let ticket = self.session_state.current_ticket();
         let ref_clone = video_ref.clone();
         let (tx, rx) = oneshot::channel();
@@ -74,6 +77,20 @@ impl NosTubeApp {
     }
 
     /// Pinned header actions (Like/Dislike, Follow, Share, Mehr→Mute/Report) for `render_info_sidebar`.
+    fn info_save_button(&self, video: &VideoItem, cx: &mut Context<Self>) -> AnyElement {
+        let saved = &self.library.saved;
+        let kept = saved.is_later(video) || saved.entry(video).is_some();
+        let video = video.clone();
+        crate::components::icon_toggle_button(
+            "action-save-btn",
+            crate::icons::Icon::Bookmark,
+            14.0,
+            kept,
+            Some(tr(self.settings.language, "library.save_title").into()),
+            cx.listener(move |this, _, _, cx| this.open_save_dialog(video.clone(), cx)),
+        )
+    }
+
     pub(crate) fn render_info_pinned_actions(
         &self,
         video: &VideoItem,
@@ -270,6 +287,8 @@ impl NosTubeApp {
                             }))
                             .child(tr(lang, "info.share")),
                     )
+                    .child(self.info_save_button(video, cx))
+                    .child(self.cast_button("action-cast-btn", cx))
                     .when(can_author_act, |el| {
                         el.child(div().ml_auto().child(crate::components::subscribe_button(
                             "action-follow-btn",

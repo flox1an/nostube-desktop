@@ -72,22 +72,30 @@ impl NosTubeApp {
             let profile = &catalog.profile;
             // Only tabs with content are shown. If the requested tab is empty, open the
             // first one that has something (Shorts-only channels land on Shorts).
+            let clips = self.clips_of(&profile.pubkey);
             let tab_count = |tab: AuthorTab| match tab {
                 AuthorTab::Videos => catalog.videos.len(),
                 AuthorTab::Playlists => catalog.playlists.len(),
                 AuthorTab::Shorts => catalog.shorts.len(),
+                AuthorTab::Clips => clips.len(),
             };
             let active_tab = if tab_count(active_tab) > 0 {
                 active_tab
             } else {
-                [AuthorTab::Videos, AuthorTab::Shorts, AuthorTab::Playlists]
-                    .into_iter()
-                    .find(|tab| tab_count(*tab) > 0)
-                    .unwrap_or(active_tab)
+                [
+                    AuthorTab::Videos,
+                    AuthorTab::Shorts,
+                    AuthorTab::Playlists,
+                    AuthorTab::Clips,
+                ]
+                .into_iter()
+                .find(|tab| tab_count(*tab) > 0)
+                .unwrap_or(active_tab)
             };
             let has_any_tab = tab_count(AuthorTab::Videos)
                 + tab_count(AuthorTab::Playlists)
                 + tab_count(AuthorTab::Shorts)
+                + clips.len()
                 > 0;
             let copy_hint = tr(lang, "profile.copy_npub").to_string();
             // Profiles without a banner (e.g. Shorts-only channels) skip the strip entirely.
@@ -188,6 +196,25 @@ impl NosTubeApp {
                         self.card_group("ch-vid", video_cols, nav_cards, cards, grid)
                             .into_any_element()
                     }
+                }
+                AuthorTab::Clips => {
+                    let videos: Arc<[VideoItem]> = clips.clone().into();
+                    let queue = ActiveQueue::Fixed { videos };
+                    let mut cards = Vec::with_capacity(clips.len());
+                    for (idx, clip) in clips.iter().enumerate() {
+                        cards.push(self.render_grid_card(
+                            "ch-clip",
+                            idx,
+                            clip,
+                            current_id == Some(clip.id.as_str()),
+                            queue.clone(),
+                            video_width,
+                            cx,
+                        ));
+                    }
+                    let nav_cards = Cards::of_queue(clips.iter(), queue);
+                    self.card_group("ch-clip", video_cols, nav_cards, cards, grid)
+                        .into_any_element()
                 }
                 AuthorTab::Playlists => {
                     let mut cards = Vec::with_capacity(catalog.playlists.len());
@@ -430,6 +457,9 @@ impl NosTubeApp {
                                                 }),
                                             ))
                                         })
+                                        .when(can_follow && is_followed, |el| {
+                                            el.child(self.channel_bell(&profile.pubkey, cx))
+                                        })
                                         .child(
                                             div()
                                                 .id("copy-npub-btn")
@@ -514,6 +544,19 @@ impl NosTubeApp {
                                             ),
                                             AuthorTab::Shorts,
                                             active_tab == AuthorTab::Shorts,
+                                            cx,
+                                        ))
+                                    })
+                                    .when(!clips.is_empty(), |el| {
+                                        el.child(tab_btn(
+                                            "tab-clips",
+                                            tf(
+                                                lang,
+                                                "author.tab.clips",
+                                                &[&clips.len().to_string()],
+                                            ),
+                                            AuthorTab::Clips,
+                                            active_tab == AuthorTab::Clips,
                                             cx,
                                         ))
                                     }),

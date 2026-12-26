@@ -110,7 +110,12 @@ impl Default for ChatAppearance {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
+    /// Local Video Feed Relays used to load Home, Shorts, and Live discovery feeds.
+    /// Separate from the user's NIP-65 `kind 10002` list.
     pub relays: Vec<RelayEntry>,
+    /// Strictly local Private Relays (`wss://` or loopback `ws://127.0.0.1` / `ws://localhost`).
+    /// Never published in `kind 10002`; used for encrypted private lists and personal backups.
+    pub private_relays: Vec<RelayEntry>,
     pub blossom_servers: Vec<BlossomEntry>,
     pub language: Language,
     pub nsfw_filter: NsfwFilter,
@@ -150,6 +155,9 @@ pub struct AppSettings {
     pub previous_file_handlers: std::collections::BTreeMap<String, String>,
     /// Ask GitHub once a day for a newer release.
     pub check_updates: bool,
+    /// Tell the user when a subscribed channel goes live, or publishes a video.
+    pub alert_live: bool,
+    pub alert_videos: bool,
     /// The introduction for new installations was neither finished nor skipped yet. Files
     /// from before it existed lack this, so their users never see it.
     pub onboarding_pending: bool,
@@ -159,6 +167,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             relays: Self::default_relays(),
+            private_relays: Vec::new(),
             blossom_servers: Self::default_blossom_servers(),
             language: Language::En,
             nsfw_filter: NsfwFilter::Hide,
@@ -182,6 +191,8 @@ impl Default for AppSettings {
             max_cache_size_mb: DEFAULT_MAX_CACHE_SIZE_MB,
             previous_file_handlers: std::collections::BTreeMap::new(),
             check_updates: true,
+            alert_live: true,
+            alert_videos: false,
             onboarding_pending: false,
         }
     }
@@ -281,6 +292,15 @@ impl AppSettings {
             .map(|entry| entry.url.trim())
             .filter(|url| !url.is_empty())
             .map(str::to_owned)
+            .collect()
+    }
+
+    /// Enabled Private Relays normalized with loopback `ws://` allowed.
+    pub fn active_private_relays(&self) -> Vec<String> {
+        self.private_relays
+            .iter()
+            .filter(|entry| entry.enabled)
+            .filter_map(|entry| crate::community::outbox::normalize_relay_url(&entry.url, true))
             .collect()
     }
 
@@ -432,6 +452,43 @@ mod tests {
     }
 
     #[test]
+    fn active_private_relays_allows_wss_and_loopback_ws_only() {
+        let s = AppSettings {
+            private_relays: vec![
+                RelayEntry {
+                    url: "ws://127.0.0.1:4869/".to_string(),
+                    enabled: true,
+                },
+                RelayEntry {
+                    url: "ws://localhost:7777".to_string(),
+                    enabled: true,
+                },
+                RelayEntry {
+                    url: "wss://private.example.com/".to_string(),
+                    enabled: true,
+                },
+                RelayEntry {
+                    url: "ws://public.example.com".to_string(),
+                    enabled: true,
+                },
+                RelayEntry {
+                    url: "wss://disabled.example.com".to_string(),
+                    enabled: false,
+                },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            s.active_private_relays(),
+            vec![
+                "ws://127.0.0.1:4869".to_string(),
+                "ws://localhost:7777".to_string(),
+                "wss://private.example.com".to_string(),
+            ]
+        );
+    }
+
+    #[test]
     fn active_blossom_servers_filters_trims_and_strips_trailing_slashes() {
         let s = AppSettings {
             blossom_servers: vec![
@@ -543,6 +600,10 @@ mod tests {
                     enabled: true,
                 },
             ],
+            private_relays: vec![RelayEntry {
+                url: "ws://127.0.0.1:4869".to_string(),
+                enabled: true,
+            }],
             blossom_servers: vec![BlossomEntry {
                 url: "https://custom.blossom".to_string(),
                 enabled: true,
@@ -564,6 +625,8 @@ mod tests {
                 "com.apple.QuickTimePlayerX".to_string(),
             )]),
             check_updates: false,
+            alert_live: false,
+            alert_videos: true,
             onboarding_pending: true,
         };
 
@@ -571,6 +634,7 @@ mod tests {
         let decoded: AppSettings = serde_json::from_str(&json).expect("deserialize");
 
         assert_eq!(decoded.relays, original.relays);
+        assert_eq!(decoded.private_relays, original.private_relays);
         assert_eq!(decoded.blossom_servers, original.blossom_servers);
         assert_eq!(decoded.default_zap_sats, original.default_zap_sats);
         assert_eq!(decoded.language, original.language);
@@ -578,6 +642,8 @@ mod tests {
         assert_eq!(decoded.search_mode, original.search_mode);
         assert_eq!(decoded.use_image_proxy, original.use_image_proxy);
         assert_eq!(decoded.check_updates, original.check_updates);
+        assert_eq!(decoded.alert_live, original.alert_live);
+        assert_eq!(decoded.alert_videos, original.alert_videos);
         assert_eq!(decoded.accent_color, original.accent_color);
         assert_eq!(
             decoded.lock_player_size_to_video,
@@ -646,6 +712,7 @@ mod tests {
         assert!(legacy.cache_thumbnails);
         assert!(!legacy.use_image_proxy);
         assert!(legacy.check_updates);
+        assert!(legacy.alert_live && !legacy.alert_videos);
         assert!(legacy.cache_videos);
         assert_eq!(legacy.max_cache_size_mb, 2048);
     }

@@ -12,7 +12,11 @@ impl NosTubeApp {
         let lang = self.settings.language;
         let is_guest = self.session_state.scope.pubkey().is_none();
         let items = self.community.notifications.notifications();
-        let mut rows = Vec::new();
+        let mut rows = if is_guest {
+            Vec::new()
+        } else {
+            self.render_channel_alerts(cx)
+        };
         for (idx, item) in items.iter().enumerate() {
             let nid = item.id.clone();
             rows.push(
@@ -87,7 +91,7 @@ impl NosTubeApp {
                             .text_color(rgb(TEXT_PRIMARY))
                             .child(tr(lang, "notif.title")),
                     )
-                    .when(!items.is_empty(), |el| {
+                    .when(!rows.is_empty(), |el| {
                         el.child(
                             div()
                                 .id("notif-mark-all")
@@ -100,6 +104,7 @@ impl NosTubeApp {
                                 .text_color(rgb(TEXT_PRIMARY))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.community.notifications.mark_all_read();
+                                    this.mark_channel_alerts_read();
                                     this.community.save_persisted();
                                     cx.notify();
                                 }))

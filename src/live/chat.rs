@@ -241,7 +241,9 @@ impl LiveChatState {
                 (event.pubkey.to_hex(), event.content.clone(), None)
             };
 
-            if is_blocked(&pubkey, blocked_pubkeys) || mutes.is_muted(&pubkey) {
+            if is_blocked(&pubkey, blocked_pubkeys)
+                || mutes.is_chat_message_muted(&id, &pubkey, &content)
+            {
                 continue;
             }
 

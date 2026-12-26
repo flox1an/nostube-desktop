@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::card_nav::Cards;
+use crate::app::library_lists::ListId;
 use crate::community::library::{resolve_playlist_items, unresolved_refs};
 use crate::nostr_feed::{self, PlaylistRef};
 
@@ -8,6 +9,19 @@ const REFS_PER_REQUEST: usize = 200;
 
 /// The references a request asked for, and the videos it found.
 type LoadedBlock = (Vec<String>, Vec<VideoItem>);
+
+/// A list on the library page.
+struct LibraryCard {
+    /// None: the list cannot be changed here.
+    list: Option<ListId>,
+    title: String,
+    description: String,
+    image: Option<String>,
+    icon: crate::icons::Icon,
+    videos: Vec<VideoItem>,
+    missing: usize,
+    keys: Vec<String>,
+}
 
 /// Reads an event id or the address of a video.
 fn video_ref(key: &str) -> Option<PlaylistRef> {
@@ -193,7 +207,7 @@ impl NosTubeApp {
         self.community.requested_refs.extend(keys);
     }
 
-    pub(super) fn library_snapshot(&self) -> crate::community::library::LibrarySnapshot {
+    pub(crate) fn library_snapshot(&self) -> crate::community::library::LibrarySnapshot {
         build_library_snapshot(
             self.session_state.scope.pubkey(),
             &self.history,
@@ -235,6 +249,19 @@ impl NosTubeApp {
         }));
     }
 
+    /// Lists on this device know their videos, all others only references to them.
+    fn open_library_card(
+        &mut self,
+        (title, keys, videos): (String, Vec<String>, Vec<VideoItem>),
+        cx: &mut Context<Self>,
+    ) {
+        if keys.is_empty() {
+            self.play_library_list(title, videos, cx);
+        } else {
+            self.open_library_list(title, keys, cx);
+        }
+    }
+
     fn play_library_list(&mut self, title: String, videos: Vec<VideoItem>, cx: &mut Context<Self>) {
         let Some(first) = videos.first().cloned() else {
             self.set_notice(tr(self.settings.language, "playlist.empty"), cx);
@@ -255,68 +282,110 @@ impl NosTubeApp {
         let loading = self._library_task.is_some();
         let (width, columns) = crate::grid_card_width(self.page_grid_width(window), 250.0, 16.0, 6);
 
-        // The likes come first, as a playlist of their own.
+        // What is on this device comes first.
+        let saved = &self.library.saved;
+        let on_device = [
+            (
+                ListId::Later,
+                "library.later",
+                crate::icons::Icon::Bookmark,
+                saved.later.clone(),
+            ),
+            (
+                ListId::Saved,
+                "library.on_device",
+                crate::icons::Icon::Download,
+                saved.files.iter().map(|file| file.video.clone()).collect(),
+            ),
+        ];
+        let on_device = on_device
+            .into_iter()
+            .filter(|(.., videos)| !videos.is_empty())
+            .map(|(list, title, icon, videos)| LibraryCard {
+                list: Some(list),
+                title: tr(lang, title).to_string(),
+                description: String::new(),
+                image: None,
+                icon,
+                keys: Vec::new(),
+                videos,
+                missing: 0,
+            });
+        // Then the likes, as a playlist of their own.
         // Missing ones are not counted: a like can just as well belong to a note.
         let (liked, _) =
             resolve_playlist_items(&snapshot.liked_video_keys, &self.community.known_videos);
-        let likes = (!snapshot.liked_video_keys.is_empty()).then(|| {
-            (
-                "likes".to_string(),
-                tr(lang, "playlists.liked").to_string(),
-                String::new(),
-                None,
-                crate::icons::Icon::ThumbsUp,
-                liked,
-                0,
-                snapshot.liked_video_keys.clone(),
-            )
+        let likes = (!snapshot.liked_video_keys.is_empty()).then(|| LibraryCard {
+            list: None,
+            title: tr(lang, "playlists.liked").to_string(),
+            description: String::new(),
+            image: None,
+            icon: crate::icons::Icon::ThumbsUp,
+            videos: liked,
+            missing: 0,
+            keys: snapshot.liked_video_keys.clone(),
         });
-        let lists = likes
-            .into_iter()
-            .chain(snapshot.playlists.into_iter().map(|playlist| {
-                (
-                    playlist.address,
-                    playlist.title,
-                    playlist.description,
-                    playlist.image,
-                    crate::icons::Icon::Menu,
-                    playlist.resolved_videos,
-                    playlist.unresolved_count,
-                    playlist.item_refs,
-                )
-            }));
+        let playlists = snapshot.playlists.into_iter().map(|playlist| LibraryCard {
+            list: Some(ListId::Playlist(playlist.address)),
+            title: playlist.title,
+            description: playlist.description,
+            image: playlist.image,
+            icon: crate::icons::Icon::Menu,
+            videos: playlist.resolved_videos,
+            missing: playlist.unresolved_count,
+            keys: playlist.item_refs,
+        });
         let owner = snapshot.owner_pubkey.unwrap_or_default();
         let mut nav_cards = Vec::new();
-        let cards: Vec<AnyElement> = lists
+        let cards: Vec<AnyElement> = on_device
+            .chain(likes)
+            .chain(playlists)
             .enumerate()
-            .map(
-                |(idx, (address, title, description, image, icon, videos, missing, keys))| {
-                    nav_cards.push((address, (title.clone(), keys.clone())));
-                    // Without a picture of its own, a playlist shows its first video.
-                    let image = match (&image, videos.first()) {
-                        (None, Some(first)) => self.video_thumbnail_image(first),
-                        _ => self.image(crate::ImageKind::Poster, image.as_deref(), &owner),
-                    };
-                    let total = videos.len() + missing;
-                    playlist_card(
-                        ("library-playlist", idx),
-                        width,
-                        PlaylistCard {
-                            image,
-                            title: title.clone().into(),
-                            description,
-                            count: crate::videos_count_label(total, lang),
-                            hint: (missing > 0 && !loading)
-                                .then(|| tf(lang, "playlists.unresolved", &[&missing.to_string()])),
-                            icon,
-                        },
-                    )
+            .map(|(idx, card)| {
+                let nav_key = format!("{:?}", card.list);
+                // Without a picture of its own, a playlist shows its first video.
+                let image = match (&card.image, card.videos.first()) {
+                    (None, Some(first)) => self.video_thumbnail_image(first),
+                    _ => self.image(crate::ImageKind::Poster, card.image.as_deref(), &owner),
+                };
+                let missing = card.missing;
+                let view = PlaylistCard {
+                    image,
+                    title: card.title.clone().into(),
+                    description: card.description.clone(),
+                    count: crate::videos_count_label(card.videos.len() + missing, lang),
+                    hint: (missing > 0 && !loading)
+                        .then(|| tf(lang, "playlists.unresolved", &[&missing.to_string()])),
+                    icon: card.icon,
+                };
+                let menu = card.list.clone().map(|list| {
+                    let title = card.title.clone();
+                    div()
+                        .id(("library-edit", idx))
+                        .absolute()
+                        .top(px(8.0))
+                        .right(px(8.0))
+                        .p_1p5()
+                        .rounded_md()
+                        .bg(rgba(0x000000cc))
+                        .hover(|s| s.bg(rgb(BG_BUTTON_HOVER)))
+                        .text_color(rgb(0xffffff))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.open_list_editor(list.clone(), title.clone(), cx);
+                        }))
+                        .child(crate::icons::icon(crate::icons::Icon::Ellipsis, 14.0))
+                });
+                let target = (card.title, card.keys, card.videos);
+                nav_cards.push((nav_key, target.clone()));
+                playlist_card(("library-playlist", idx), width, view)
+                    .relative()
+                    .children(menu)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_library_list(title.clone(), keys.clone(), cx);
+                        this.open_library_card(target.clone(), cx);
                     }))
                     .into_any_element()
-                },
-            )
+            })
             .collect();
 
         div()
@@ -346,8 +415,8 @@ impl NosTubeApp {
                     .child(tr(lang, "playlists.own_empty"))
                     .into_any_element()
             } else {
-                let nav_cards = Cards::new(nav_cards, |this, (title, keys), _, cx| {
-                    this.open_library_list(title, keys, cx);
+                let nav_cards = Cards::new(nav_cards, |this, target, _, cx| {
+                    this.open_library_card(target, cx);
                 });
                 let grid = div().flex().flex_wrap().items_start().gap_4();
                 self.card_group("library-playlist", columns, nav_cards, cards, grid)

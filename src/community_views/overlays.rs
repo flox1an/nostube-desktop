@@ -17,6 +17,8 @@ impl NosTubeApp {
                 tr(lang, "delivery.action.comment")
             } else if op.key.starts_with("chat:") {
                 tr(lang, "delivery.action.live_chat")
+            } else if op.key.starts_with("playlist:") {
+                tr(lang, "delivery.action.playlist")
             } else if op.key.starts_with("report:") {
                 tr(lang, "delivery.action.report")
             } else {
@@ -303,12 +305,16 @@ impl NosTubeApp {
             || self.shortcuts_open
             || self.update_dialog_open()
             || self.zaps.dialog.is_some()
+            || self.library.dialog.is_some()
+            || self.cast_dialog_open()
     }
 
     pub(crate) fn render_community_overlays(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let lang = self.settings.language;
         let mut out = Vec::new();
         out.extend(self.render_zap_dialog(cx));
+        out.extend(self.render_library_dialog(cx));
+        out.extend(self.render_cast_dialog(cx));
 
         if self.delivery_panel_open && !self.community.delivery.is_empty() {
             out.push(self.render_delivery_queue_overlay(cx));

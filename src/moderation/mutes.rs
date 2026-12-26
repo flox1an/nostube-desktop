@@ -34,17 +34,76 @@ pub struct UnsignedMuteList {
     pub content: String,
 }
 
-/// Manages muted pubkeys with strict separation between the local-only guest
-/// list and the active account's NIP-51 kind 10000 list.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct MuteEntrySets {
+    pubkeys: HashSet<String>,
+    event_ids: HashSet<String>,
+    hashtags: HashSet<String>,
+    words: HashSet<String>,
+}
+
+impl MuteEntrySets {
+    fn clear(&mut self) {
+        self.pubkeys.clear();
+        self.event_ids.clear();
+        self.hashtags.clear();
+        self.words.clear();
+    }
+
+    fn ingest_tag(&mut self, tag: &[String]) {
+        let (Some(kind), Some(value)) = (tag.first(), tag.get(1)) else {
+            return;
+        };
+        match kind.as_str() {
+            "p" => {
+                let norm = normalize_hex(value);
+                if !norm.is_empty() {
+                    self.pubkeys.insert(norm);
+                }
+            }
+            "e" => {
+                let norm = normalize_hex(value);
+                if !norm.is_empty() {
+                    self.event_ids.insert(norm);
+                }
+            }
+            "t" => {
+                let norm = normalize_hashtag(value);
+                if !norm.is_empty() {
+                    self.hashtags.insert(norm);
+                }
+            }
+            "word" => {
+                let norm = normalize_word(value);
+                if !norm.is_empty() {
+                    self.words.insert(norm);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn contains_word(&self, text: &str) -> bool {
+        if self.words.is_empty() || text.trim().is_empty() {
+            return false;
+        }
+        let lower = text.to_lowercase();
+        self.words.iter().any(|word| lower.contains(word))
+    }
+}
+
+/// Manages muted entries with strict separation between the local-only guest
+/// list, the active account's public NIP-51 kind 10000 tags, and its decrypted
+/// private tags so updates never leak private entries into public `tags`.
 #[derive(Clone, Debug)]
 pub struct MuteListState {
     owner_pubkey: Option<String>,
     guest_muted_pubkeys: HashSet<String>,
-    account_muted_pubkeys: HashSet<String>,
-    /// Decrypted private entries of `raw_event` (NIP-51 encrypted `content`). Kept apart
-    /// from the public `p` tags so updates never publish them.
-    private_muted_pubkeys: HashSet<String>,
-    /// Ciphertext `private_muted_pubkeys` was decrypted from. Updates republish the same
+    account_public: MuteEntrySets,
+    account_private: MuteEntrySets,
+    /// Raw decrypted private tag array, preserved for surgical unmuting + NIP-44 re-encryption.
+    private_tags: Vec<Vec<String>>,
+    /// Ciphertext `account_private` was decrypted from. Updates republish the same
     /// ciphertext under a new event id, so this (not the id) decides whether to decrypt.
     private_source: Option<String>,
     raw_event: Option<Event>,
@@ -58,7 +117,19 @@ impl Default for MuteListState {
 }
 
 fn normalize_pubkey(pubkey: &str) -> String {
-    pubkey.trim().to_ascii_lowercase()
+    normalize_hex(pubkey)
+}
+
+fn normalize_hex(raw: &str) -> String {
+    raw.trim().to_ascii_lowercase()
+}
+
+fn normalize_hashtag(raw: &str) -> String {
+    raw.trim().trim_start_matches('#').trim().to_lowercase()
+}
+
+fn normalize_word(raw: &str) -> String {
+    raw.trim().to_lowercase()
 }
 
 impl MuteListState {
@@ -67,8 +138,9 @@ impl MuteListState {
         Self {
             owner_pubkey: None,
             guest_muted_pubkeys: HashSet::new(),
-            account_muted_pubkeys: HashSet::new(),
-            private_muted_pubkeys: HashSet::new(),
+            account_public: MuteEntrySets::default(),
+            account_private: MuteEntrySets::default(),
+            private_tags: Vec::new(),
             private_source: None,
             raw_event: None,
             sync_state: MuteSyncState::LocalOnly,
@@ -84,8 +156,9 @@ impl MuteListState {
             return;
         }
         self.owner_pubkey = Some(normalized);
-        self.account_muted_pubkeys.clear();
-        self.private_muted_pubkeys.clear();
+        self.account_public.clear();
+        self.account_private.clear();
+        self.private_tags.clear();
         self.private_source = None;
         self.raw_event = None;
         self.sync_state = MuteSyncState::LocalOnly;
@@ -94,8 +167,9 @@ impl MuteListState {
     /// Returns to the guest scope while preserving `guest_muted_pubkeys`.
     pub fn logout(&mut self) {
         self.owner_pubkey = None;
-        self.account_muted_pubkeys.clear();
-        self.private_muted_pubkeys.clear();
+        self.account_public.clear();
+        self.account_private.clear();
+        self.private_tags.clear();
         self.private_source = None;
         self.raw_event = None;
         self.sync_state = MuteSyncState::LocalOnly;
@@ -128,7 +202,7 @@ impl MuteListState {
             return false;
         }
         if self.owner_pubkey.is_some() {
-            let inserted = self.account_muted_pubkeys.insert(normalized);
+            let inserted = self.account_public.pubkeys.insert(normalized);
             if inserted {
                 self.sync_state = MuteSyncState::PendingSync;
             }
@@ -139,7 +213,7 @@ impl MuteListState {
         }
     }
 
-    /// Unmutes `pubkey` locally in the active scope.
+    /// Unmutes `pubkey` locally in the active scope (both public and decrypted private entries).
     /// Marks the state `LocalOnly` in guest mode and `PendingSync` for accounts.
     pub fn unmute_local(&mut self, pubkey: &str) -> bool {
         let normalized = normalize_pubkey(pubkey);
@@ -147,7 +221,15 @@ impl MuteListState {
             return false;
         }
         if self.owner_pubkey.is_some() {
-            let removed = self.account_muted_pubkeys.remove(&normalized);
+            let removed_pub = self.account_public.pubkeys.remove(&normalized);
+            let removed_priv = self.account_private.pubkeys.remove(&normalized);
+            if removed_priv {
+                self.private_tags.retain(|tag| {
+                    !(tag.first().map(String::as_str) == Some("p")
+                        && tag.get(1).map(|pk| normalize_pubkey(pk)) == Some(normalized.clone()))
+                });
+            }
+            let removed = removed_pub || removed_priv;
             if removed {
                 self.sync_state = MuteSyncState::PendingSync;
             }
@@ -158,14 +240,122 @@ impl MuteListState {
         }
     }
 
-    /// Returns `true` if `pubkey` is muted in the active scope.
+    /// Returns `true` if `pubkey` is muted in the active scope (public or private).
     pub fn is_muted(&self, pubkey: &str) -> bool {
         let normalized = normalize_pubkey(pubkey);
         if normalized.is_empty() {
             return false;
         }
         self.active_set().contains(&normalized)
-            || (self.owner_pubkey.is_some() && self.private_muted_pubkeys.contains(&normalized))
+            || (self.owner_pubkey.is_some() && self.account_private.pubkeys.contains(&normalized))
+    }
+
+    /// Returns `true` if `pubkey` is present in the decrypted private mute entries.
+    pub fn is_privately_muted(&self, pubkey: &str) -> bool {
+        let normalized = normalize_pubkey(pubkey);
+        !normalized.is_empty()
+            && self.owner_pubkey.is_some()
+            && self.account_private.pubkeys.contains(&normalized)
+    }
+
+    /// Returns `true` if `event_id` is muted (public or private `e` tag).
+    pub fn is_event_muted(&self, event_id: &str) -> bool {
+        if self.owner_pubkey.is_none() {
+            return false;
+        }
+        let norm = normalize_hex(event_id);
+        !norm.is_empty()
+            && (self.account_public.event_ids.contains(&norm)
+                || self.account_private.event_ids.contains(&norm))
+    }
+
+    /// Returns `true` if `hashtag` is muted (public or private `t` tag, ignoring leading `#`).
+    pub fn is_hashtag_muted(&self, hashtag: &str) -> bool {
+        if self.owner_pubkey.is_none() {
+            return false;
+        }
+        let norm = normalize_hashtag(hashtag);
+        !norm.is_empty()
+            && (self.account_public.hashtags.contains(&norm)
+                || self.account_private.hashtags.contains(&norm))
+    }
+
+    /// Returns `true` if `text` contains any muted `word` (case-insensitive substring).
+    pub fn is_word_muted(&self, text: &str) -> bool {
+        self.owner_pubkey.is_some()
+            && (self.account_public.contains_word(text) || self.account_private.contains_word(text))
+    }
+
+    /// Checks whether a video matches any muted `p`, `e`, `t`, or `word` entry.
+    pub fn is_video_muted(
+        &self,
+        event_id: &str,
+        alias_ids: &[String],
+        pubkey: &str,
+        tags: &[String],
+        title: &str,
+        description: &str,
+    ) -> bool {
+        if self.is_muted(pubkey) {
+            return true;
+        }
+        if self.is_event_muted(event_id) || alias_ids.iter().any(|id| self.is_event_muted(id)) {
+            return true;
+        }
+        if tags.iter().any(|tag| self.is_hashtag_muted(tag)) {
+            return true;
+        }
+        self.is_word_muted(title) || self.is_word_muted(description)
+    }
+
+    /// Checks whether a comment matches any muted `p`, `e`, or `word` entry.
+    pub fn is_comment_muted(&self, event_id: &str, pubkey: &str, content: &str) -> bool {
+        self.is_muted(pubkey) || self.is_event_muted(event_id) || self.is_word_muted(content)
+    }
+
+    /// Checks whether a live chat message matches any muted `p`, `e`, or `word` entry.
+    pub fn is_chat_message_muted(&self, event_id: &str, pubkey: &str, content: &str) -> bool {
+        self.is_muted(pubkey) || self.is_event_muted(event_id) || self.is_word_muted(content)
+    }
+
+    /// If unmuting `target_pubkey` removes it from decrypted private tags, returns the
+    /// serialized JSON for the remaining private tags (or empty string if none remain).
+    /// Returns `None` when `target_pubkey` is not in the decrypted private tags.
+    pub fn build_unmute_private_plaintext(
+        &self,
+        target_pubkey: &str,
+    ) -> Option<(Vec<Vec<String>>, String)> {
+        self.owner_pubkey.as_ref()?;
+        let target = normalize_pubkey(target_pubkey);
+        if target.is_empty() || !self.account_private.pubkeys.contains(&target) {
+            return None;
+        }
+        let remaining: Vec<Vec<String>> = self
+            .private_tags
+            .iter()
+            .filter(|tag| {
+                !(tag.first().map(String::as_str) == Some("p")
+                    && tag.get(1).map(|pk| normalize_pubkey(pk)) == Some(target.clone()))
+            })
+            .cloned()
+            .collect();
+        let plaintext = if remaining.is_empty() {
+            String::new()
+        } else {
+            serde_json::to_string(&remaining).ok()?
+        };
+        Some((remaining, plaintext))
+    }
+
+    /// Updates the in-memory private tags after a successful NIP-44 re-encryption.
+    pub fn apply_private_tags(&mut self, tags: Vec<Vec<String>>, ciphertext: Option<String>) {
+        let mut sets = MuteEntrySets::default();
+        for tag in &tags {
+            sets.ingest_tag(tag);
+        }
+        self.account_private = sets;
+        self.private_tags = tags;
+        self.private_source = ciphertext.filter(|s| !s.trim().is_empty());
     }
 
     /// The encrypted private part of the account's mute list, when there is one that
@@ -179,24 +369,25 @@ impl MuteListState {
 
     /// Applies the decrypted private part (a JSON tag array like `[["p","<hex>"], ...]`)
     /// of `ciphertext`. Ignored when the list's ciphertext changed meanwhile. Returns how
-    /// many private pubkeys were applied.
+    /// many private entries were applied.
     pub fn apply_private_part(&mut self, ciphertext: &str, plaintext: &str) -> usize {
         let current = self.raw_event.as_ref().map(|e| e.content.trim());
         if self.owner_pubkey.is_none() || current != Some(ciphertext) {
             return 0;
         }
-        let Ok(tags) = serde_json::from_str::<Vec<Vec<String>>>(plaintext) else {
+        let Ok(tags) = serde_json::from_str::<Vec<Vec<String>>>(plaintext.trim()) else {
             return 0;
         };
-        self.private_muted_pubkeys = tags
-            .iter()
-            .filter(|tag| tag.first().map(String::as_str) == Some("p"))
-            .filter_map(|tag| tag.get(1))
-            .map(|pk| normalize_pubkey(pk))
-            .filter(|pk| !pk.is_empty())
-            .collect();
+        let mut sets = MuteEntrySets::default();
+        for tag in &tags {
+            sets.ingest_tag(tag);
+        }
+        let count =
+            sets.pubkeys.len() + sets.event_ids.len() + sets.hashtags.len() + sets.words.len();
+        self.account_private = sets;
+        self.private_tags = tags;
         self.private_source = Some(ciphertext.to_string());
-        self.private_muted_pubkeys.len()
+        count
     }
 
     /// Returns whether content by `pubkey` should be hidden on `surface`.
@@ -252,25 +443,18 @@ impl MuteListState {
             return;
         };
 
-        let mut muted = HashSet::new();
+        let mut public = MuteEntrySets::default();
         for tag in event.tags.iter() {
-            let slice = tag.as_slice();
-            if slice.first().map(String::as_str) == Some("p")
-                && let Some(pk) = slice.get(1)
-            {
-                let normalized = normalize_pubkey(pk);
-                if !normalized.is_empty() {
-                    muted.insert(normalized);
-                }
-            }
+            public.ingest_tag(tag.as_slice());
         }
 
         if self.private_source.as_deref() != Some(event.content.trim()) {
-            self.private_muted_pubkeys.clear();
+            self.account_private.clear();
+            self.private_tags.clear();
             self.private_source = None;
         }
         self.owner_pubkey = Some(normalized_owner);
-        self.account_muted_pubkeys = muted;
+        self.account_public = public;
         self.raw_event = Some(event.clone());
         self.sync_state = MuteSyncState::Synced;
     }
@@ -283,6 +467,17 @@ impl MuteListState {
         target_pubkey: &str,
         mute: bool,
     ) -> std::result::Result<UnsignedMuteList, &'static str> {
+        self.build_mute_list_update_with_content(target_pubkey, mute, None)
+    }
+
+    /// Same as [`Self::build_mute_list_update`], optionally replacing `content`
+    /// (used when unmuting a privately muted author after NIP-44 re-encryption).
+    pub fn build_mute_list_update_with_content(
+        &self,
+        target_pubkey: &str,
+        mute: bool,
+        new_content: Option<String>,
+    ) -> std::result::Result<UnsignedMuteList, &'static str> {
         if self.owner_pubkey.is_none() {
             return Err("guest mute list is local only and cannot be published");
         }
@@ -292,11 +487,14 @@ impl MuteListState {
             return Err("target pubkey must not be empty");
         }
 
-        let content = self
-            .raw_event
-            .as_ref()
-            .map(|event| event.content.clone())
-            .unwrap_or_default();
+        let content = new_content.unwrap_or_else(|| {
+            self.raw_event
+                .as_ref()
+                .map(|event| event.content.clone())
+                .unwrap_or_default()
+        });
+
+        let already_privately_muted = self.is_privately_muted(&target);
 
         let mut tags: Vec<Vec<String>> = Vec::new();
         let mut target_present = false;
@@ -318,7 +516,7 @@ impl MuteListState {
             }
         }
 
-        if mute && !target_present {
+        if mute && !target_present && !already_privately_muted {
             tags.push(vec!["p".to_string(), target]);
         }
 
@@ -358,7 +556,7 @@ impl MuteListState {
 
     fn active_set(&self) -> &HashSet<String> {
         if self.owner_pubkey.is_some() {
-            &self.account_muted_pubkeys
+            &self.account_public.pubkeys
         } else {
             &self.guest_muted_pubkeys
         }
@@ -535,7 +733,8 @@ mod tests {
         assert_eq!(content, "nip44-ciphertext");
         assert!(!state.is_muted(&private));
         let json = format!(r#"[["p","{}"],["t","spam"]]"#, private.to_uppercase());
-        assert_eq!(state.apply_private_part(&content, &json), 1);
+        assert_eq!(state.apply_private_part(&content, &json), 2);
+        assert!(state.is_hashtag_muted("spam"));
         assert_eq!(state.encrypted_private_part(), None, "already decrypted");
         assert!(state.is_muted(&private));
         assert!(state.is_muted(&public));
@@ -612,6 +811,67 @@ mod tests {
                 vec!["p".to_string(), new_p],
             ]
         );
+    }
+
+    #[test]
+    fn filters_public_and_private_p_e_t_word_and_unmutes_private_author() {
+        let keys = Keys::generate();
+        let owner = keys.public_key().to_hex();
+        let pub_p = "11".repeat(32);
+        let priv_p = "22".repeat(32);
+        let priv_e = "33".repeat(32);
+        let event = signed_mute_event(
+            &keys,
+            300,
+            vec![
+                Tag::parse(["p", pub_p.as_str()]).unwrap(),
+                Tag::parse(["t", "#Crypto"]).unwrap(),
+                Tag::parse(["word", "GiveAway"]).unwrap(),
+            ],
+            "nip44-secret",
+        );
+        let mut state = MuteListState::guest();
+        state.apply_account_events(&owner, &[event]);
+        let priv_json = format!(
+            r##"[["p","{}"],["e","{}"],["t","#scam"],["word","airdrop"]]"##,
+            priv_p.to_uppercase(),
+            priv_e.to_uppercase()
+        );
+        assert_eq!(state.apply_private_part("nip44-secret", &priv_json), 4);
+
+        // Public & private matching across p, e, t, word
+        assert!(state.is_muted(&pub_p));
+        assert!(state.is_muted(&priv_p));
+        assert!(state.is_privately_muted(&priv_p));
+        assert!(!state.is_privately_muted(&pub_p));
+        assert!(state.is_event_muted(&priv_e));
+        assert!(state.is_hashtag_muted("crypto"));
+        assert!(state.is_hashtag_muted("#SCAM"));
+        assert!(state.is_word_muted("FREE giveaway now!"));
+        assert!(state.is_word_muted("claim your AiRdRoP"));
+        assert!(state.is_video_muted(&priv_e, &[], "clean", &[], "normal title", "normal desc"));
+        assert!(state.is_video_muted("id", &[], "clean", &["#ScAm".to_string()], "normal", "desc"));
+        assert!(state.is_comment_muted("id", "clean", "check this airdrop"));
+        assert!(state.is_chat_message_muted(&priv_e, "clean", "hi"));
+
+        // Muting an already privately muted author must not leak them into public tags
+        let mute_again = state.build_mute_list_update(&priv_p, true).unwrap();
+        assert!(!mute_again.tags.iter().flatten().any(|v| v == &priv_p));
+        assert_eq!(mute_again.content, "nip44-secret");
+
+        // Unmuting a privately muted author yields remaining private tags without that p tag
+        let (remaining, plaintext) = state
+            .build_unmute_private_plaintext(&priv_p)
+            .expect("should produce updated private plaintext");
+        assert!(!plaintext.contains(&priv_p));
+        assert!(plaintext.contains(&priv_e));
+        assert_eq!(remaining.len(), 3);
+
+        state.apply_private_tags(remaining, Some("nip44-reencrypted".to_string()));
+        assert!(!state.is_muted(&priv_p));
+        assert!(state.is_event_muted(&priv_e));
+        assert!(state.is_hashtag_muted("scam"));
+        assert!(state.is_word_muted("airdrop"));
     }
 
     #[test]

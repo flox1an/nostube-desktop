@@ -2,7 +2,7 @@
 
 use gpui::{Context, KeyDownEvent};
 
-use super::{GeneralInputField, SettingsTab, SettingsWindow, WalletInputField};
+use super::{GeneralInputField, RelayInputField, SettingsTab, SettingsWindow, WalletInputField};
 use crate::components::primitives::system_input::TextInputHost;
 use crate::components::primitives::text_input::apply_key;
 use crate::i18n::tr;
@@ -37,7 +37,11 @@ impl SettingsWindow {
                 GeneralInputField::SearchService => &mut self.search_service_input,
                 GeneralInputField::ImageProxy => &mut self.image_proxy_input,
             }),
-            SettingsTab::Relays => Some(&mut self.relay_input),
+            SettingsTab::Relays => Some(match self.relay_field {
+                RelayInputField::Feed => &mut self.relay_input,
+                RelayInputField::Nip65 => &mut self.nip65_input,
+                RelayInputField::Private => &mut self.private_relay_input,
+            }),
             SettingsTab::Blossom => Some(&mut self.blossom_input),
             SettingsTab::ContentFilter => Some(&mut self.preset_input),
             SettingsTab::Appearance => Some(&mut self.accent_picker.input),
@@ -213,7 +217,11 @@ impl SettingsWindow {
                     GeneralInputField::SearchService => self.save_search_service_url(cx),
                     GeneralInputField::ImageProxy => self.save_image_proxy_url(cx),
                 },
-                SettingsTab::Relays => self.add_relay_from_input(cx),
+                SettingsTab::Relays => match self.relay_field {
+                    RelayInputField::Feed => self.add_relay_from_input(cx),
+                    RelayInputField::Nip65 => self.add_nip65_relay_from_input(cx),
+                    RelayInputField::Private => self.add_private_relay_from_input(cx),
+                },
                 SettingsTab::Blossom => self.add_blossom_from_input(cx),
                 SettingsTab::ContentFilter => self.save_preset_input(cx),
                 SettingsTab::Appearance => self.submit_accent_input(cx),

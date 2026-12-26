@@ -300,6 +300,15 @@ pub fn is_live_stream_allowed(
 
     if mutes.is_hidden_in_surface(&stream.publisher_pubkey, surface)
         || mutes.is_hidden_in_surface(&stream.host_pubkey, surface)
+        || (!matches!(surface, ModerationSurface::Profile)
+            && mutes.is_video_muted(
+                &stream.event_id,
+                &[],
+                &stream.host_pubkey,
+                &stream.tags,
+                &stream.title,
+                &stream.summary,
+            ))
     {
         return false;
     }

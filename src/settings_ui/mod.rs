@@ -5,6 +5,7 @@ mod filter_section;
 mod general_and_network;
 mod inputs;
 mod playback_section;
+mod relay_sections;
 mod wallet_section;
 
 use crate::accent;
@@ -48,6 +49,13 @@ pub(super) enum WalletInputField {
     Connection,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RelayInputField {
+    Feed,
+    Nip65,
+    Private,
+}
+
 pub(crate) struct SettingsWindow {
     pub(super) main_app: Entity<NosTubeApp>,
     pub(super) focus_handle: FocusHandle,
@@ -57,7 +65,16 @@ pub(crate) struct SettingsWindow {
     pub(super) general_field: GeneralInputField,
     pub(super) search_service_input: TextEditBuffer,
     pub(super) image_proxy_input: TextEditBuffer,
+    pub(super) relay_field: RelayInputField,
     pub(super) relay_input: TextEditBuffer,
+    pub(super) nip65_input: TextEditBuffer,
+    pub(super) private_relay_input: TextEditBuffer,
+    pub(super) nip65_draft: Vec<crate::community::session::RelayTarget>,
+    pub(super) nip65_draft_dirty: bool,
+    pub(super) nip65_saving: bool,
+    pub(super) nip65_status: Option<Result<String, String>>,
+    pub(super) nip65_error: Option<String>,
+    pub(super) private_relay_error: Option<String>,
     pub(super) blossom_input: TextEditBuffer,
     pub(super) preset_input: TextEditBuffer,
     pub(super) wallet_field: WalletInputField,
@@ -100,6 +117,7 @@ impl SettingsWindow {
             image_proxy_input.set_text(&settings.image_proxy_url);
             zap_amount_input.set_text(&settings.default_zap_sats.to_string());
         }
+        let nip65_draft = main_app.read(cx).session_state.nip65_relays.clone();
         let accent_picker = accent_picker::AccentPicker::new(main_app.read(cx).settings.accent());
         if main_app.read(cx).community.available_presets.is_empty() {
             main_app.update(cx, |app, cx| {
@@ -116,7 +134,16 @@ impl SettingsWindow {
             general_field: GeneralInputField::SearchService,
             search_service_input,
             image_proxy_input,
+            relay_field: RelayInputField::Feed,
             relay_input: TextEditBuffer::new(),
+            nip65_input: TextEditBuffer::new(),
+            private_relay_input: TextEditBuffer::new(),
+            nip65_draft,
+            nip65_draft_dirty: false,
+            nip65_saving: false,
+            nip65_status: None,
+            nip65_error: None,
+            private_relay_error: None,
             blossom_input: TextEditBuffer::new(),
             preset_input,
             wallet_field: WalletInputField::Connection,
@@ -214,6 +241,11 @@ impl SettingsWindow {
         self.tab = tab;
         self.input_active = false;
         self.input_error = None;
+        self.nip65_error = None;
+        self.private_relay_error = None;
+        if tab == SettingsTab::Relays {
+            self.sync_nip65_draft_from_app(cx);
+        }
         cx.notify();
     }
 

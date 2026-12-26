@@ -75,7 +75,12 @@ impl NosTubeApp {
         (text, previews)
     }
 
-    fn hidden_picture(&self, id: SharedString, link: &str, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn hidden_picture(
+        &self,
+        id: SharedString,
+        link: &str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let label = tf(
             self.settings.language,
             "live.chat_show_image",

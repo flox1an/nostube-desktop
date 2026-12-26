@@ -10,11 +10,33 @@ impl NosTubeApp {
     /// `on_confirmed` or `on_failed` on the GPUI thread.
     ///
     /// Returns `false` if `delivery.begin_signing` rejected the request (e.g., duplicate click).
-    fn dispatch_signed_action(
+    pub(crate) fn dispatch_signed_action(
         &mut self,
         session: Nip46Session,
         key: String,
         req: SignRequest,
+        on_confirmed: impl FnOnce(&mut Self, nostr_sdk::prelude::Event, &mut Context<Self>) + 'static,
+        on_failed: impl FnOnce(&mut Self, Option<&SignOutcome>, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let extra = if matches!(
+            req.action,
+            crate::nip46::CommunityAction::FollowSet | crate::nip46::CommunityAction::RelayList
+        ) {
+            self.metadata_bootstrap_relays()
+        } else {
+            Vec::new()
+        };
+        let write_relays = self.own_publish_relays(&extra);
+        self.dispatch_signed_action_to(session, key, req, write_relays, on_confirmed, on_failed, cx)
+    }
+
+    pub(crate) fn dispatch_signed_action_to(
+        &mut self,
+        session: Nip46Session,
+        key: String,
+        req: SignRequest,
+        write_relays: Vec<String>,
         on_confirmed: impl FnOnce(&mut Self, nostr_sdk::prelude::Event, &mut Context<Self>) + 'static,
         on_failed: impl FnOnce(&mut Self, Option<&SignOutcome>, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
@@ -29,10 +51,6 @@ impl NosTubeApp {
             return false;
         }
         self.unfinished_deliveries.forget(&key);
-        let write_relays = self
-            .session_state
-            .relay_plan(&self.settings.relays)
-            .write_relays;
         let (tx, rx) = oneshot::channel();
         self.runtime.spawn(async move {
             let outcome = sign_event_with_session(
@@ -176,12 +194,21 @@ impl NosTubeApp {
         };
         let req = unsigned.to_sign_request(&owner, ticket.generation);
         let key = format!("react:{}", video_ref.canonical_key());
+        let recipient_relays = self.cached_author_relays(&video.pubkey);
+        let write_relays = crate::community::outbox::reaction_publish_relays(
+            &self.settings.active_relays(),
+            &self.session_state.own_outbox_relays(),
+            recipient_relays.as_ref(),
+            None,
+        );
+        self.resolve_author_relays(vec![video.pubkey.clone()], cx);
         let vr_ok = video_ref.clone();
         let vr_err = video_ref.clone();
-        if self.dispatch_signed_action(
+        if self.dispatch_signed_action_to(
             session,
             key,
             req,
+            write_relays,
             move |this, event, _| {
                 this.community
                     .reactions
@@ -250,10 +277,38 @@ impl NosTubeApp {
         };
         let req = unsigned.to_sign_request(&owner, ticket.generation);
         let key = format!("comment:{}", video_ref.canonical_key());
-        let sending = self.dispatch_signed_action(
+        let video_author_relays = self.cached_author_relays(&video.pubkey);
+        let reply_to_author_relays =
+            parent_node.and_then(|node| self.cached_author_relays(&node.pubkey));
+        let mentioned_pubkeys: Vec<String> = unsigned
+            .tags
+            .iter()
+            .filter(|tag| tag.first().map(String::as_str) == Some("p"))
+            .filter_map(|tag| tag.get(1).cloned())
+            .filter(|pk| pk != &video.pubkey && parent_node.is_none_or(|n| pk != &n.pubkey))
+            .collect();
+        let mentioned_owned: Vec<crate::community::outbox::AuthorRelayList> = mentioned_pubkeys
+            .iter()
+            .filter_map(|pk| self.cached_author_relays(pk))
+            .collect();
+        let mentioned_refs: Vec<&crate::community::outbox::AuthorRelayList> =
+            mentioned_owned.iter().collect();
+        let write_relays = crate::community::outbox::comment_publish_relays(
+            &crate::community::outbox::CommentPublishInput {
+                video_source_relay: None,
+                own_outbox_relays: &self.session_state.own_outbox_relays(),
+                configured_write_relays: &self.settings.active_relays(),
+                video_author_relays: video_author_relays.as_ref(),
+                reply_to_author_relays: reply_to_author_relays.as_ref(),
+                mentioned_authors_relays: &mentioned_refs,
+                private_relays: &self.settings.active_private_relays(),
+            },
+        );
+        let sending = self.dispatch_signed_action_to(
             session,
             key,
             req,
+            write_relays,
             move |this, event, _| {
                 this.community
                     .comment_drafts
@@ -376,10 +431,7 @@ impl NosTubeApp {
             return;
         };
         let req = unsigned.to_sign_request(&owner, ticket.generation);
-        let write_relays = self
-            .session_state
-            .relay_plan(&self.settings.relays)
-            .write_relays;
+        let write_relays = self.own_publish_relays(&[]);
         self.community.report_dialog_target = None;
         let (tx, rx) = oneshot::channel();
         self.runtime.spawn(async move {
@@ -489,10 +541,7 @@ impl NosTubeApp {
         let ticket = self.session_state.current_ticket();
         let owner = session.user_pubkey.clone();
         let req = unsigned.to_sign_request(&owner, ticket.generation);
-        let write_relays = self
-            .session_state
-            .relay_plan(&self.settings.relays)
-            .write_relays;
+        let write_relays = self.own_publish_relays(&self.metadata_bootstrap_relays());
         let (tx, rx) = oneshot::channel();
         self.runtime.spawn(async move {
             let outcome = sign_event_with_session(

@@ -44,6 +44,7 @@ pub(crate) enum AuthorTab {
     Videos,
     Playlists,
     Shorts,
+    Clips,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,6 +78,7 @@ pub(crate) enum LoginReason {
     Follow,
     Report,
     Subscriptions,
+    Playlist,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

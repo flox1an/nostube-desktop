@@ -7,6 +7,7 @@ use crate::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FocusedInput {
     ZapDialog,
+    Library,
     Community,
     Search,
 }
@@ -18,6 +19,8 @@ impl NosTubeApp {
             None
         } else if self.zaps.dialog.is_some() {
             self.zap_form_open().then_some(FocusedInput::ZapDialog)
+        } else if let Some(dialog) = &self.library.dialog {
+            dialog.typing.then_some(FocusedInput::Library)
         } else if self.onboarding_step().is_some() {
             None
         } else if self.community_input_ready() {
@@ -40,6 +43,10 @@ impl TextInputHost for NosTubeApp {
         match self.focused_input()? {
             FocusedInput::ZapDialog => {
                 let (buffer, options) = self.zaps.dialog.as_mut()?.focused_input();
+                Some(edit(buffer, options))
+            }
+            FocusedInput::Library => {
+                let (buffer, options) = self.library.dialog.as_mut()?.focused_input()?;
                 Some(edit(buffer, options))
             }
             FocusedInput::Community => self.with_community_editor(|buffer| edit(buffer, MULTILINE)),

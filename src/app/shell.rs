@@ -215,6 +215,12 @@ impl NosTubeApp {
         }
 
         let main_area: AnyElement = if overlay_cinema {
+            let panel_width = if show_info {
+                self.right_panel_width(window)
+            } else {
+                0.0
+            };
+            let stage_width = raw_viewport_width - panel_width;
             let stage = if matches!(self.main_view_mode, MainViewMode::Shorts) {
                 self.render_shorts_stage(window, cx)
             } else {
@@ -259,7 +265,7 @@ impl NosTubeApp {
                                         .right(px(0.0))
                                         .h(px(bottom_h))
                                         .opacity(chrome_opacity)
-                                        .child(self.render_transport_bar(cx)),
+                                        .child(self.render_transport_bar(stage_width, cx)),
                                 )
                             })
                         }),
@@ -356,6 +362,9 @@ impl NosTubeApp {
                 this.note_user_activity();
                 cx.notify();
             }))
+            .on_action(
+                cx.listener(|this, _: &CastAction, window, cx| this.open_cast_dialog(window, cx)),
+            )
             .on_action(cx.listener(|this, _: &ToggleKeepOnTopAction, window, cx| {
                 this.toggle_keep_on_top(window, cx);
             }))
