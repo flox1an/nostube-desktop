@@ -25,12 +25,15 @@ impl NosTubeApp {
                         .ok()
                         .map(|mut q| std::mem::take(&mut *q))
                         .unwrap_or_default();
-                    if let Some(last_path) = pending_files.into_iter().last() {
-                        this.open_local_file(last_path, cx);
+                    if !pending_files.is_empty() {
+                        this.open_local_files(pending_files, cx);
                         changed = true;
                     }
 
-                    if this.selected_video.is_some() || this.is_live_mode() {
+                    if this.selected_video.is_some()
+                        || this.audio.selected.is_some()
+                        || this.is_live_mode()
+                    {
                         // Only convert/upload frames while the video canvas is on screen.
                         // The player keeps the newest frame in its slot, so coming back
                         // to the player shows the current picture right away.
@@ -113,7 +116,15 @@ impl NosTubeApp {
                             }
                         }
 
-                        // Auto-loop Shorts, or auto-advance playlists/related once per EOF
+                        // A track that plays again after its end (play, seeking back) ends again.
+                        if this.audio.selected.is_some()
+                            && !this.playback.eof
+                            && this.last_video_load.elapsed() >= Duration::from_millis(1500)
+                        {
+                            this.eof_advanced = false;
+                        }
+
+                        // Auto-loop Shorts and repeated tracks, or auto-advance playlists/related once per EOF
                         // (wait briefly after load to ignore stale EOF).
                         if this.playback.eof
                             && !this.eof_advanced
@@ -129,7 +140,14 @@ impl NosTubeApp {
                                             .selected_video
                                             .as_ref()
                                             .is_some_and(is_short_video)));
-                            if loops {
+                            let has_audio = this.audio.selected.is_some();
+                            let restarts = has_audio && this.audio.restarts_at_end();
+                            if has_audio && !restarts {
+                                this.eof_advanced = true;
+                                if this.step_audio_track(1, cx) {
+                                    changed = true;
+                                }
+                            } else if loops || restarts {
                                 this.player.seek_absolute(0.0);
                                 if this.playback.paused {
                                     this.player.toggle_pause();
@@ -208,8 +226,12 @@ impl NosTubeApp {
                     // Auto-hide player chrome after idle delay with a smooth ease-out fade
                     // (even when the chat/info sidebar stays open). Shorts have no chrome to hide.
                     if this.chrome_visible
-                        && matches!(this.main_view_mode, MainViewMode::Player)
-                        && (this.selected_video.is_some() || this.is_live_mode())
+                        && !matches!(this.main_view_mode, MainViewMode::Shorts)
+                        && crate::app::navigation::is_cinema(
+                            this.main_view_mode,
+                            this.selected_video.is_some() || this.is_live_mode(),
+                            this.audio.selected.is_some(),
+                        )
                         && !this.dragging_seek
                         && !this.dragging_volume
                         && !this.search_focused
@@ -260,6 +282,10 @@ impl NosTubeApp {
                     {
                         this.notice = None;
                         changed = true;
+                    }
+
+                    if this.last_session_save.elapsed() >= Duration::from_secs(5) {
+                        this.save_session_now(None);
                     }
 
                     if changed {
@@ -340,7 +366,11 @@ impl NosTubeApp {
                 changed = true;
             } else if let Some(bounds) = self.progress_bounds.get() {
                 let width = bounds.size.width.as_f32();
-                let duration = self.playback.duration;
+                let duration = if self.audio.selected.is_some() {
+                    self.audio_duration()
+                } else {
+                    self.playback.duration
+                };
                 if width > 0.0 && duration > 0.0 {
                     let rel_x = (event.position.x - bounds.left()).as_f32();
                     let frac = (rel_x / width).clamp(0.0, 1.0) as f64;
@@ -626,6 +656,34 @@ impl NosTubeApp {
             return;
         }
 
+        if self.audio.filter_focused {
+            let input = &mut self.audio.filter;
+            match crate::components::primitives::text_input::apply_key(
+                input,
+                event,
+                app::audio_view::AUDIO_FILTER_OPTIONS,
+                cx,
+            ) {
+                text_edit::TextKeyOutcome::Cancel => {
+                    if !self.audio.filter.text.is_empty() {
+                        self.audio.filter = text_edit::TextEditBuffer::default();
+                        self.refresh_audio_search(cx);
+                    } else {
+                        self.audio.filter_focused = false;
+                    }
+                    cx.notify();
+                }
+                text_edit::TextKeyOutcome::Edited | text_edit::TextKeyOutcome::Submit => {
+                    self.refresh_audio_search(cx);
+                    cx.notify();
+                }
+                text_edit::TextKeyOutcome::Typed => return,
+                text_edit::TextKeyOutcome::Ignored if cmd_or_ctrl && key != "v" => {}
+                text_edit::TextKeyOutcome::Ignored => return,
+            }
+            return;
+        }
+
         if self.search_focused {
             let input = &mut self.search_input;
             match crate::components::primitives::text_input::apply_key(
@@ -708,7 +766,10 @@ impl NosTubeApp {
                 self.begin_search_focus(window, cx);
             }
             "space" | "k" => {
-                if self.selected_video.is_some() || self.is_live_mode() {
+                if self.selected_video.is_some()
+                    || self.audio.selected.is_some()
+                    || self.is_live_mode()
+                {
                     self.toggle_playback(cx);
                 }
             }
@@ -721,10 +782,18 @@ impl NosTubeApp {
                 self.note_user_activity();
             }
             "n" => {
-                self.play_adjacent_video(1, Some(window), cx);
+                if self.audio.selected.is_some() {
+                    self.step_audio_track(1, cx);
+                } else {
+                    self.play_adjacent_video(1, Some(window), cx);
+                }
             }
             "p" => {
-                self.play_adjacent_video(-1, Some(window), cx);
+                if self.audio.selected.is_some() {
+                    self.step_audio_track(-1, cx);
+                } else {
+                    self.play_adjacent_video(-1, Some(window), cx);
+                }
             }
             "f" => {
                 window.toggle_fullscreen();

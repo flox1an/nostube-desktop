@@ -270,7 +270,11 @@ pub async fn fetch_author_catalog(
     }
 
     let mut added_extra = false;
-    for relay in extra_relays {
+    for relay in extra_relays.into_iter().chain(
+        crate::audio::AUDIO_DISCOVERY_RELAYS
+            .iter()
+            .map(|s| (*s).to_owned()),
+    ) {
         if seen_relays.insert(relay.clone()) && client.add_relay(relay.as_str()).await.is_ok() {
             relays_used.push(relay);
             added_extra = true;
@@ -280,13 +284,15 @@ pub async fn fetch_author_catalog(
         client.connect_and_wait(Duration::from_secs(4)).await;
     }
 
-    // Main fetch: horizontal videos, vertical shorts, and NIP-51 playlists.
+    // Main fetch: horizontal videos, vertical shorts, audio tracks, and NIP-51 playlists.
     let catalog_filter = Filter::new()
         .kinds([
             Kind::from_u16(KIND_ADDRESSABLE_VIDEO),
             Kind::from_u16(KIND_REGULAR_VIDEO),
             Kind::from_u16(KIND_ADDRESSABLE_SHORT),
             Kind::from_u16(KIND_REGULAR_SHORT),
+            Kind::from_u16(crate::audio::KIND_MUSIC_TRACK),
+            Kind::from_u16(crate::audio::KIND_AUDIO_TRACK),
             Kind::from_u16(KIND_PLAYLIST),
         ])
         .author(pk)
@@ -325,6 +331,8 @@ pub async fn cached_catalog(key: &str, hide_nsfw: bool) -> Option<AuthorCatalog>
     let pk = PublicKey::from_hex(key).ok()?;
     let events = crate::local_relay::cached(
         crate::local_relay::videos()
+            .kind(Kind::from_u16(crate::audio::KIND_MUSIC_TRACK))
+            .kind(Kind::from_u16(crate::audio::KIND_AUDIO_TRACK))
             .kind(Kind::from_u16(KIND_PLAYLIST))
             .author(pk)
             .limit(250),
@@ -354,6 +362,7 @@ fn build_catalog(
     let best_name = profile.best_name();
     let mut video_dedup: HashMap<VideoKey, (VideoItem, u64)> = HashMap::new();
     let mut short_dedup: HashMap<VideoKey, (VideoItem, u64)> = HashMap::new();
+    let mut audio_raw: Vec<crate::audio::AudioTrack> = Vec::new();
     let mut playlist_dedup: HashMap<String, AuthorPlaylist> = HashMap::new();
 
     for event in &events {
@@ -371,6 +380,11 @@ fn build_catalog(
                 if let Some(mut item) = parse_video_event(event, hide_nsfw, &[]) {
                     item.author_name = Some(best_name.clone());
                     insert_deduped_video(&mut short_dedup, item, created_at);
+                }
+            }
+            crate::audio::KIND_MUSIC_TRACK | crate::audio::KIND_AUDIO_TRACK => {
+                if let Some(track) = crate::audio::parse_audio_event(event, &[]) {
+                    audio_raw.push(track);
                 }
             }
             KIND_PLAYLIST => {
@@ -394,6 +408,7 @@ fn build_catalog(
 
     let videos = sorted_videos_from_dedup(video_dedup);
     let shorts = sorted_videos_from_dedup(short_dedup);
+    let audio = crate::audio::dedupe_and_sort_tracks(audio_raw);
 
     let mut playlists: Vec<AuthorPlaylist> = playlist_dedup
         .into_values()
@@ -409,6 +424,7 @@ fn build_catalog(
         profile,
         videos,
         shorts,
+        audio,
         playlists,
         relays_used,
     }

@@ -105,6 +105,7 @@ impl NosTubeApp {
                 self.eof_advanced = false;
                 self.last_video_load = Instant::now();
                 self.selected_video = None;
+                self.audio.selected = None;
                 self._playlist_task = None;
                 self.active_queue = ActiveQueue::GlobalFeed;
 

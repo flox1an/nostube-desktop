@@ -73,7 +73,7 @@ pub(crate) fn short_pubkey(pubkey: &str) -> String {
 
 pub(crate) fn is_real_author_pubkey(pubkey: &str) -> bool {
     let trimmed = pubkey.trim();
-    !trimmed.is_empty() && trimmed != "direct-url"
+    !trimmed.is_empty() && trimmed != "direct-url" && trimmed != "local-file"
 }
 
 pub(crate) fn is_hex_event_id(id: &str) -> bool {

@@ -1,6 +1,6 @@
 [package]
 name = "nostube-desktop"
-version = "0.0.10"
+version = "0.0.11"
 edition = "2024"
 
 [[bin]]
@@ -38,6 +38,7 @@ pulldown-cmark = { version = "0.13.6", default-features = false }
 rust_cast = { version = "0.21", features = ["thread_safe"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
 mdns-sd = { version = "0.23", default-features = false }
+lofty = "0.26.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
@@ -67,6 +68,7 @@ windows = { version = "0.62", features = ["Foundation", "Media", "Storage_Stream
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Power", "Win32_UI_WindowsAndMessaging"] }
 
 [build-dependencies]
+embed-resource = "3"
 pkg-config = "0.3"
 
 [lints.rust]
@@ -92,3 +94,4 @@ png = { opt-level = 3 }
 fdeflate = { opt-level = 3 }
 miniz_oxide = { opt-level = 3 }
 sha2 = { opt-level = 3 }
+lofty = { opt-level = 3 }

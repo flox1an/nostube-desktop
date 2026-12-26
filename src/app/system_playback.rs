@@ -112,7 +112,9 @@ impl NosTubeApp {
         // mpv pauses at the end, so both belong together.
         let restarting = state.eof && self.last_video_load.elapsed() < STALE_END;
         Activity {
-            open: self.selected_video.is_some() || self.is_live_mode(),
+            open: self.selected_video.is_some()
+                || self.audio.selected.is_some()
+                || self.is_live_mode(),
             paused: state.paused && !restarting,
             ended: state.eof && !restarting,
             failed: is_playback_error(&state.status_text),
@@ -143,6 +145,13 @@ impl NosTubeApp {
                 self.profile_labels(&stream.host_pubkey, None).0,
                 plan.is_some_and(|plan| plan.show_progress_bar),
             )
+        } else if let Some(track) = self.audio.selected.as_ref() {
+            (
+                track.id.clone(),
+                single_line(&track.title),
+                single_line(&track.artist),
+                true,
+            )
         } else {
             let video = self.selected_video.as_ref()?;
             (
@@ -162,7 +171,11 @@ impl NosTubeApp {
             playing: activity.wants_to_play(),
             stalled: activity.buffering,
             speed: state.speed,
-            can_skip: !self.is_live_mode() && self.active_queue_videos().nth(1).is_some(),
+            can_skip: if self.audio.selected.is_some() {
+                self.audio.queue.len() > 1
+            } else {
+                !self.is_live_mode() && self.active_queue_videos().nth(1).is_some()
+            },
         })
     }
 
@@ -174,6 +187,9 @@ impl NosTubeApp {
             let url = url.filter(|_| stream.content_warning.is_none());
             let image = self.image(ImageKind::Poster, url, &stream.host_pubkey);
             Some((stream.address.clone(), image.loaded))
+        } else if let Some(track) = self.audio.selected.as_ref() {
+            let image = self.image(ImageKind::Poster, track.cover_url.as_deref(), &track.pubkey);
+            Some((track.id.clone(), image.loaded))
         } else {
             let video = self.selected_video.as_ref();
             video.map(|video| (video.id.clone(), self.video_thumbnail_image(video).loaded))
@@ -206,7 +222,7 @@ impl NosTubeApp {
 
     fn apply_media_command(&mut self, command: MediaCommand, cx: &mut Context<Self>) {
         let live = self.is_live_mode();
-        if self.selected_video.is_none() && !live {
+        if self.selected_video.is_none() && self.audio.selected.is_none() && !live {
             return;
         }
         let offset = match command {
@@ -232,7 +248,9 @@ impl NosTubeApp {
         if live {
             return;
         }
-        if matches!(self.main_view_mode, MainViewMode::Shorts) {
+        if self.audio.selected.is_some() {
+            self.step_audio_track(offset, cx);
+        } else if matches!(self.main_view_mode, MainViewMode::Shorts) {
             self.short_adjacent_video(offset, None, cx);
         } else {
             self.play_adjacent_video(offset, None, cx);

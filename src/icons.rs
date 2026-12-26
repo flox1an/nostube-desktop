@@ -33,6 +33,9 @@ impl AssetSource for EmbeddedAssets {
             "icons/skip-forward.svg" => Some(include_bytes!("../assets/icons/skip-forward.svg")),
             "icons/rotate-ccw.svg" => Some(include_bytes!("../assets/icons/rotate-ccw.svg")),
             "icons/rotate-cw.svg" => Some(include_bytes!("../assets/icons/rotate-cw.svg")),
+            "icons/shuffle.svg" => Some(include_bytes!("../assets/icons/shuffle.svg")),
+            "icons/repeat.svg" => Some(include_bytes!("../assets/icons/repeat.svg")),
+            "icons/repeat-1.svg" => Some(include_bytes!("../assets/icons/repeat-1.svg")),
             "icons/shield.svg" => Some(include_bytes!("../assets/icons/shield.svg")),
             "icons/volume-1.svg" => Some(include_bytes!("../assets/icons/volume-1.svg")),
             "icons/volume-2.svg" => Some(include_bytes!("../assets/icons/volume-2.svg")),
@@ -67,6 +70,9 @@ impl AssetSource for EmbeddedAssets {
             "icons/list-video.svg" => Some(include_bytes!("../assets/icons/list-video.svg")),
             "icons/settings.svg" => Some(include_bytes!("../assets/icons/settings.svg")),
             "icons/sparkles.svg" => Some(include_bytes!("../assets/icons/sparkles.svg")),
+            "icons/hard-drive.svg" => Some(include_bytes!("../assets/icons/hard-drive.svg")),
+            "icons/server.svg" => Some(include_bytes!("../assets/icons/server.svg")),
+            "icons/database.svg" => Some(include_bytes!("../assets/icons/database.svg")),
             _ => None,
         };
         Ok(bytes.map(Cow::Borrowed))
@@ -114,6 +120,9 @@ impl AssetSource for EmbeddedAssets {
                 "icons/sparkles.svg".into(),
                 "icons/list-video.svg".into(),
                 "icons/settings.svg".into(),
+                "icons/hard-drive.svg".into(),
+                "icons/server.svg".into(),
+                "icons/database.svg".into(),
                 "icons/ellipsis.svg".into(),
                 "icons/cast.svg".into(),
                 "icons/download.svg".into(),
@@ -140,6 +149,9 @@ pub enum Icon {
     SkipForward,
     RotateCcw,
     RotateCw,
+    Shuffle,
+    Repeat,
+    Repeat1,
     Shield,
     Volume1,
     Volume2,
@@ -174,6 +186,9 @@ pub enum Icon {
     Sparkles,
     Smile,
     Zap,
+    HardDrive,
+    Server,
+    Database,
 }
 
 impl Icon {
@@ -192,6 +207,9 @@ impl Icon {
             Self::SkipForward => "icons/skip-forward.svg",
             Self::RotateCcw => "icons/rotate-ccw.svg",
             Self::RotateCw => "icons/rotate-cw.svg",
+            Self::Shuffle => "icons/shuffle.svg",
+            Self::Repeat => "icons/repeat.svg",
+            Self::Repeat1 => "icons/repeat-1.svg",
             Self::Shield => "icons/shield.svg",
             Self::Volume1 => "icons/volume-1.svg",
             Self::Volume2 => "icons/volume-2.svg",
@@ -226,6 +244,9 @@ impl Icon {
             Self::Sparkles => "icons/sparkles.svg",
             Self::Smile => "icons/smile.svg",
             Self::Zap => "icons/zap.svg",
+            Self::HardDrive => "icons/hard-drive.svg",
+            Self::Server => "icons/server.svg",
+            Self::Database => "icons/database.svg",
         }
     }
 }

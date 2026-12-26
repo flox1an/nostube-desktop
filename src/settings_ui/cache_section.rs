@@ -1,3 +1,5 @@
+//! The Storage tab: media cache controls, compact local database summary, and video backup.
+
 use crate::accent;
 use gpui::prelude::*;
 use gpui::*;
@@ -6,9 +8,9 @@ use crate::i18n::{tf, tr};
 use crate::media_cache;
 use crate::settings::AppSettings;
 use crate::ui_controls::*;
-use crate::{BG_CARD, BG_CARD_HOVER, BORDER_SUBTLE};
 
-use super::SettingsWindow;
+use super::widgets::{remove_icon_button, stat_legend_row};
+use super::{SettingsTab, SettingsWindow};
 
 pub(super) fn render_cache(
     settings_win: &mut SettingsWindow,
@@ -225,104 +227,18 @@ pub(super) fn render_cache(
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .justify_between()
-                                .gap_3()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(
-                                            div()
-                                                .w(px(8.0))
-                                                .h(px(8.0))
-                                                .flex_shrink_0()
-                                                .rounded_full()
-                                                .bg(rgb(accent::fill())),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(rgb(TEXT_SECONDARY))
-                                                .child(tr(lang, "settings.cache.blossom_blobs")),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(rgb(TEXT_PRIMARY))
-                                        .child(blossom_summary),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .pl_4()
-                                .text_xs()
-                                .text_color(rgb(TEXT_MUTED))
-                                .child(blossom_path),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .justify_between()
-                                .gap_3()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(
-                                            div()
-                                                .w(px(8.0))
-                                                .h(px(8.0))
-                                                .flex_shrink_0()
-                                                .rounded_full()
-                                                .bg(rgb(SECONDARY_BAR)),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(rgb(TEXT_SECONDARY))
-                                                .child(tr(lang, "settings.cache.external_media")),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(rgb(TEXT_PRIMARY))
-                                        .child(external_summary),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .pl_4()
-                                .text_xs()
-                                .text_color(rgb(TEXT_MUTED))
-                                .child(external_path),
-                        ),
-                ),
+                .child(stat_legend_row(
+                    accent::fill(),
+                    tr(lang, "settings.cache.blossom_blobs"),
+                    blossom_summary,
+                    Some(blossom_path),
+                ))
+                .child(stat_legend_row(
+                    SECONDARY_BAR,
+                    tr(lang, "settings.cache.external_media"),
+                    external_summary,
+                    Some(external_path),
+                )),
         )
         .into_any_element();
 
@@ -355,181 +271,191 @@ pub(super) fn render_cache(
         ))
         .into_any_element();
 
-    let relay_stat_row = |label: &'static str, count: u64, dot_color: u32| {
+    let db_summary = if let Some(rs) = &settings_win.relay_stats {
+        let events = rs.total_events.to_string();
+        let bytes = media_cache::format_bytes(rs.db_bytes);
+        tf(lang, "settings.cache.relay_summary", &[&events, &bytes])
+    } else if settings_win.relay_stats_loading {
+        tr(lang, "settings.cache.relay_loading").to_string()
+    } else {
+        tr(lang, "settings.cache.relay_unavailable").to_string()
+    };
+
+    let db_row = setting_row(
+        tr(lang, "settings.cache.event_db_title"),
+        Some(db_summary),
+        action_button(
+            "cache-open-local-relay-btn",
+            tr(lang, "settings.cache.open_local_relay"),
+            ButtonVariant::Secondary,
+            cx.listener(|this, _, _, cx| {
+                this.show_tab(SettingsTab::LocalRelay, cx);
+            }),
+        ),
+    );
+
+    let can_export = settings_win
+        .main_app
+        .read(cx)
+        .session_state
+        .scope
+        .pubkey()
+        .is_some()
+        && crate::local_relay::store().is_some();
+
+    let (local_audio_count, local_audio_scanning, scan_progress) = {
+        let app = settings_win.main_app.read(cx);
+        (
+            app.audio.catalog.local_track_count(),
+            app.audio.local_scanning,
+            app.audio.scan_progress,
+        )
+    };
+    let music_status_desc = if local_audio_scanning {
+        crate::app::local_audio::format_scan_progress(lang, scan_progress)
+    } else if settings.music_folders.is_empty() {
+        tr(lang, "settings.cache.music_folders_desc").to_string()
+    } else {
+        tf(
+            lang,
+            "settings.cache.music_indexed",
+            &[&local_audio_count.to_string()],
+        )
+    };
+
+    let mut music_rows: Vec<AnyElement> = Vec::new();
+    let header_row = setting_row(
+        tr(lang, "settings.cache.music_folders_title"),
+        Some(music_status_desc),
         div()
             .flex()
             .flex_row()
             .items_center()
-            .justify_between()
-            .gap_3()
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .w(px(8.0))
-                            .h(px(8.0))
-                            .flex_shrink_0()
-                            .rounded_full()
-                            .bg(rgb(dot_color)),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(TEXT_SECONDARY))
-                            .child(tr(lang, label)),
-                    ),
+            .gap_2()
+            .when(
+                !settings.music_folders.is_empty() && !local_audio_scanning,
+                |el| {
+                    el.child(action_button(
+                        "music-folders-rescan-btn",
+                        tr(lang, "settings.cache.music_rescan"),
+                        ButtonVariant::Secondary,
+                        cx.listener(|this, _, _, cx| {
+                            this.main_app.update(cx, |app, cx| {
+                                app.scan_local_music_folders(true, cx);
+                            });
+                            cx.notify();
+                        }),
+                    ))
+                },
             )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(TEXT_PRIMARY))
-                    .child(count.to_string()),
-            )
-            .into_any_element()
-    };
-
-    let relay_body = if let Some(rs) = &settings_win.relay_stats {
-        let total_events_s = rs.total_events.to_string();
-        let db_bytes_s = media_cache::format_bytes(rs.db_bytes);
-        let summary = tf(
-            lang,
-            "settings.cache.relay_summary",
-            &[&total_events_s, &db_bytes_s],
-        );
+            .child(action_button(
+                "music-folders-add-btn",
+                tr(lang, "settings.cache.music_add_folder"),
+                ButtonVariant::Primary,
+                cx.listener(|this, _, _, cx| {
+                    this.main_app.update(cx, |app, cx| {
+                        app.pick_and_add_music_folders(cx);
+                    });
+                }),
+            )),
+    );
+    music_rows.push(if local_audio_scanning {
         div()
             .flex()
             .flex_col()
-            .gap_3()
-            .px_4()
-            .py_3()
+            .child(header_row)
             .child(
                 div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(TEXT_PRIMARY))
-                            .child(summary),
-                    )
-                    .child(
-                        div()
-                            .id("relay-stats-refresh-btn")
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_1()
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .bg(rgb(BG_CARD))
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                            .border_1()
-                            .border_color(rgb(BORDER_SUBTLE))
-                            .cursor_pointer()
-                            .text_xs()
-                            .text_color(rgb(TEXT_PRIMARY))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.refresh_relay_stats(cx);
-                                cx.notify();
-                            }))
-                            .child(crate::icons::icon(crate::icons::Icon::RefreshCw, 11.0))
-                            .child(tr(lang, "common.refresh")),
-                    ),
+                    .px_4()
+                    .pb_3()
+                    .child(crate::app::local_audio::scan_progress_bar(scan_progress)),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1p5()
-                    .child(relay_stat_row(
-                        "settings.cache.relay_videos",
-                        rs.video_events,
-                        accent::fill(),
-                    ))
-                    .child(relay_stat_row(
-                        "settings.cache.relay_shorts",
-                        rs.short_events,
-                        accent::text(),
-                    ))
-                    .child(relay_stat_row(
-                        "settings.cache.relay_live",
-                        rs.live_events,
-                        0xef4444,
-                    ))
-                    .child(relay_stat_row(
-                        "settings.cache.relay_profiles",
-                        rs.profile_events,
-                        SECONDARY_BAR,
-                    ))
-                    .child(relay_stat_row(
-                        "settings.cache.relay_comments",
-                        rs.comment_events,
-                        0x22c55e,
-                    ))
-                    .child(relay_stat_row(
-                        "settings.cache.relay_reactions",
-                        rs.reaction_events,
-                        0xf59e0b,
-                    ))
-                    .child(relay_stat_row(
-                        "settings.cache.relay_other",
-                        rs.other_events,
-                        TEXT_MUTED,
-                    )),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(TEXT_MUTED))
-                    .child(rs.path.clone()),
-            )
-            .into_any_element()
-    } else if settings_win.relay_stats_loading {
-        div()
-            .px_4()
-            .py_3()
-            .text_xs()
-            .text_color(rgb(TEXT_MUTED))
-            .child(tr(lang, "settings.cache.relay_loading"))
             .into_any_element()
     } else {
-        div()
-            .px_4()
-            .py_3()
-            .text_xs()
-            .text_color(rgb(TEXT_MUTED))
-            .child(tr(lang, "settings.cache.relay_unavailable"))
-            .into_any_element()
-    };
+        header_row
+    });
+
+    for (idx, folder) in settings.music_folders.iter().enumerate() {
+        let folder_path = folder.clone();
+        music_rows.push(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_3()
+                .px_4()
+                .py(px(10.0))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(rgb(TEXT_MUTED))
+                        .child(crate::icons::icon(crate::icons::Icon::HardDrive, 13.0)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(TEXT_PRIMARY))
+                        .child(folder_path),
+                )
+                .child(remove_icon_button(
+                    SharedString::from(format!("music-folder-remove-{idx}")),
+                    cx.listener(move |this, _, _, cx| {
+                        this.main_app.update(cx, |app, cx| {
+                            app.remove_music_folder(idx, cx);
+                        });
+                        cx.notify();
+                    }),
+                ))
+                .into_any_element(),
+        );
+    }
 
     div()
         .flex()
         .flex_col()
-        .gap_4()
+        .gap_5()
         .child(pane_header(
-            tr(lang, "settings.cache.media_cache"),
+            tr(lang, "settings.tab.cache"),
             Some(tr(lang, "settings.cache.subtitle")),
         ))
         .child(setting_section(
-            None::<&str>,
-            vec![thumbnails_row, videos_row],
+            Some(tr(lang, "settings.cache.section_media")),
+            vec![
+                thumbnails_row,
+                videos_row,
+                max_size_row,
+                usage_row,
+                clear_row,
+            ],
         ))
-        .child(setting_section(None::<&str>, vec![max_size_row]))
-        .child(setting_section(None::<&str>, vec![usage_row, clear_row]))
-        .child(pane_header(
-            tr(lang, "settings.cache.relay_heading"),
-            Some(tr(lang, "settings.cache.relay_subtitle")),
+        .child(setting_section(
+            Some(tr(lang, "settings.cache.section_music_library")),
+            music_rows,
         ))
-        .child(setting_section(None::<&str>, vec![relay_body]))
+        .child(setting_section(
+            Some(tr(lang, "settings.cache.section_database")),
+            vec![db_row],
+        ))
+        .when(can_export, |el| {
+            el.child(setting_section(
+                Some(tr(lang, "settings.cache.section_backup")),
+                vec![setting_row(
+                    tr(lang, "relay.archive"),
+                    Some(tr(lang, "relay.archive_desc")),
+                    action_button(
+                        "export-local-videos",
+                        tr(lang, "relay.export"),
+                        ButtonVariant::Secondary,
+                        cx.listener(|this, _, _, cx| {
+                            this.main_app.update(cx, |app, cx| app.export_videos(cx))
+                        }),
+                    ),
+                )],
+            ))
+        })
         .into_any_element()
 }

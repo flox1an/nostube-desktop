@@ -1,5 +1,5 @@
 //! All upstream activity is read-only. A changed plan cancels its predecessor.
-use super::{Store, subscription_filters, videos};
+use super::{Store, audio, subscription_filters, videos};
 use crate::{
     community::{comments::build_comment_filters, reactions::build_reaction_filters},
     video_ref::VideoRef,
@@ -12,10 +12,14 @@ use tokio::sync::watch;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Plan {
     pub relays: Vec<String>,
+    /// Relays queried by the Negentropy audio sync (`relays` plus audio discovery relays).
+    pub audio_relays: Vec<String>,
     pub owner: Option<String>,
     pub authors: Vec<String>,
     /// Only set while the video is on stage (comments are visible).
     pub video: Option<VideoRef>,
+    /// True while an audio view is open, so guests also get Negentropy audio sync.
+    pub audio_active: bool,
     /// No window of the app is active. Slows the repair schedule, never restarts.
     pub inactive: bool,
 }
@@ -25,12 +29,13 @@ const IDLE_GRACE: Duration = Duration::from_secs(120);
 
 impl Plan {
     fn idle(&self) -> bool {
-        self.owner.is_none() && self.video.is_none()
+        self.owner.is_none() && self.video.is_none() && !self.audio_active
     }
     /// Going idle does not restart; `worker` closes the client after `IDLE_GRACE`.
     fn restart_for(&self, next: &Self) -> bool {
         self.owner != next.owner
             || self.relays != next.relays
+            || self.audio_relays != next.audio_relays
             || self.authors != next.authors
             || (self.idle() && !next.idle())
     }
@@ -133,12 +138,14 @@ pub(super) async fn worker(db: Arc<Store>, mut rx: watch::Receiver<Plan>) {
     loop {
         let plan = rx.borrow_and_update().clone();
         let client = Client::builder().database(db.clone()).build();
+        let audio_client = Client::builder().database(db.clone()).build();
         let changes = rx.clone();
         let closed = tokio::select! {
             closed=replaced(&mut rx,&plan)=>closed,
-            _=run(&db,&client,&plan,changes)=>false,
+            _=run(&db,&client,&audio_client,&plan,changes)=>false,
         };
         client.shutdown().await;
+        audio_client.shutdown().await;
         if closed {
             break;
         }
@@ -161,19 +168,62 @@ pub(crate) fn interaction_filters(video: &VideoRef) -> Vec<Filter> {
         .collect()
 }
 
-async fn run(db: &Store, client: &Client, plan: &Plan, changes: watch::Receiver<Plan>) {
+async fn run(
+    db: &Store,
+    client: &Client,
+    audio_client: &Client,
+    plan: &Plan,
+    changes: watch::Receiver<Plan>,
+) {
     if plan.relays.is_empty() || plan.idle() {
         return std::future::pending().await;
     }
     for relay in &plan.relays {
         let _ = client.add_relay(relay).await;
     }
+    for relay in &plan.audio_relays {
+        let _ = audio_client.add_relay(relay).await;
+    }
     client.connect().await;
+    if !plan.audio_relays.is_empty() {
+        audio_client.connect().await;
+    }
     tokio::join!(
         follow_video(client, changes.clone()),
         background(db, client, plan, changes.clone()),
-        global_video_sync(client, changes),
+        global_video_sync(client, changes.clone()),
+        global_audio_sync(audio_client, !plan.audio_relays.is_empty(), changes),
     );
+}
+
+async fn global_audio_sync(client: &Client, enabled: bool, mut changes: watch::Receiver<Plan>) {
+    if !enabled {
+        return std::future::pending().await;
+    }
+    // Live subscription for newly published audio tracks and albums (31337, 34139, 36787).
+    let _ = client
+        .subscribe(audio().since(Timestamp::now()).limit(100))
+        .await;
+
+    let started = Timestamp::now().as_secs();
+    let mut last = None;
+    loop {
+        wait_due(&mut changes, |inactive, now| {
+            due_in(last, started, now, period(Job::Global, inactive))
+        })
+        .await;
+        let now = Timestamp::now().as_secs();
+        last = Some(now);
+        let window_start = Timestamp::from(now.saturating_sub(30 * 24 * 3600));
+        let opts = SyncOptions::default()
+            .direction(SyncDirection::Down)
+            .initial_timeout(Duration::from_secs(3))
+            .idle_timeout(Duration::from_secs(5));
+        let _ = tokio::time::timeout(Duration::from_secs(20), async {
+            client.sync(audio().since(window_start)).opts(opts).await
+        })
+        .await;
+    }
 }
 
 async fn global_video_sync(client: &Client, mut changes: watch::Receiver<Plan>) {

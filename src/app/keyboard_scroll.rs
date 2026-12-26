@@ -12,6 +12,9 @@ const PAGE_OVERLAP: f32 = 60.0;
 pub(crate) struct PageScrollHandles {
     pub(crate) subscriptions: ScrollHandle,
     pub(crate) live: ScrollHandle,
+    pub(crate) audio: ScrollHandle,
+    pub(crate) audio_artist: ScrollHandle,
+    pub(crate) audio_album: ScrollHandle,
     pub(crate) library: ScrollHandle,
     pub(crate) history: ScrollHandle,
     pub(crate) notifications: ScrollHandle,
@@ -37,9 +40,12 @@ impl NosTubeApp {
     pub(crate) fn page_scroll_handle(&self) -> Option<&ScrollHandle> {
         let pages = &self.page_scroll_handles;
         Some(match self.main_view_mode {
-            MainViewMode::Player | MainViewMode::Shorts => return None,
+            MainViewMode::Player | MainViewMode::Shorts | MainViewMode::AudioPlayer => return None,
             MainViewMode::BrowseGrid => &self.grid_scroll_handle,
             MainViewMode::ShortsGrid => &self.shorts_grid_scroll_handle,
+            MainViewMode::AudioGrid => &pages.audio,
+            MainViewMode::AudioArtist => &pages.audio_artist,
+            MainViewMode::AudioAlbum => &pages.audio_album,
             MainViewMode::AuthorFull(_) => &self.author_full_scroll_handle,
             MainViewMode::Subscriptions => &pages.subscriptions,
             MainViewMode::Live => &pages.live,

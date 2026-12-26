@@ -77,6 +77,7 @@ impl NosTubeApp {
                 AuthorTab::Videos => catalog.videos.len(),
                 AuthorTab::Playlists => catalog.playlists.len(),
                 AuthorTab::Shorts => catalog.shorts.len(),
+                AuthorTab::Audio => catalog.audio.len(),
                 AuthorTab::Clips => clips.len(),
             };
             let active_tab = if tab_count(active_tab) > 0 {
@@ -84,6 +85,7 @@ impl NosTubeApp {
             } else {
                 [
                     AuthorTab::Videos,
+                    AuthorTab::Audio,
                     AuthorTab::Shorts,
                     AuthorTab::Playlists,
                     AuthorTab::Clips,
@@ -95,6 +97,7 @@ impl NosTubeApp {
             let has_any_tab = tab_count(AuthorTab::Videos)
                 + tab_count(AuthorTab::Playlists)
                 + tab_count(AuthorTab::Shorts)
+                + tab_count(AuthorTab::Audio)
                 + clips.len()
                 > 0;
             let copy_hint = tr(lang, "profile.copy_npub").to_string();
@@ -166,6 +169,7 @@ impl NosTubeApp {
             let available = self.page_grid_width(window) - 8.0;
             let (video_width, video_cols) = grid_card_width(available, 250.0, 16.0, 6);
             let (short_width, short_cols) = grid_card_width(available, 170.0, 16.0, 8);
+            let (audio_width, _) = grid_card_width(available, 185.0, 16.0, 8);
 
             let grid = div().flex().flex_wrap().gap_4().p_6();
             let tab_content: AnyElement = match active_tab {
@@ -195,6 +199,33 @@ impl NosTubeApp {
                             Cards::of_queue(catalog.videos.iter(), ActiveQueue::AuthorVideos);
                         self.card_group("ch-vid", video_cols, nav_cards, cards, grid)
                             .into_any_element()
+                    }
+                }
+                AuthorTab::Audio => {
+                    let cards: Vec<AnyElement> = catalog
+                        .audio
+                        .iter()
+                        .enumerate()
+                        .map(|(idx, track)| {
+                            self.render_audio_card(
+                                "ch-audio",
+                                idx,
+                                track,
+                                &catalog.audio,
+                                audio_width,
+                                cx,
+                            )
+                        })
+                        .collect();
+                    if cards.is_empty() {
+                        div()
+                            .p_6()
+                            .text_sm()
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .child(tr(lang, "audio.empty"))
+                            .into_any_element()
+                    } else {
+                        grid.children(cards).into_any_element()
                     }
                 }
                 AuthorTab::Clips => {
@@ -544,6 +575,19 @@ impl NosTubeApp {
                                             ),
                                             AuthorTab::Shorts,
                                             active_tab == AuthorTab::Shorts,
+                                            cx,
+                                        ))
+                                    })
+                                    .when(tab_count(AuthorTab::Audio) > 0, |el| {
+                                        el.child(tab_btn(
+                                            "tab-audio",
+                                            tf(
+                                                lang,
+                                                "author.tab.audio",
+                                                &[&catalog.audio.len().to_string()],
+                                            ),
+                                            AuthorTab::Audio,
+                                            active_tab == AuthorTab::Audio,
                                             cx,
                                         ))
                                     })

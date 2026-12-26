@@ -480,6 +480,24 @@ impl NosTubeApp {
                             }
                         })),
                     )
+                    .child(
+                        make_tab(
+                            "nav-tab-audio",
+                            tr(lang, "nav.audio").to_string(),
+                            matches!(
+                                self.main_view_mode,
+                                MainViewMode::AudioGrid
+                                    | MainViewMode::AudioArtist
+                                    | MainViewMode::AudioAlbum
+                            ),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if !matches!(this.main_view_mode, MainViewMode::AudioGrid) {
+                                this.push_nav_snapshot();
+                                this.open_audio_view(cx);
+                            }
+                        })),
+                    )
                     // Likes and playlists belong to an account.
                     .when(signed_in, |el| {
                         el.child(

@@ -3,7 +3,7 @@ use gpui::prelude::*;
 use gpui::*;
 
 use crate::i18n::{tf, tr};
-use crate::settings::{AppSettings, NsfwFilter};
+use crate::settings::{AppSettings, ChatAppearance, ChatImages, NsfwFilter};
 use crate::ui_controls::*;
 use crate::{BG_CARD, BG_CARD_HOVER, BORDER_SUBTLE};
 
@@ -16,7 +16,7 @@ pub(super) fn render_content_filter(
 ) -> AnyElement {
     let lang = settings.language;
     let nsfw = settings.nsfw_filter;
-    let daily_grouping = settings.daily_grouping;
+    let chat = &settings.chat;
     let preset_pubkey = settings.preset_pubkey.clone();
     let preset_focused = this.input_active;
     let preset_value = this.preset_input.clone();
@@ -70,23 +70,6 @@ pub(super) fn render_content_filter(
         nsfw_control,
     );
 
-    let daily_row = setting_row(
-        tr(lang, "settings.filter.daily_title"),
-        Some(tr(lang, "settings.filter.daily_desc")),
-        toggle_switch(
-            "daily-grouping-toggle",
-            daily_grouping,
-            cx.listener(|this, _, _, cx| {
-                this.main_app.update(cx, |app, cx| {
-                    app.apply_settings_change(true, cx, |s, _, _| {
-                        s.daily_grouping = !s.daily_grouping;
-                    });
-                });
-                cx.notify();
-            }),
-        ),
-    );
-
     let trust_enabled = this.main_app.read(cx).community.trust_config.enabled;
     let trust_row = setting_row(
         tr(lang, "settings.filter.trust_title"),
@@ -101,6 +84,69 @@ pub(super) fn render_content_filter(
                 cx.notify();
             }),
         ),
+    );
+
+    let min_trust_control = segmented_control(
+        ChatAppearance::MIN_TRUST_PERCENTS
+            .into_iter()
+            .map(|percent| SegmentItem {
+                id: SharedString::from(format!("chat-min-trust-{percent}")).into(),
+                label: match percent {
+                    0 => tr(lang, "settings.appearance.off").into(),
+                    _ => format!("{percent} %").into(),
+                },
+                active: percent == chat.min_trust_percent,
+                on_click: Box::new(cx.listener(move |this, _, _, cx| {
+                    this.main_app.update(cx, |app, cx| {
+                        app.apply_settings_change(false, cx, |s, _, _| {
+                            s.chat.min_trust_percent = percent;
+                        });
+                    });
+                    cx.notify();
+                })),
+            })
+            .collect(),
+    );
+    let min_trust_row = setting_row(
+        tr(lang, "settings.appearance.chat_min_trust"),
+        Some(tr(lang, "settings.appearance.chat_min_trust_desc")),
+        min_trust_control,
+    );
+
+    let chat_images_control = segmented_control(
+        [
+            (
+                ChatImages::Trusted,
+                "trusted",
+                "settings.appearance.chat_images_trusted",
+            ),
+            (
+                ChatImages::All,
+                "all",
+                "settings.appearance.chat_images_all",
+            ),
+            (ChatImages::Off, "off", "settings.appearance.off"),
+        ]
+        .into_iter()
+        .map(|(value, id, label)| SegmentItem {
+            id: SharedString::from(format!("chat-images-{id}")).into(),
+            label: tr(lang, label).into(),
+            active: value == chat.images,
+            on_click: Box::new(cx.listener(move |this, _, _, cx| {
+                this.main_app.update(cx, |app, cx| {
+                    app.apply_settings_change(false, cx, |s, _, _| {
+                        s.chat.images = value;
+                    });
+                });
+                cx.notify();
+            })),
+        })
+        .collect(),
+    );
+    let chat_images_row = setting_row(
+        tr(lang, "settings.appearance.chat_images"),
+        Some(tr(lang, "settings.appearance.chat_images_desc")),
+        chat_images_control,
     );
 
     let selected_effective_pubkey =
@@ -361,14 +407,15 @@ pub(super) fn render_content_filter(
     div()
         .flex()
         .flex_col()
-        .gap_4()
+        .gap_5()
         .child(pane_header(
             tr(lang, "settings.tab.content_filter"),
             None::<&str>,
         ))
+        .child(setting_section(None::<&str>, vec![nsfw_row, trust_row]))
         .child(setting_section(
-            None::<&str>,
-            vec![nsfw_row, daily_row, trust_row],
+            Some(tr(lang, "settings.filter.section_chat")),
+            vec![min_trust_row, chat_images_row],
         ))
         .child(setting_section(
             Some(tr(lang, "settings.filter.preset_title")),

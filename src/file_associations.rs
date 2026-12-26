@@ -1,4 +1,4 @@
-//! Desktop file-type association management for local video playback (`.mp4`, `.mov`, `.mkv`).
+//! Desktop file-type association management for local video and audio playback.
 //!
 //! On macOS, Finder's "Open With" menu and LaunchServices require an app bundle with
 //! `CFBundleDocumentTypes`. When running as a standalone binary (e.g. `target/release/nostube`),
@@ -18,23 +18,57 @@ pub(crate) const BUNDLE_ID: &str = "be.nostu.native";
 /// Fallback default handler when restoring a format whose previous handler wasn't recorded.
 #[cfg(target_os = "macos")]
 const FALLBACK_DEFAULT_HANDLER: &str = "com.apple.QuickTimePlayerX";
+#[cfg(target_os = "macos")]
+const FALLBACK_AUDIO_HANDLER: &str = "com.apple.Music";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum VideoFormat {
+pub(crate) enum MediaFormat {
     Mp4,
     Mov,
     Mkv,
+    Mp3,
+    Flac,
+    M4a,
+    Ogg,
+    Wav,
+    Aiff,
 }
 
-impl VideoFormat {
-    pub(crate) const ALL: &'static [VideoFormat] = &[Self::Mp4, Self::Mov, Self::Mkv];
+impl MediaFormat {
+    pub(crate) const ALL: &'static [MediaFormat] = &[
+        Self::Mp4,
+        Self::Mov,
+        Self::Mkv,
+        Self::Mp3,
+        Self::Flac,
+        Self::M4a,
+        Self::Ogg,
+        Self::Wav,
+        Self::Aiff,
+    ];
 
     pub(crate) fn ext(self) -> &'static str {
+        self.extensions()[0]
+    }
+
+    /// Every extension the format goes by, the usual one first.
+    pub(crate) fn extensions(self) -> &'static [&'static str] {
         match self {
-            Self::Mp4 => "mp4",
-            Self::Mov => "mov",
-            Self::Mkv => "mkv",
+            Self::Mp4 => &["mp4"],
+            Self::Mov => &["mov"],
+            Self::Mkv => &["mkv"],
+            Self::Mp3 => &["mp3"],
+            Self::Flac => &["flac"],
+            Self::M4a => &["m4a"],
+            // macOS knows these three as one type.
+            Self::Ogg => &["ogg", "oga", "opus"],
+            Self::Wav => &["wav"],
+            Self::Aiff => &["aiff", "aif"],
         }
+    }
+
+    pub(crate) fn is_audio(self) -> bool {
+        self.mime_type().starts_with("audio/")
     }
 
     #[cfg(any(target_os = "macos", test))]
@@ -43,6 +77,12 @@ impl VideoFormat {
             Self::Mp4 => "public.mpeg-4",
             Self::Mov => "com.apple.quicktime-movie",
             Self::Mkv => "org.matroska.mkv",
+            Self::Mp3 => "public.mp3",
+            Self::Flac => "org.xiph.flac",
+            Self::M4a => "com.apple.m4a-audio",
+            Self::Ogg => "org.xiph.ogg-audio",
+            Self::Wav => "com.microsoft.waveform-audio",
+            Self::Aiff => "public.aiff-audio",
         }
     }
 
@@ -51,6 +91,12 @@ impl VideoFormat {
             Self::Mp4 => "MPEG-4 Video",
             Self::Mov => "QuickTime Movie",
             Self::Mkv => "Matroska Video",
+            Self::Mp3 => "MP3 Audio",
+            Self::Flac => "FLAC Audio",
+            Self::M4a => "MPEG-4 Audio",
+            Self::Ogg => "Ogg Audio",
+            Self::Wav => "WAV Audio",
+            Self::Aiff => "AIFF Audio",
         }
     }
 
@@ -59,6 +105,12 @@ impl VideoFormat {
             Self::Mp4 => "video/mp4",
             Self::Mov => "video/quicktime",
             Self::Mkv => "video/x-matroska",
+            Self::Mp3 => "audio/mpeg",
+            Self::Flac => "audio/flac",
+            Self::M4a => "audio/mp4",
+            Self::Ogg => "audio/ogg",
+            Self::Wav => "audio/wav",
+            Self::Aiff => "audio/aiff",
         }
     }
 
@@ -67,26 +119,29 @@ impl VideoFormat {
             Self::Mp4 => ".mp4",
             Self::Mov => ".mov",
             Self::Mkv => ".mkv",
+            Self::Mp3 => ".mp3",
+            Self::Flac => ".flac",
+            Self::M4a => ".m4a",
+            Self::Ogg => ".ogg",
+            Self::Wav => ".wav",
+            Self::Aiff => ".aiff",
         }
     }
 
     pub(crate) fn from_extension(ext: &str) -> Option<Self> {
-        if ext.eq_ignore_ascii_case("mp4") {
-            Some(Self::Mp4)
-        } else if ext.eq_ignore_ascii_case("mov") {
-            Some(Self::Mov)
-        } else if ext.eq_ignore_ascii_case("mkv") {
-            Some(Self::Mkv)
-        } else {
-            None
-        }
+        Self::ALL.iter().copied().find(|format| {
+            format
+                .extensions()
+                .iter()
+                .any(|known| ext.eq_ignore_ascii_case(known))
+        })
     }
 }
 
-/// Returns the MIME type for known local video extensions.
+/// Returns the MIME type for known local video and audio extensions.
 pub(crate) fn mime_type_for_path(path: &Path) -> Option<&'static str> {
     let ext = path.extension()?.to_str()?;
-    if let Some(fmt) = VideoFormat::from_extension(ext) {
+    if let Some(fmt) = MediaFormat::from_extension(ext) {
         return Some(fmt.mime_type());
     }
     match ext.to_ascii_lowercase().as_str() {
@@ -94,13 +149,18 @@ pub(crate) fn mime_type_for_path(path: &Path) -> Option<&'static str> {
         "webm" => Some("video/webm"),
         "avi" => Some("video/x-msvideo"),
         "ogv" => Some("video/ogg"),
+        "aac" => Some("audio/aac"),
         _ => None,
     }
 }
 
-/// Returns `true` if `path` has a supported video file extension.
-pub(crate) fn is_video_path(path: &Path) -> bool {
+/// Returns `true` if `path` has a supported video or audio file extension.
+pub(crate) fn is_playable_path(path: &Path) -> bool {
     mime_type_for_path(path).is_some()
+}
+
+pub(crate) fn is_audio_path(path: &Path) -> bool {
+    mime_type_for_path(path).is_some_and(|mime| mime.starts_with("audio/"))
 }
 
 /// Snapshot of current desktop registration and default-handler status.
@@ -109,16 +169,16 @@ pub(crate) struct AssociationStatus {
     pub(crate) registered: bool,
     pub(crate) bundle_path: Option<PathBuf>,
     pub(crate) managed_bundle: bool,
-    pub(crate) defaults: [bool; 3],
+    /// One entry per [`MediaFormat::ALL`].
+    pub(crate) defaults: [bool; MediaFormat::ALL.len()],
 }
 
 impl AssociationStatus {
-    pub(crate) fn is_default(&self, format: VideoFormat) -> bool {
-        match format {
-            VideoFormat::Mp4 => self.defaults[0],
-            VideoFormat::Mov => self.defaults[1],
-            VideoFormat::Mkv => self.defaults[2],
-        }
+    pub(crate) fn is_default(&self, format: MediaFormat) -> bool {
+        MediaFormat::ALL
+            .iter()
+            .position(|known| *known == format)
+            .is_some_and(|at| self.defaults[at])
     }
 }
 
@@ -126,7 +186,7 @@ impl AssociationStatus {
 #[cfg(any(target_os = "macos", test))]
 pub(crate) fn render_info_plist(version: &str) -> String {
     let mut doc_types = String::new();
-    for fmt in VideoFormat::ALL {
+    for fmt in MediaFormat::ALL {
         doc_types.push_str(&format!(
             "        <dict>\n\
              \x20           <key>CFBundleTypeName</key>\n\
@@ -137,7 +197,7 @@ pub(crate) fn render_info_plist(version: &str) -> String {
              \x20           <string>Alternate</string>\n\
              \x20           <key>CFBundleTypeExtensions</key>\n\
              \x20           <array>\n\
-             \x20               <string>{}</string>\n\
+             {}\
              \x20           </array>\n\
              \x20           <key>LSItemContentTypes</key>\n\
              \x20           <array>\n\
@@ -145,7 +205,10 @@ pub(crate) fn render_info_plist(version: &str) -> String {
              \x20           </array>\n\
              \x20       </dict>\n",
             fmt.type_name(),
-            fmt.ext(),
+            fmt.extensions()
+                .iter()
+                .map(|ext| format!("                <string>{ext}</string>\n"))
+                .collect::<String>(),
             fmt.uti()
         ));
     }
@@ -207,7 +270,7 @@ pub(crate) fn unregister_app() -> anyhow::Result<()> {
 }
 
 /// Returns the current default viewer bundle ID for `format` (macOS only).
-pub(crate) fn current_default_handler(format: VideoFormat) -> Option<String> {
+pub(crate) fn current_default_handler(format: MediaFormat) -> Option<String> {
     #[cfg(target_os = "macos")]
     return macos::current_default_handler(format);
     #[cfg(not(target_os = "macos"))]
@@ -218,7 +281,7 @@ pub(crate) fn current_default_handler(format: VideoFormat) -> Option<String> {
 }
 
 /// Sets `BUNDLE_ID` as the default viewer for `format`.
-pub(crate) fn set_as_default(format: VideoFormat) -> anyhow::Result<()> {
+pub(crate) fn set_as_default(format: MediaFormat) -> anyhow::Result<()> {
     #[cfg(target_os = "macos")]
     return macos::set_default_handler(format, BUNDLE_ID);
     #[cfg(not(target_os = "macos"))]
@@ -229,12 +292,16 @@ pub(crate) fn set_as_default(format: VideoFormat) -> anyhow::Result<()> {
 }
 
 /// Restores a previously saved default viewer bundle ID (or QuickTime Player as fallback).
-pub(crate) fn restore_default(format: VideoFormat, previous: Option<&str>) -> anyhow::Result<()> {
+pub(crate) fn restore_default(format: MediaFormat, previous: Option<&str>) -> anyhow::Result<()> {
     #[cfg(target_os = "macos")]
     {
         let target = previous
             .filter(|id| !id.is_empty() && !id.eq_ignore_ascii_case(BUNDLE_ID))
-            .unwrap_or(FALLBACK_DEFAULT_HANDLER);
+            .unwrap_or(if format.is_audio() {
+                FALLBACK_AUDIO_HANDLER
+            } else {
+                FALLBACK_DEFAULT_HANDLER
+            });
         macos::set_default_handler(format, target)
     }
     #[cfg(not(target_os = "macos"))]
@@ -317,7 +384,7 @@ mod macos {
         cstr.to_str().ok().map(str::to_string)
     }
 
-    pub(super) fn current_default_handler(format: VideoFormat) -> Option<String> {
+    pub(super) fn current_default_handler(format: MediaFormat) -> Option<String> {
         let uti = make_cf_string(format.uti())?;
         let handler = unsafe { LSCopyDefaultRoleHandlerForContentType(uti, K_LS_ROLES_VIEWER) };
         unsafe { CFRelease(uti) };
@@ -329,7 +396,7 @@ mod macos {
         result
     }
 
-    pub(super) fn set_default_handler(format: VideoFormat, bundle_id: &str) -> anyhow::Result<()> {
+    pub(super) fn set_default_handler(format: MediaFormat, bundle_id: &str) -> anyhow::Result<()> {
         let uti = make_cf_string(format.uti())
             .ok_or_else(|| anyhow::anyhow!("failed to allocate UTI string"))?;
         let id = make_cf_string(bundle_id).ok_or_else(|| {
@@ -379,14 +446,10 @@ mod macos {
     }
 
     pub(super) fn status() -> AssociationStatus {
-        let defaults = [
-            current_default_handler(VideoFormat::Mp4)
-                .is_some_and(|id| id.eq_ignore_ascii_case(BUNDLE_ID)),
-            current_default_handler(VideoFormat::Mov)
-                .is_some_and(|id| id.eq_ignore_ascii_case(BUNDLE_ID)),
-            current_default_handler(VideoFormat::Mkv)
-                .is_some_and(|id| id.eq_ignore_ascii_case(BUNDLE_ID)),
-        ];
+        let defaults = std::array::from_fn(|at| {
+            current_default_handler(MediaFormat::ALL[at])
+                .is_some_and(|id| id.eq_ignore_ascii_case(BUNDLE_ID))
+        });
 
         if let Some(bundle) = current_app_bundle() {
             return AssociationStatus {
@@ -492,18 +555,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn recognizes_video_extensions_case_insensitively() {
-        assert_eq!(VideoFormat::from_extension("mp4"), Some(VideoFormat::Mp4));
-        assert_eq!(VideoFormat::from_extension("MOV"), Some(VideoFormat::Mov));
-        assert_eq!(VideoFormat::from_extension("Mkv"), Some(VideoFormat::Mkv));
-        assert_eq!(VideoFormat::from_extension("txt"), None);
+    fn recognizes_extensions_case_insensitively() {
+        assert_eq!(MediaFormat::from_extension("mp4"), Some(MediaFormat::Mp4));
+        assert_eq!(MediaFormat::from_extension("MOV"), Some(MediaFormat::Mov));
+        assert_eq!(MediaFormat::from_extension("Mkv"), Some(MediaFormat::Mkv));
+        assert_eq!(MediaFormat::from_extension("txt"), None);
 
-        assert!(is_video_path(Path::new("/tmp/movie.mp4")));
-        assert!(is_video_path(Path::new("/tmp/clip.MOV")));
-        assert!(is_video_path(Path::new("/tmp/show.mkv")));
-        assert!(is_video_path(Path::new("/tmp/anim.webm")));
-        assert!(!is_video_path(Path::new("/tmp/notes.md")));
-        assert!(!is_video_path(Path::new("/tmp/noext")));
+        assert!(is_playable_path(Path::new("/tmp/movie.mp4")));
+        assert!(is_playable_path(Path::new("/tmp/clip.MOV")));
+        assert!(is_playable_path(Path::new("/tmp/show.mkv")));
+        assert!(is_playable_path(Path::new("/tmp/anim.webm")));
+        assert!(!is_playable_path(Path::new("/tmp/notes.md")));
+        assert!(!is_playable_path(Path::new("/tmp/noext")));
+        assert!(is_audio_path(Path::new("/tmp/a.FLAC")));
+        assert!(is_audio_path(Path::new("/tmp/a.opus")));
+        assert!(!is_audio_path(Path::new("/tmp/movie.mp4")));
     }
 
     #[test]
@@ -525,8 +591,10 @@ mod tests {
         let plist = render_info_plist("0.1.0");
         assert!(plist.contains(BUNDLE_ID));
         assert!(plist.contains("<string>Alternate</string>"));
-        for fmt in VideoFormat::ALL {
-            assert!(plist.contains(&format!("<string>{}</string>", fmt.ext())));
+        for fmt in MediaFormat::ALL {
+            for ext in fmt.extensions() {
+                assert!(plist.contains(&format!("<string>{ext}</string>")));
+            }
             assert!(plist.contains(&format!("<string>{}</string>", fmt.uti())));
         }
     }

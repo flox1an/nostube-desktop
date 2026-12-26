@@ -39,19 +39,24 @@ impl Render for SimpleTooltip {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum AuthorTab {
     Videos,
     Playlists,
     Shorts,
+    Audio,
     Clips,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum MainViewMode {
     Player,
     Shorts,
     ShortsGrid,
+    AudioGrid,
+    AudioArtist,
+    AudioAlbum,
+    AudioPlayer,
     BrowseGrid,
     AuthorFull(AuthorTab),
     Subscriptions,
@@ -66,6 +71,9 @@ pub(crate) struct NavSnapshot {
     pub(crate) main_view_mode: MainViewMode,
     pub(crate) browse_mode: BrowseMode,
     pub(crate) active_author_pubkey: Option<String>,
+    /// Audio artist page: artist key and the uploader of the link that opened it.
+    pub(crate) audio_artist: Option<(String, String)>,
+    pub(crate) audio_album: Option<String>,
     /// The search has its "Shorts" filter from the Shorts page.
     pub(crate) shorts_filter: bool,
 }

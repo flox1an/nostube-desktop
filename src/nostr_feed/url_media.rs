@@ -53,6 +53,8 @@ pub(crate) enum ImageKind {
     Avatar,
     Banner,
     Poster,
+    /// Square album / track cover art.
+    Cover,
     /// A picture linked in a chat message or comment. It may move.
     ChatInline,
 }
@@ -64,6 +66,7 @@ impl ImageKind {
             Self::Avatar => (128, 128),
             Self::Banner => (1200, 300),
             Self::Poster => (480, 270),
+            Self::Cover => (320, 320),
             Self::ChatInline => (320, 320),
         }
     }
@@ -72,7 +75,7 @@ impl ImageKind {
         match self {
             Self::Avatar => "profile-avatar-v1",
             Self::Banner => "embed-card-v1",
-            Self::Video | Self::Poster => "feed-preview-v1",
+            Self::Video | Self::Poster | Self::Cover => "feed-preview-v1",
             Self::ChatInline => "chat-inline-v1",
         }
     }
@@ -233,6 +236,11 @@ pub(super) fn image_candidates<'a>(
     };
     for image in images {
         let image = image.trim();
+        // The cover of a local audio file: nothing to proxy or look up elsewhere.
+        if crate::audio::local::cover_file(image).is_some() {
+            push(image.to_owned());
+            continue;
+        }
         let Some(url) = allowed_image_url(image, use_proxy) else {
             continue;
         };
@@ -349,6 +357,9 @@ async fn fetch_image_data(
     use_proxy: bool,
     refresh: bool,
 ) -> Result<Vec<u8>> {
+    if let Some(file) = crate::audio::local::cover_file(url) {
+        return std::fs::read(&file).context("local cover is gone");
+    }
     if !is_http_url(url) {
         bail!("image URL must be http or https: {url}");
     }

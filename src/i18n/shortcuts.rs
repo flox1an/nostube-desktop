@@ -27,6 +27,7 @@ catalogue! { shortcuts:
     "gallery" => ("Zwischen Übersicht und Player wechseln", "Switch between overview and player"),
     "fullscreen" => ("Vollbild", "Fullscreen"),
     "keep_on_top" => ("Immer im Vordergrund", "Keep on top"),
+    "mini_player" => ("Mini-Player", "Mini player"),
     "info" => ("Info-Leiste", "Info sidebar"),
     "mute" => ("Ton aus / an", "Mute / unmute"),
     "subtitles" => ("Untertitel", "Subtitles"),

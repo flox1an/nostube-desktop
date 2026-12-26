@@ -205,6 +205,18 @@ impl NosTubeApp {
 
     /// Loads and plays a video without changing the view.
     fn start_video(&mut self, video: VideoItem, queue: ActiveQueue, cx: &mut Context<Self>) {
+        self.start_video_with_options(video, queue, None, false, cx);
+    }
+
+    /// Loads a video at an explicit position (when provided) and optional initial pause state.
+    pub(super) fn start_video_with_options(
+        &mut self,
+        video: VideoItem,
+        queue: ActiveQueue,
+        explicit_start_secs: Option<f64>,
+        start_paused: bool,
+        cx: &mut Context<Self>,
+    ) {
         let queue = self.fixed_author_queue(queue);
         self.mini_player_hidden = false;
         self.save_current_history();
@@ -217,6 +229,7 @@ impl NosTubeApp {
         self._live_chat_task = None;
         self.right_sidebar_tab =
             tab_for_new_video(self.right_sidebar_tab, &self.active_queue, &queue);
+        self.audio.selected = None;
         self.description_expanded = false;
         self.info_more_menu_open = false;
         self.subtitle_menu_open = false;
@@ -231,7 +244,7 @@ impl NosTubeApp {
         let play_urls = self.playback_urls(&video);
 
         let lang = self.settings.language;
-        let resume_secs = self.history.resume_position(&video.id);
+        let resume_secs = explicit_start_secs.or_else(|| self.history.resume_position(&video.id));
         let start_secs = resume_secs.unwrap_or(0.0);
         let duration_hint = video.duration_secs as f64;
         self.load_video_community_data(&video, cx);
@@ -255,6 +268,7 @@ impl NosTubeApp {
                 1.0
             },
             muted: current_state.muted,
+            paused: start_paused,
             sub_visible: current_state.sub_visible,
             has_subtitles: has_subs,
             eof: false,
@@ -263,10 +277,14 @@ impl NosTubeApp {
             ..Default::default()
         };
 
-        self.player.load_urls(play_urls, subs, start_secs);
+        if start_paused {
+            self.player.load_urls_paused(play_urls, subs, start_secs);
+        } else {
+            self.player.load_urls(play_urls, subs, start_secs);
+        }
         self.ensure_blossom_mirrors_fetched(&video, cx);
         let video_id = video.id.clone();
-        if let Some(pos) = resume_secs {
+        if !start_paused && let Some(pos) = resume_secs {
             let time = format_time(pos);
             self.set_notice(tf(lang, "notice.resume_at", &[&time]), cx);
         }
@@ -518,7 +536,19 @@ impl NosTubeApp {
     }
 
     pub(crate) fn nav_snapshot(&self) -> NavSnapshot {
+        let view = self.main_view_mode;
         NavSnapshot {
+            audio_artist: self
+                .audio
+                .active_artist_key
+                .clone()
+                .filter(|_| view == MainViewMode::AudioArtist)
+                .map(|key| (key, self.audio.active_artist_uploader.clone())),
+            audio_album: self
+                .audio
+                .active_album_key
+                .clone()
+                .filter(|_| view == MainViewMode::AudioAlbum),
             main_view_mode: self.main_view_mode,
             browse_mode: self.browse_mode.clone(),
             active_author_pubkey: self.active_author_pubkey.clone(),
@@ -542,9 +572,18 @@ impl NosTubeApp {
             return;
         };
         self._playlist_task = None;
+        if let Some((key, uploader)) = snap.audio_artist.clone() {
+            self.audio.active_artist_key = Some(key);
+            self.audio.active_artist_uploader = uploader;
+        }
+        if let Some(key) = snap.audio_album.clone() {
+            self.audio.active_album_key = Some(key);
+        }
         self.main_view_mode = match snap.main_view_mode {
             // Something else may have started in the mini player meanwhile.
-            MainViewMode::Player | MainViewMode::Shorts => self.stage_for_current_video(),
+            MainViewMode::Player | MainViewMode::Shorts | MainViewMode::AudioPlayer => {
+                self.stage_for_current_video()
+            }
             view => view,
         };
         let other_list = self.browse_mode != snap.browse_mode;
@@ -614,7 +653,9 @@ impl NosTubeApp {
     }
 
     fn stage_for_current_video(&self) -> MainViewMode {
-        if self.selected_video.as_ref().is_some_and(is_short_video) {
+        if self.audio.selected.is_some() {
+            MainViewMode::AudioPlayer
+        } else if self.selected_video.as_ref().is_some_and(is_short_video) {
             MainViewMode::Shorts
         } else {
             MainViewMode::Player
@@ -660,7 +701,19 @@ fn needs_account(mode: MainViewMode) -> bool {
 }
 
 fn is_gallery(mode: MainViewMode) -> bool {
-    !matches!(mode, MainViewMode::Player | MainViewMode::Shorts)
+    !matches!(
+        mode,
+        MainViewMode::Player | MainViewMode::Shorts | MainViewMode::AudioPlayer
+    )
+}
+
+/// Whether a player fills the whole window, with a top bar over it that fades out when idle.
+pub(crate) fn is_cinema(mode: MainViewMode, has_video: bool, has_audio: bool) -> bool {
+    match mode {
+        MainViewMode::Player | MainViewMode::Shorts => has_video,
+        MainViewMode::AudioPlayer => has_audio,
+        _ => false,
+    }
 }
 
 /// Removes the player from the end of the history. Going back and forth between it and the
@@ -693,8 +746,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn audio_player_is_cinema_only_with_a_track() {
+        assert!(is_cinema(MainViewMode::AudioPlayer, false, true));
+        assert!(!is_cinema(MainViewMode::AudioPlayer, true, false));
+        assert!(!is_cinema(MainViewMode::AudioGrid, true, true));
+    }
+
+    #[test]
     fn player_is_dropped_from_the_end_of_the_history_only() {
         let snap = |main_view_mode| NavSnapshot {
+            audio_artist: None,
+            audio_album: None,
             main_view_mode,
             browse_mode: BrowseMode::Feed,
             active_author_pubkey: None,

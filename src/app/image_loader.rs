@@ -103,6 +103,15 @@ async fn cached_copy_is_old(urls: Vec<String>, max_age: Duration) -> bool {
 pub(crate) struct Images {
     cache: Rc<RefCell<Cache>>,
     blurred: RefCell<HashMap<String, (std::sync::Weak<RenderImage>, Arc<RenderImage>)>>,
+    palettes: RefCell<
+        HashMap<
+            String,
+            (
+                std::sync::Weak<RenderImage>,
+                crate::audio::palette::CoverPalette,
+            ),
+        >,
+    >,
     generation: watch::Sender<u64>,
 }
 
@@ -111,6 +120,7 @@ impl Default for Images {
         Self {
             cache: Rc::new(RefCell::new(Cache::new(IMAGE_BUDGET_BYTES))),
             blurred: RefCell::new(HashMap::new()),
+            palettes: RefCell::new(HashMap::new()),
             generation: watch::channel(0).0,
         }
     }
@@ -128,10 +138,11 @@ impl Images {
             self.generation.send_modify(|g| *g += 1);
             cache.cancel_requests();
             self.blurred.borrow_mut().clear();
+            self.palettes.borrow_mut().clear();
         }
     }
 
-    fn blurred_copy(&self, key: &str, original: &Arc<RenderImage>) -> Arc<RenderImage> {
+    pub(crate) fn blurred_copy(&self, key: &str, original: &Arc<RenderImage>) -> Arc<RenderImage> {
         let weak = Arc::downgrade(original);
         if let Some((cached_src, cached_blur)) = self.blurred.borrow().get(key)
             && cached_src.ptr_eq(&weak)
@@ -143,6 +154,27 @@ impl Images {
         map.retain(|_, (src, _)| src.strong_count() > 0);
         map.insert(key.to_owned(), (weak, blurred.clone()));
         blurred
+    }
+
+    pub(crate) fn cover_palette(
+        &self,
+        key: &str,
+        original: &Arc<RenderImage>,
+    ) -> crate::audio::palette::CoverPalette {
+        let weak = Arc::downgrade(original);
+        if let Some((cached_src, cached_palette)) = self.palettes.borrow().get(key)
+            && cached_src.ptr_eq(&weak)
+        {
+            return *cached_palette;
+        }
+        let palette = original
+            .as_bytes(0)
+            .map(crate::audio::palette::extract_palette_from_bgra)
+            .unwrap_or_default();
+        let mut map = self.palettes.borrow_mut();
+        map.retain(|_, (src, _)| src.strong_count() > 0);
+        map.insert(key.to_owned(), (weak, palette));
+        palette
     }
 
     fn slot(&self, key: ImageKey, source: impl FnOnce() -> ImageRequest) -> ImageSlot {

@@ -6,10 +6,10 @@ use crate::*;
 use gpui::AvailableSpace::Definite;
 use std::ops::Range;
 
-struct RowOffsets(Vec<f32>);
+pub(crate) struct RowOffsets(Vec<f32>);
 
 impl RowOffsets {
-    fn new(heights: impl Iterator<Item = f32>) -> Self {
+    pub(crate) fn new(heights: impl Iterator<Item = f32>) -> Self {
         let mut offsets = Vec::with_capacity(heights.size_hint().0 + 1);
         offsets.push(0.);
         for height in heights {
@@ -29,7 +29,7 @@ impl RowOffsets {
     }
 }
 
-fn virtual_rows(
+pub(crate) fn virtual_rows(
     offsets: RowOffsets,
     cx: &Context<NosTubeApp>,
     render: impl Fn(&NosTubeApp, usize, &mut Context<NosTubeApp>) -> AnyElement + 'static,

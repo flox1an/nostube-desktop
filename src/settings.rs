@@ -155,6 +155,10 @@ pub struct AppSettings {
     /// Previous default handler bundle IDs per file extension (e.g. "mp4" -> "com.apple.QuickTimePlayerX"),
     /// so disabling NosTube as default restores the user's prior choice.
     pub previous_file_handlers: std::collections::BTreeMap<String, String>,
+    /// Local folders scanned incrementally into the SQLite audio catalog.
+    pub music_folders: Vec<String>,
+    /// Restore the last active view, media item, and playback position when launching.
+    pub resume_last_session: bool,
     /// Ask GitHub once a day for a newer release.
     pub check_updates: bool,
     /// Tell the user when a subscribed channel goes live, or publishes a video.
@@ -193,6 +197,8 @@ impl Default for AppSettings {
             cache_videos: true,
             max_cache_size_mb: DEFAULT_MAX_CACHE_SIZE_MB,
             previous_file_handlers: std::collections::BTreeMap::new(),
+            music_folders: Vec::new(),
+            resume_last_session: true,
             check_updates: true,
             alert_live: true,
             alert_videos: false,
@@ -628,6 +634,8 @@ mod tests {
                 "mp4".to_string(),
                 "com.apple.QuickTimePlayerX".to_string(),
             )]),
+            music_folders: vec!["/Users/test/Music".to_string()],
+            resume_last_session: false,
             check_updates: false,
             alert_live: false,
             alert_videos: true,
@@ -648,6 +656,8 @@ mod tests {
         assert_eq!(decoded.check_updates, original.check_updates);
         assert_eq!(decoded.alert_live, original.alert_live);
         assert_eq!(decoded.alert_videos, original.alert_videos);
+        assert_eq!(decoded.music_folders, original.music_folders);
+        assert_eq!(decoded.resume_last_session, original.resume_last_session);
         assert_eq!(decoded.accent_color, original.accent_color);
         assert_eq!(
             decoded.lock_player_size_to_video,

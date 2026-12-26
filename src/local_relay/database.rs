@@ -18,6 +18,7 @@ pub struct RelayStats {
     pub video_events: u64,
     pub short_events: u64,
     pub live_events: u64,
+    pub audio_events: u64,
     pub profile_events: u64,
     pub comment_events: u64,
     pub reaction_events: u64,
@@ -32,6 +33,7 @@ pub fn classify_kind_stats(counts: &[(u16, u64)]) -> RelayStats {
             21 | 34235 => stats.video_events = stats.video_events.saturating_add(count),
             22 | 34236 => stats.short_events = stats.short_events.saturating_add(count),
             30311 => stats.live_events = stats.live_events.saturating_add(count),
+            31337 | 34139 | 36787 => stats.audio_events = stats.audio_events.saturating_add(count),
             0 => stats.profile_events = stats.profile_events.saturating_add(count),
             1 | 1111 | 1311 => stats.comment_events = stats.comment_events.saturating_add(count),
             7 => stats.reaction_events = stats.reaction_events.saturating_add(count),
@@ -61,7 +63,23 @@ pub struct Store {
 pub fn allowed(e: &Event) -> bool {
     matches!(
         e.kind.as_u16(),
-        0 | 1 | 3 | 5 | 7 | 21 | 22 | 1111 | 1311 | 10002 | 10020 | 30005 | 30311 | 34235 | 34236
+        0 | 1
+            | 3
+            | 5
+            | 7
+            | 21
+            | 22
+            | 1111
+            | 1311
+            | 10002
+            | 10020
+            | 30005
+            | 30311
+            | 31337
+            | 34139
+            | 34235
+            | 34236
+            | 36787
     ) && !e.is_protected()
         && e.created_at.as_secs() <= i64::MAX as u64
 }
@@ -484,6 +502,9 @@ mod stats_tests {
             (22, 4),
             (34236, 6),
             (30311, 2),
+            (31337, 4),
+            (34139, 3),
+            (36787, 9),
             (0, 15),
             (1, 5),
             (1111, 8),
@@ -497,10 +518,11 @@ mod stats_tests {
         assert_eq!(s.video_events, 13);
         assert_eq!(s.short_events, 10);
         assert_eq!(s.live_events, 2);
+        assert_eq!(s.audio_events, 16);
         assert_eq!(s.profile_events, 15);
         assert_eq!(s.comment_events, 25);
         assert_eq!(s.reaction_events, 20);
         assert_eq!(s.other_events, 7);
-        assert_eq!(s.total_events, 92);
+        assert_eq!(s.total_events, 108);
     }
 }

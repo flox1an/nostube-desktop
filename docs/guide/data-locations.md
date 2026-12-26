@@ -12,14 +12,16 @@ The app creates the folders on first start. **Settings → Playback** shows the 
 
 | File or folder         | Contents                                                                                                       |
 | ---------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `settings.json`        | Your settings: relays, Blossom servers, language, filters, cache size, playback                                |
+| `settings.json`        | Your settings: relays, Blossom servers, language, filters, storage, music folders, playback                    |
+| `session.json`         | Optional playback and navigation resume state (last view, track/video, queue, and paused position)             |
 | `history.json`         | Watch history and the resume positions for Continue Watching                                                    |
 | `community_state.json` | Mutes you set without being signed in, trust filter settings, which notifications you have read                 |
-| `events.sqlite3`       | The local Nostr relay: the video, profile, comment and list events the app has seen, with the full-text search index. SQLite also keeps `events.sqlite3-wal` and `events.sqlite3-shm` next to it while the app runs |
+| `events.sqlite3`       | The local Nostr relay: the video, audio, profile, comment and list events the app has seen, with the full-text search index. SQLite also keeps `events.sqlite3-wal` and `events.sqlite3-shm` next to it while the app runs |
+| `audio_catalog.sqlite` | Local SQLite FTS5 music catalog index for Nostr audio events and scanned local music folders                    |
 | `blossom/`             | Cached videos and thumbnails from Blossom servers, stored under their SHA-256 hash                               |
 | `external/`            | Cached videos and thumbnails from all other hosts                                                                |
 
-The first four live in the data folder, `blossom/` and `external/` in the cache folder.
+The first six live in the data folder, `blossom/` and `external/` in the cache folder.
 
 ## macOS
 
@@ -70,7 +72,7 @@ To remove the login:
 
 ## Cache size
 
-Settings → Cache sets the maximum size of the cache, 2 GB by default. When the cache grows past the limit, the files used least recently are deleted first. You can turn caching off separately for videos and for thumbnails, and empty the cache there.
+Settings → Storage sets the maximum size of the cache, 2 GB by default. When the cache grows past the limit, the files used least recently are deleted first. You can turn caching off separately for videos and for thumbnails, and empty the cache there.
 
 Videos larger than **500 MiB** are not written to the disk cache: the loopback proxy redirects `libmpv` directly to the upstream URL (`302 Found`) so long videos can seek freely without evicting smaller cached files.
 

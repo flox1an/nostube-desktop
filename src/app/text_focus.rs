@@ -9,6 +9,7 @@ enum FocusedInput {
     ZapDialog,
     Library,
     Community,
+    AudioFilter,
     Search,
 }
 
@@ -25,6 +26,8 @@ impl NosTubeApp {
             None
         } else if self.community_input_ready() {
             Some(FocusedInput::Community)
+        } else if self.audio.filter_focused {
+            Some(FocusedInput::AudioFilter)
         } else {
             self.search_focused.then_some(FocusedInput::Search)
         }
@@ -50,6 +53,10 @@ impl TextInputHost for NosTubeApp {
                 Some(edit(buffer, options))
             }
             FocusedInput::Community => self.with_community_editor(|buffer| edit(buffer, MULTILINE)),
+            FocusedInput::AudioFilter => Some(edit(
+                &mut self.audio.filter,
+                app::audio_view::AUDIO_FILTER_OPTIONS,
+            )),
             FocusedInput::Search => Some(edit(&mut self.search_input, SEARCH_INPUT_OPTIONS)),
         }
     }
@@ -57,6 +64,9 @@ impl TextInputHost for NosTubeApp {
     fn text_input_changed(&mut self, cx: &mut Context<Self>) {
         if let Some(dialog) = &mut self.zaps.dialog {
             dialog.error = None;
+        }
+        if self.audio.filter_focused {
+            self.refresh_audio_search(cx);
         }
         cx.notify();
     }

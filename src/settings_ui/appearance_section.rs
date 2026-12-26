@@ -1,13 +1,15 @@
+//! The Appearance tab: accent color, feed/window layout, and live chat visuals.
+
 use gpui::prelude::*;
 use gpui::*;
 
 use crate::i18n::tr;
-use crate::settings::{AppSettings, ChatAppearance, ChatImages};
+use crate::settings::{AppSettings, ChatAppearance};
 use crate::ui_controls::*;
 
 use super::SettingsWindow;
 
-/// Click handler that changes the chat settings.
+/// Click handler that changes the chat appearance settings.
 fn change_chat(
     cx: &mut Context<SettingsWindow>,
     change: impl Fn(&mut ChatAppearance) + Copy + 'static,
@@ -20,28 +22,6 @@ fn change_chat(
     })
 }
 
-/// One segment per value of a numeric chat setting.
-fn choices(
-    id: &'static str,
-    values: [u8; 4],
-    current: u8,
-    label: impl Fn(u8) -> SharedString,
-    set: fn(&mut ChatAppearance, u8),
-    cx: &mut Context<SettingsWindow>,
-) -> AnyElement {
-    segmented_control(
-        values
-            .into_iter()
-            .map(|value| SegmentItem {
-                id: SharedString::from(format!("{id}-{value}")).into(),
-                label: label(value),
-                active: value == current,
-                on_click: Box::new(change_chat(cx, move |chat| set(chat, value))),
-            })
-            .collect(),
-    )
-}
-
 pub(super) fn render_appearance(
     this: &SettingsWindow,
     settings: &AppSettings,
@@ -49,6 +29,23 @@ pub(super) fn render_appearance(
 ) -> AnyElement {
     let lang = settings.language;
     let chat = &settings.chat;
+
+    let daily_row = setting_row(
+        tr(lang, "settings.filter.daily_title"),
+        Some(tr(lang, "settings.filter.daily_desc")),
+        toggle_switch(
+            "daily-grouping-toggle",
+            settings.daily_grouping,
+            cx.listener(|this, _, _, cx| {
+                this.main_app.update(cx, |app, cx| {
+                    app.apply_settings_change(true, cx, |s, _, _| {
+                        s.daily_grouping = !s.daily_grouping;
+                    });
+                });
+                cx.notify();
+            }),
+        ),
+    );
 
     let lock_window_row = setting_row(
         tr(lang, "settings.appearance.lock_window_title"),
@@ -67,17 +64,22 @@ pub(super) fn render_appearance(
         ),
     );
 
+    let font_size_control = segmented_control(
+        ChatAppearance::FONT_SIZES
+            .into_iter()
+            .map(|size| SegmentItem {
+                id: SharedString::from(format!("chat-font-size-{size}")).into(),
+                label: format!("{size} px").into(),
+                active: size == chat.font_size,
+                on_click: Box::new(change_chat(cx, move |chat| chat.font_size = size)),
+            })
+            .collect(),
+    );
+
     let mut chat_rows = vec![setting_row(
         tr(lang, "settings.appearance.chat_font_size"),
         None::<&str>,
-        choices(
-            "chat-font-size",
-            ChatAppearance::FONT_SIZES,
-            chat.font_size,
-            |size| format!("{size} px").into(),
-            |chat, size| chat.font_size = size,
-            cx,
-        ),
+        font_size_control,
     )];
     let mut toggle = |id, title, description: Option<&str>, on, change: fn(&mut ChatAppearance)| {
         chat_rows.push(setting_row(
@@ -114,52 +116,8 @@ pub(super) fn render_appearance(
         chat.trust_badges,
         |chat| chat.trust_badges = !chat.trust_badges,
     );
-    chat_rows.push(setting_row(
-        tr(lang, "settings.appearance.chat_min_trust"),
-        Some(tr(lang, "settings.appearance.chat_min_trust_desc")),
-        choices(
-            "chat-min-trust",
-            ChatAppearance::MIN_TRUST_PERCENTS,
-            chat.min_trust_percent,
-            |percent| match percent {
-                0 => tr(lang, "settings.appearance.off").into(),
-                _ => format!("{percent} %").into(),
-            },
-            |chat, percent| chat.min_trust_percent = percent,
-            cx,
-        ),
-    ));
 
-    let images = [
-        (
-            ChatImages::Trusted,
-            "trusted",
-            "settings.appearance.chat_images_trusted",
-        ),
-        (
-            ChatImages::All,
-            "all",
-            "settings.appearance.chat_images_all",
-        ),
-        (ChatImages::Off, "off", "settings.appearance.off"),
-    ];
-    chat_rows.push(setting_row(
-        tr(lang, "settings.appearance.chat_images"),
-        Some(tr(lang, "settings.appearance.chat_images_desc")),
-        segmented_control(
-            images
-                .into_iter()
-                .map(|(value, id, label)| SegmentItem {
-                    id: SharedString::from(format!("chat-images-{id}")).into(),
-                    label: tr(lang, label).into(),
-                    active: value == chat.images,
-                    on_click: Box::new(change_chat(cx, move |chat| chat.images = value)),
-                })
-                .collect(),
-        ),
-    ));
-
-    let mut general_rows = vec![this.render_accent_row(settings, cx)];
+    let mut general_rows = vec![this.render_accent_row(settings, cx), daily_row];
     // macOS only for now (see `window_fit`).
     if crate::window_fit::SUPPORTED {
         general_rows.push(lock_window_row);
@@ -168,7 +126,7 @@ pub(super) fn render_appearance(
     div()
         .flex()
         .flex_col()
-        .gap_4()
+        .gap_5()
         .child(pane_header(
             tr(lang, "settings.tab.appearance"),
             None::<&str>,

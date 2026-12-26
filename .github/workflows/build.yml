@@ -55,10 +55,10 @@ jobs:
             "$PKG_DIR/DEBIAN" \
             "$PKG_DIR/usr/bin" \
             "$PKG_DIR/usr/share/applications" \
-            "$PKG_DIR/usr/share/icons/hicolor/512x512/apps"
+            "$PKG_DIR/usr/share/icons/hicolor/scalable/apps"
 
           install -m 755 target/release/nostube "$PKG_DIR/usr/bin/nostube"
-          install -m 644 assets/icon.png "$PKG_DIR/usr/share/icons/hicolor/512x512/apps/nostube.png"
+          install -m 644 assets/nostube.svg "$PKG_DIR/usr/share/icons/hicolor/scalable/apps/nostube.svg"
 
           cat > "$PKG_DIR/usr/share/applications/be.nostu.native.desktop" <<'EOF'
           [Desktop Entry]
@@ -69,7 +69,7 @@ jobs:
           Icon=nostube
           Terminal=false
           Categories=AudioVideo;Video;Player;
-          MimeType=video/mp4;video/quicktime;video/x-matroska;
+          MimeType=video/mp4;video/quicktime;video/x-matroska;audio/mpeg;audio/flac;audio/mp4;audio/ogg;audio/wav;audio/aiff;
           EOF
 
           cat > "$PKG_DIR/DEBIAN/control" <<EOF
