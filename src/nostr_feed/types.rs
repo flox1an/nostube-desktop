@@ -292,6 +292,7 @@ pub struct AuthorCatalog {
     pub profile: AuthorProfile,
     pub videos: Vec<VideoItem>,
     pub shorts: Vec<VideoItem>,
+    pub audio: Vec<crate::audio::AudioTrack>,
     pub playlists: Vec<AuthorPlaylist>,
     pub relays_used: Vec<String>,
 }

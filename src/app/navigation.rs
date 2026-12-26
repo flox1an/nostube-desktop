@@ -217,6 +217,7 @@ impl NosTubeApp {
         self._live_chat_task = None;
         self.right_sidebar_tab =
             tab_for_new_video(self.right_sidebar_tab, &self.active_queue, &queue);
+        self.audio.selected = None;
         self.description_expanded = false;
         self.info_more_menu_open = false;
         self.subtitle_menu_open = false;
@@ -614,7 +615,9 @@ impl NosTubeApp {
     }
 
     fn stage_for_current_video(&self) -> MainViewMode {
-        if self.selected_video.as_ref().is_some_and(is_short_video) {
+        if self.audio.selected.is_some() {
+            MainViewMode::AudioPlayer
+        } else if self.selected_video.as_ref().is_some_and(is_short_video) {
             MainViewMode::Shorts
         } else {
             MainViewMode::Player
@@ -660,7 +663,10 @@ fn needs_account(mode: MainViewMode) -> bool {
 }
 
 fn is_gallery(mode: MainViewMode) -> bool {
-    !matches!(mode, MainViewMode::Player | MainViewMode::Shorts)
+    !matches!(
+        mode,
+        MainViewMode::Player | MainViewMode::Shorts | MainViewMode::AudioPlayer
+    )
 }
 
 /// Removes the player from the end of the history. Going back and forth between it and the

@@ -13,6 +13,7 @@ mod airplay;
 mod animated_image;
 mod app;
 mod app_menu;
+mod audio;
 mod audio_latency;
 mod blossom;
 mod blossom_discovery;
@@ -325,6 +326,7 @@ pub(crate) struct NosTubeApp {
     library: app::library_lists::LibraryState,
     alerts: app::channel_alerts::AlertState,
     cast: app::cast_dialog::CastState,
+    audio: app::audio_view::AudioUiState,
     share_dialog: Option<app::share_dialog::ShareDialogState>,
     nip05_cache: nip05::Nip05Cache,
     blossom_failover: blossom_discovery::BlossomFailoverState,
@@ -524,6 +526,7 @@ impl NosTubeApp {
             library: Default::default(),
             alerts: app::channel_alerts::AlertState::load(),
             cast: Default::default(),
+            audio: Default::default(),
             share_dialog: None,
             nip05_cache: nip05::Nip05Cache::load(),
             blossom_failover: blossom_discovery::BlossomFailoverState::default(),

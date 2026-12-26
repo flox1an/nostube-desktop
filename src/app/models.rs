@@ -44,6 +44,7 @@ pub(crate) enum AuthorTab {
     Videos,
     Playlists,
     Shorts,
+    Audio,
     Clips,
 }
 
@@ -52,6 +53,8 @@ pub(crate) enum MainViewMode {
     Player,
     Shorts,
     ShortsGrid,
+    AudioGrid,
+    AudioPlayer,
     BrowseGrid,
     AuthorFull(AuthorTab),
     Subscriptions,

@@ -869,6 +869,12 @@ catalogue! { main:
     "share.start_at" => ("Ab {} starten", "Start at {}"),
     "nip05.verified" => ("NIP-05 bestätigt", "NIP-05 verified"),
     "nip05.mismatch" => ("NIP-05 stimmt nicht mit diesem Schlüssel überein", "NIP-05 does not match this key"),
+    "nav.audio" => ("Audio", "Audio"),
+    "author.tab.audio" => ("Audio ({})", "Audio ({})"),
+    "audio.title" => ("Audio", "Audio"),
+    "audio.subtitle" => ("Musik & Tracks von Nostr-Relays (kind 36787 & 31337)", "Music & tracks from Nostr relays (kind 36787 & 31337)"),
+    "audio.empty" => ("Keine Audio-Tracks gefunden.", "No audio tracks found."),
+    "audio.preview" => ("Vorschau", "Preview"),
     "settings.playback.system_status" => ("SYSTEM & STATUS", "SYSTEM & STATUS"),
     "settings.playback.hardware_decoding" => (
         "Hardware-Dekodierung",

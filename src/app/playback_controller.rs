@@ -129,7 +129,12 @@ impl NosTubeApp {
                                             .selected_video
                                             .as_ref()
                                             .is_some_and(is_short_video)));
-                            if loops {
+                            if this.audio.selected.is_some() {
+                                this.eof_advanced = true;
+                                if this.step_audio_track(1, cx) {
+                                    changed = true;
+                                }
+                            } else if loops {
                                 this.player.seek_absolute(0.0);
                                 if this.playback.paused {
                                     this.player.toggle_pause();
@@ -708,7 +713,10 @@ impl NosTubeApp {
                 self.begin_search_focus(window, cx);
             }
             "space" | "k" => {
-                if self.selected_video.is_some() || self.is_live_mode() {
+                if self.selected_video.is_some()
+                    || self.audio.selected.is_some()
+                    || self.is_live_mode()
+                {
                     self.toggle_playback(cx);
                 }
             }
@@ -721,10 +729,18 @@ impl NosTubeApp {
                 self.note_user_activity();
             }
             "n" => {
-                self.play_adjacent_video(1, Some(window), cx);
+                if self.audio.selected.is_some() {
+                    self.step_audio_track(1, cx);
+                } else {
+                    self.play_adjacent_video(1, Some(window), cx);
+                }
             }
             "p" => {
-                self.play_adjacent_video(-1, Some(window), cx);
+                if self.audio.selected.is_some() {
+                    self.step_audio_track(-1, cx);
+                } else {
+                    self.play_adjacent_video(-1, Some(window), cx);
+                }
             }
             "f" => {
                 window.toggle_fullscreen();

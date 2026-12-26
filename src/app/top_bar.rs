@@ -36,6 +36,62 @@ impl NosTubeApp {
                 .truncate()
                 .child(title)
                 .into_any_element()
+        } else if let Some(track) = &self.audio.selected {
+            let title = truncate_chars(&single_line(&track.title), 54);
+            let artist = truncate_chars(&single_line(&track.artist), 32);
+            let pubkey = track.pubkey.clone();
+            let clickable_author = is_real_author_pubkey(&pubkey);
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .min_w_0()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(TEXT_PRIMARY))
+                        .truncate()
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .px_1()
+                        .text_xs()
+                        .text_color(rgb(TEXT_MUTED))
+                        .child("·"),
+                )
+                .child(if clickable_author {
+                    div()
+                        .id("top-bar-audio-author-btn")
+                        .min_w_0()
+                        .max_w(px(190.))
+                        .cursor_pointer()
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(TEXT_SECONDARY))
+                        .hover(|s| s.text_color(rgb(accent::text())))
+                        .whitespace_nowrap()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                            cx.stop_propagation();
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.open_author(pubkey.clone(), vec![], cx);
+                        }))
+                        .child(artist)
+                        .into_any_element()
+                } else {
+                    div()
+                        .flex_shrink_0()
+                        .text_xs()
+                        .text_color(rgb(TEXT_SECONDARY))
+                        .whitespace_nowrap()
+                        .child(artist)
+                        .into_any_element()
+                })
+                .into_any_element()
         } else if let Some(video) = &self.selected_video {
             let title = truncate_chars(&single_line(&video.title), 54);
             let author = self.video_identity(video);

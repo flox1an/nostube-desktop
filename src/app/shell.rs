@@ -119,6 +119,12 @@ impl NosTubeApp {
                 single_line(&stream.title)
             };
             format!("{} · {}", tr(lang, "live.badge"), title)
+        } else if let Some(track) = &self.audio.selected {
+            format!(
+                "{} · {}",
+                single_line(&track.title),
+                single_line(&track.artist)
+            )
         } else if let Some(video) = &self.selected_video {
             format!(
                 "{} · {}",
@@ -208,6 +214,7 @@ impl NosTubeApp {
             MainViewMode::BrowseGrid
                 | MainViewMode::Live
                 | MainViewMode::ShortsGrid
+                | MainViewMode::AudioGrid
                 | MainViewMode::Library
                 | MainViewMode::AuthorFull(_)
         ) {
@@ -286,6 +293,8 @@ impl NosTubeApp {
                 MainViewMode::Notifications => self.render_notifications_view(cx),
                 MainViewMode::AuthorFull(tab) => self.render_author_full_view(tab, window, cx),
                 MainViewMode::ShortsGrid => self.render_shorts_grid(window, cx),
+                MainViewMode::AudioGrid => self.render_audio_grid(window, cx),
+                MainViewMode::AudioPlayer => self.render_audio_player(window, cx),
                 // Nothing is playing yet.
                 MainViewMode::Shorts => self.render_shorts_stage(window, cx),
                 MainViewMode::Player => self.render_video_canvas(cx),

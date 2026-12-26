@@ -100,7 +100,7 @@ impl NosTubeApp {
         let Some(action) = player_key(key, key_char) else {
             return false;
         };
-        if self.selected_video.is_none() || self.is_live_mode() {
+        if (self.selected_video.is_none() && self.audio.selected.is_none()) || self.is_live_mode() {
             return true;
         }
         match action {
