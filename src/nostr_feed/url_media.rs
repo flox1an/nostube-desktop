@@ -53,6 +53,8 @@ pub(crate) enum ImageKind {
     Avatar,
     Banner,
     Poster,
+    /// Square album / track cover art.
+    Cover,
     /// A picture linked in a chat message or comment. It may move.
     ChatInline,
 }
@@ -64,6 +66,7 @@ impl ImageKind {
             Self::Avatar => (128, 128),
             Self::Banner => (1200, 300),
             Self::Poster => (480, 270),
+            Self::Cover => (320, 320),
             Self::ChatInline => (320, 320),
         }
     }
@@ -72,7 +75,7 @@ impl ImageKind {
         match self {
             Self::Avatar => "profile-avatar-v1",
             Self::Banner => "embed-card-v1",
-            Self::Video | Self::Poster => "feed-preview-v1",
+            Self::Video | Self::Poster | Self::Cover => "feed-preview-v1",
             Self::ChatInline => "chat-inline-v1",
         }
     }

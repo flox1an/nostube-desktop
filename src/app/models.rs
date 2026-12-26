@@ -54,6 +54,8 @@ pub(crate) enum MainViewMode {
     Shorts,
     ShortsGrid,
     AudioGrid,
+    AudioArtist,
+    AudioAlbum,
     AudioPlayer,
     BrowseGrid,
     AuthorFull(AuthorTab),

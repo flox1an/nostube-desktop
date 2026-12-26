@@ -631,6 +631,32 @@ impl NosTubeApp {
             return;
         }
 
+        if self.audio.filter_focused {
+            let input = &mut self.audio.filter;
+            match crate::components::primitives::text_input::apply_key(
+                input,
+                event,
+                app::audio_view::AUDIO_FILTER_OPTIONS,
+                cx,
+            ) {
+                text_edit::TextKeyOutcome::Cancel => {
+                    if !self.audio.filter.text.is_empty() {
+                        self.audio.filter = text_edit::TextEditBuffer::default();
+                    } else {
+                        self.audio.filter_focused = false;
+                    }
+                    cx.notify();
+                }
+                text_edit::TextKeyOutcome::Edited | text_edit::TextKeyOutcome::Submit => {
+                    cx.notify();
+                }
+                text_edit::TextKeyOutcome::Typed => return,
+                text_edit::TextKeyOutcome::Ignored if cmd_or_ctrl && key != "v" => {}
+                text_edit::TextKeyOutcome::Ignored => return,
+            }
+            return;
+        }
+
         if self.search_focused {
             let input = &mut self.search_input;
             match crate::components::primitives::text_input::apply_key(

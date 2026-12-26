@@ -484,7 +484,12 @@ impl NosTubeApp {
                         make_tab(
                             "nav-tab-audio",
                             tr(lang, "nav.audio").to_string(),
-                            matches!(self.main_view_mode, MainViewMode::AudioGrid),
+                            matches!(
+                                self.main_view_mode,
+                                MainViewMode::AudioGrid
+                                    | MainViewMode::AudioArtist
+                                    | MainViewMode::AudioAlbum
+                            ),
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
                             if !matches!(this.main_view_mode, MainViewMode::AudioGrid) {

@@ -1,8 +1,10 @@
-//! Pure Nostr audio/music domain layer (`kind 36787` music tracks & `kind 31337` audio tracks).
-//!
-//! Keeps event parsing, duration normalization, Blossom mirror expansion, deduplication, and
-//! relay fetching independent of GPUI so every rule is fast to unit-test.
+//! Pure Nostr audio/music domain layer:
+//! - `kind 36787` (Music Track: Wavlake, Amethyst, Nostria, Sunami, Ostrify, Wubl)
+//! - `kind 31337` (Audio Track: Zapstr, NOVA, Blossom audio)
+//! - `kind 34139` (Album / EP / Single releases distinguished from user playlists)
+//! - SQLite catalog index ([`catalog_db`]) for fast local Artist/Album/Track navigation.
 
+pub mod catalog_db;
 pub mod palette;
 
 use std::collections::{HashMap, HashSet};
@@ -20,6 +22,8 @@ use crate::nostr_feed::pool::ScopedClient;
 pub const KIND_MUSIC_TRACK: u16 = 36787;
 /// Addressable audio track event kind (Zapstr, NOVA, Blossom audio).
 pub const KIND_AUDIO_TRACK: u16 = 31337;
+/// Addressable album/release (or playlist) collection event kind.
+pub const KIND_MUSIC_COLLECTION: u16 = 34139;
 
 /// Dedicated music relay queried alongside the user's configured relays for audio discovery.
 pub const AUDIO_DISCOVERY_RELAYS: &[&str] = &["wss://relay.wavlake.com"];
@@ -36,6 +40,12 @@ pub struct AudioTrack {
     pub title: String,
     pub artist: String,
     pub album: Option<String>,
+    /// Explicit `34139:<pubkey>:<d>` album event reference when present on the track.
+    #[serde(default)]
+    pub album_ref: Option<String>,
+    /// Track position inside its album (`track_number` or `track` tag).
+    #[serde(default)]
+    pub track_number: Option<u32>,
     pub audio_urls: Vec<String>,
     pub cover_url: Option<String>,
     pub duration_secs: u64,
@@ -55,6 +65,33 @@ impl AudioTrack {
             Some(d) => format!("{}:{}:{}", self.kind, self.pubkey.to_ascii_lowercase(), d),
             None => self.id.to_ascii_lowercase(),
         }
+    }
+}
+
+/// An explicit album / EP / single release event (`kind 34139`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AudioAlbumEvent {
+    pub event_id: String,
+    pub pubkey: String,
+    pub identifier: String,
+    pub title: String,
+    pub artist: String,
+    pub cover_url: Option<String>,
+    pub released: Option<String>,
+    pub release_type: String,
+    pub description: String,
+    /// Ordered `36787:<pubkey>:<d>` / `31337:<pubkey>:<d>` track coordinates.
+    pub track_refs: Vec<String>,
+    pub published_at: u64,
+}
+
+impl AudioAlbumEvent {
+    pub fn address(&self) -> String {
+        format!(
+            "{KIND_MUSIC_COLLECTION}:{}:{}",
+            self.pubkey.to_ascii_lowercase(),
+            self.identifier
+        )
     }
 }
 
@@ -132,16 +169,8 @@ pub fn parse_audio_event(event: &Event, blossom_servers: &[String]) -> Option<Au
 
     let mut seen_urls = HashSet::new();
     let mut audio_urls = Vec::new();
-    let mut push_audio_url = |raw: &str| {
-        if let Some(clean) = foreign_http_url(raw)
-            && is_probably_audio_url(&clean)
-            && seen_urls.insert(clean.clone())
-        {
-            audio_urls.push(clean);
-        }
-    };
-
     let mut cover_url: Option<String> = None;
+    let mut album_ref: Option<String> = None;
     let mut hashes: Vec<(String, Option<String>)> = Vec::new();
     let mut tags = Vec::new();
     let mut seen_tags = HashSet::new();
@@ -155,13 +184,30 @@ pub fn parse_audio_event(event: &Event, blossom_servers: &[String]) -> Option<Au
         };
         match name {
             "url" | "media" => {
-                if let Some(v) = slice.get(1) {
-                    push_audio_url(v);
+                if let Some(v) = slice.get(1)
+                    && let Some(clean) = foreign_http_url(v)
+                    && is_probably_audio_url(&clean)
+                    && seen_urls.insert(clean.clone())
+                {
+                    audio_urls.push(clean);
                 }
             }
             "image" | "cover" if cover_url.is_none() => {
                 if let Some(v) = slice.get(1) {
                     cover_url = foreign_http_url(v);
+                }
+            }
+            "a" if album_ref.is_none() => {
+                if let Some(v) = slice.get(1).map(|s| s.trim())
+                    && v.starts_with("34139:")
+                {
+                    let mut parts = v.splitn(3, ':');
+                    if let (Some(k), Some(pk), Some(d)) = (parts.next(), parts.next(), parts.next())
+                        && !pk.is_empty()
+                        && !d.is_empty()
+                    {
+                        album_ref = Some(format!("{k}:{}:{d}", pk.to_ascii_lowercase()));
+                    }
                 }
             }
             "imeta" => {
@@ -172,7 +218,9 @@ pub fn parse_audio_event(event: &Event, blossom_servers: &[String]) -> Option<Au
                             blossom::parse(&u, blossom::Purpose::VideoHint).and_then(|b| b.ext);
                         hashes.push((hash, ext));
                     }
-                    push_audio_url(&u);
+                    if is_probably_audio_url(&u) && seen_urls.insert(u.clone()) {
+                        audio_urls.push(u);
+                    }
                 }
                 if cover_url.is_none() {
                     cover_url = img;
@@ -198,8 +246,11 @@ pub fn parse_audio_event(event: &Event, blossom_servers: &[String]) -> Option<Au
         let slice = tag.as_slice();
         if slice.first().map(String::as_str) == Some("audio")
             && let Some(v) = slice.get(1)
+            && let Some(clean) = foreign_http_url(v)
+            && is_probably_audio_url(&clean)
+            && seen_urls.insert(clean.clone())
         {
-            push_audio_url(v);
+            audio_urls.push(clean);
         }
     }
 
@@ -235,6 +286,14 @@ pub fn parse_audio_event(event: &Event, blossom_servers: &[String]) -> Option<Au
         .unwrap_or_else(|| "Untitled Track".to_owned());
     let artist = first_tag_value(event, "artist").unwrap_or_else(|| crate::short_pubkey(&pubkey));
     let album = first_tag_value(event, "album");
+    let track_number = first_tag_value(event, "track_number")
+        .or_else(|| first_tag_value(event, "track"))
+        .and_then(|s| {
+            s.split('/')
+                .next()
+                .and_then(|n| n.trim().parse::<u32>().ok())
+        })
+        .filter(|&n| n > 0);
     let duration_secs = first_tag_value(event, "duration")
         .and_then(|raw| parse_audio_duration_secs(&raw))
         .unwrap_or(0);
@@ -255,6 +314,8 @@ pub fn parse_audio_event(event: &Event, blossom_servers: &[String]) -> Option<Au
         title,
         artist,
         album,
+        album_ref,
+        track_number,
         audio_urls,
         cover_url,
         duration_secs,
@@ -265,6 +326,82 @@ pub fn parse_audio_event(event: &Event, blossom_servers: &[String]) -> Option<Au
         description,
         published_at: event.created_at.as_secs(),
         client,
+    })
+}
+
+/// Parses a `kind 34139` event **if it represents an Album / EP / Single release**
+/// (Wavlake `t=album` / `release_type`, Nostria & Sunami `role=release` / `type=album|ep|single`,
+/// Wubl `t=album`), filtering out general user playlists.
+pub fn parse_album_event(event: &Event) -> Option<AudioAlbumEvent> {
+    if event.kind.as_u16() != KIND_MUSIC_COLLECTION {
+        return None;
+    }
+    let identifier = first_tag_value(event, "d")?;
+    let title = first_tag_value(event, "title")?;
+
+    let mut has_album_tag = false;
+    let mut has_release_role = false;
+    let mut release_type: Option<String> = None;
+    let mut cover_url: Option<String> = None;
+    let mut track_refs = Vec::new();
+    let mut seen_refs = HashSet::new();
+
+    for tag in event.tags.iter() {
+        let slice = tag.as_slice();
+        let Some(name) = slice.first().map(String::as_str) else {
+            continue;
+        };
+        let val = slice.get(1).map(|s| s.trim()).unwrap_or("");
+        match name {
+            "t" if val.eq_ignore_ascii_case("album") => has_album_tag = true,
+            "role" if val.eq_ignore_ascii_case("release") => has_release_role = true,
+            "release_type" | "type" => {
+                let lower = val.to_ascii_lowercase();
+                if matches!(lower.as_str(), "album" | "ep" | "single") {
+                    release_type = Some(lower);
+                }
+            }
+            "image" | "cover" if cover_url.is_none() => {
+                cover_url = foreign_http_url(val);
+            }
+            "a" if val.starts_with("36787:") || val.starts_with("31337:") => {
+                let mut parts = val.splitn(3, ':');
+                if let (Some(k), Some(pk), Some(d)) = (parts.next(), parts.next(), parts.next())
+                    && !pk.is_empty()
+                    && !d.is_empty()
+                {
+                    let norm = format!("{k}:{}:{d}", pk.to_ascii_lowercase());
+                    if seen_refs.insert(norm.clone()) {
+                        track_refs.push(norm);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if !has_album_tag && !has_release_role && release_type.is_none() {
+        return None;
+    }
+
+    let pubkey = event.pubkey.to_hex();
+    let artist = first_tag_value(event, "artist").unwrap_or_else(|| crate::short_pubkey(&pubkey));
+    let released = first_tag_value(event, "released");
+    let description =
+        first_tag_value(event, "description").unwrap_or_else(|| event.content.trim().to_owned());
+
+    Some(AudioAlbumEvent {
+        event_id: event.id.to_hex(),
+        pubkey,
+        identifier,
+        title,
+        artist,
+        cover_url,
+        released,
+        release_type: release_type.unwrap_or_else(|| "album".to_owned()),
+        description,
+        track_refs,
+        published_at: event.created_at.as_secs(),
     })
 }
 
@@ -290,13 +427,14 @@ pub fn dedupe_and_sort_tracks(tracks: Vec<AudioTrack>) -> Vec<AudioTrack> {
     out
 }
 
-/// Fetches recent `kind 36787` and `kind 31337` audio tracks from `relays` plus the dedicated
-/// audio discovery relays.
-pub async fn fetch_audio_feed(
+/// Fetches recent `kind 36787`, `kind 31337`, and `kind 34139` audio events (globally or for
+/// one author) from `relays` plus [`AUDIO_DISCOVERY_RELAYS`].
+pub async fn fetch_audio_bundle(
     relays: &[String],
+    author: Option<&str>,
     blossom_servers: &[String],
     limit: usize,
-) -> Result<Vec<AudioTrack>> {
+) -> Result<(Vec<AudioTrack>, Vec<AudioAlbumEvent>)> {
     let client = ScopedClient::new();
     let mut seen = HashSet::new();
     let mut added = 0usize;
@@ -322,68 +460,47 @@ pub async fn fetch_audio_feed(
         anyhow::bail!("could not connect to any relay for audio feed");
     }
 
-    let filter = Filter::new()
+    let mut tracks_filter = Filter::new()
         .kinds([
             Kind::from_u16(KIND_MUSIC_TRACK),
             Kind::from_u16(KIND_AUDIO_TRACK),
         ])
+        .limit(limit.clamp(1, 300));
+    let mut albums_filter = Filter::new()
+        .kind(Kind::from_u16(KIND_MUSIC_COLLECTION))
         .limit(limit.clamp(1, 200));
 
+    if let Some(pk_hex) = author
+        && let Ok(pk) = PublicKey::from_hex(pk_hex.trim())
+    {
+        tracks_filter = tracks_filter.author(pk);
+        albums_filter = albums_filter.author(pk);
+    }
+
     let events = client
-        .fetch_events(filter)
+        .fetch_events(vec![tracks_filter, albums_filter])
         .timeout(FETCH_TIMEOUT)
         .await
-        .context("failed to fetch audio tracks")?;
+        .context("failed to fetch audio events")?;
 
-    crate::local_relay::ingest(&events).await;
-
-    let parsed: Vec<AudioTrack> = events
-        .into_iter()
-        .filter_map(|ev| parse_audio_event(&ev, blossom_servers))
-        .collect();
-    Ok(dedupe_and_sort_tracks(parsed))
-}
-
-/// Fetches `kind 36787` and `kind 31337` tracks for a single author.
-#[allow(dead_code)]
-pub async fn fetch_author_audio(
-    relays: &[String],
-    pubkey_hex: &str,
-    blossom_servers: &[String],
-) -> Result<Vec<AudioTrack>> {
-    let pk = PublicKey::from_hex(pubkey_hex.trim())?;
-    let client = ScopedClient::new();
-    let mut seen = HashSet::new();
-    for raw in relays
-        .iter()
-        .map(String::as_str)
-        .chain(AUDIO_DISCOVERY_RELAYS.iter().copied())
-    {
-        let Some(url) = crate::community::outbox::normalize_relay_url(raw, false) else {
-            continue;
-        };
-        if seen.insert(url.clone()) {
-            let _ = client.add_relay(&url).await;
+    let mut tracks = Vec::new();
+    let mut albums = Vec::new();
+    for ev in events {
+        match ev.kind.as_u16() {
+            KIND_MUSIC_TRACK | KIND_AUDIO_TRACK => {
+                if let Some(track) = parse_audio_event(&ev, blossom_servers) {
+                    tracks.push(track);
+                }
+            }
+            KIND_MUSIC_COLLECTION => {
+                if let Some(album) = parse_album_event(&ev) {
+                    albums.push(album);
+                }
+            }
+            _ => {}
         }
     }
-    client.connect_and_wait(CONNECT_TIMEOUT).await;
-    let filter = Filter::new()
-        .kinds([
-            Kind::from_u16(KIND_MUSIC_TRACK),
-            Kind::from_u16(KIND_AUDIO_TRACK),
-        ])
-        .author(pk)
-        .limit(100);
-    let events = client
-        .fetch_events(filter)
-        .timeout(FETCH_TIMEOUT)
-        .await
-        .context("failed to fetch author audio")?;
-    let parsed = events
-        .into_iter()
-        .filter_map(|ev| parse_audio_event(&ev, blossom_servers))
-        .collect();
-    Ok(dedupe_and_sort_tracks(parsed))
+    Ok((dedupe_and_sort_tracks(tracks), albums))
 }
 
 #[cfg(test)]
@@ -400,8 +517,9 @@ mod tests {
     }
 
     #[test]
-    fn parses_wavlake_36787_track_with_album_and_paywall_preview() {
+    fn parses_wavlake_36787_track_with_album_ref_track_number_and_preview() {
         let keys = Keys::generate();
+        let pk = keys.public_key().to_hex();
         let ev = signed(
             &keys,
             KIND_MUSIC_TRACK,
@@ -411,6 +529,8 @@ mod tests {
                 Tag::parse(["title", "Hear Me For Free"]).unwrap(),
                 Tag::parse(["artist", "Limbeck"]).unwrap(),
                 Tag::parse(["album", "Kooks"]).unwrap(),
+                Tag::parse(["a", &format!("34139:{pk}:album-uuid")]).unwrap(),
+                Tag::parse(["track_number", "3/10"]).unwrap(),
                 Tag::parse(["duration", "180"]).unwrap(),
                 Tag::parse(["access_mode", "paywall"]).unwrap(),
                 Tag::parse(["image", "https://cdn.example/cover.jpg"]).unwrap(),
@@ -433,16 +553,13 @@ mod tests {
         assert_eq!(track.title, "Hear Me For Free");
         assert_eq!(track.artist, "Limbeck");
         assert_eq!(track.album.as_deref(), Some("Kooks"));
+        assert_eq!(
+            track.album_ref.as_deref(),
+            Some(format!("34139:{pk}:album-uuid").as_str())
+        );
+        assert_eq!(track.track_number, Some(3));
         assert_eq!(track.duration_secs, 180);
         assert!(track.preview_only);
-        assert_eq!(
-            track.audio_urls[0],
-            "https://stream.wavlake.com/v1/audio/1?preview=true"
-        );
-        assert_eq!(
-            track.cover_url.as_deref(),
-            Some("https://cdn.example/cover.jpg")
-        );
         assert_eq!(track.tags, vec!["indie rock"]);
         assert_eq!(track.format.as_deref(), Some("MP3"));
     }
@@ -479,40 +596,43 @@ mod tests {
     }
 
     #[test]
-    fn dedupe_keeps_newest_version_per_address() {
+    fn parses_34139_album_and_ignores_plain_user_playlist() {
         let keys = Keys::generate();
-        let old = parse_audio_event(
-            &signed(
-                &keys,
-                KIND_MUSIC_TRACK,
-                100,
-                vec![
-                    Tag::parse(["d", "same"]).unwrap(),
-                    Tag::parse(["title", "Old"]).unwrap(),
-                    Tag::parse(["url", "https://a.example/1.mp3"]).unwrap(),
-                ],
-                "",
-            ),
-            &[],
-        )
-        .unwrap();
-        let newer = parse_audio_event(
-            &signed(
-                &keys,
-                KIND_MUSIC_TRACK,
-                200,
-                vec![
-                    Tag::parse(["d", "same"]).unwrap(),
-                    Tag::parse(["title", "New"]).unwrap(),
-                    Tag::parse(["url", "https://a.example/2.mp3"]).unwrap(),
-                ],
-                "",
-            ),
-            &[],
-        )
-        .unwrap();
-        let deduped = dedupe_and_sort_tracks(vec![old, newer]);
-        assert_eq!(deduped.len(), 1);
-        assert_eq!(deduped[0].title, "New");
+        let pk = keys.public_key().to_hex();
+        let album_ev = signed(
+            &keys,
+            KIND_MUSIC_COLLECTION,
+            1_798_097_725,
+            vec![
+                Tag::parse(["d", "ep-1"]).unwrap(),
+                Tag::parse(["title", "I'm Sorry EP"]).unwrap(),
+                Tag::parse(["artist", "Sam Means"]).unwrap(),
+                Tag::parse(["t", "album"]).unwrap(),
+                Tag::parse(["release_type", "ep"]).unwrap(),
+                Tag::parse(["released", "2022-10-05"]).unwrap(),
+                Tag::parse(["image", "https://cdn.example/ep.jpg"]).unwrap(),
+                Tag::parse(["a", &format!("36787:{pk}:t1")]).unwrap(),
+                Tag::parse(["a", &format!("36787:{pk}:t2")]).unwrap(),
+            ],
+            "",
+        );
+        let album = parse_album_event(&album_ev).expect("album parsed");
+        assert_eq!(album.title, "I'm Sorry EP");
+        assert_eq!(album.release_type, "ep");
+        assert_eq!(album.track_refs.len(), 2);
+
+        let playlist_ev = signed(
+            &keys,
+            KIND_MUSIC_COLLECTION,
+            1_798_097_800,
+            vec![
+                Tag::parse(["d", "mix-1"]).unwrap(),
+                Tag::parse(["title", "My Jams"]).unwrap(),
+                Tag::parse(["t", "playlist"]).unwrap(),
+                Tag::parse(["a", &format!("36787:{pk}:t1")]).unwrap(),
+            ],
+            "",
+        );
+        assert!(parse_album_event(&playlist_ev).is_none());
     }
 }

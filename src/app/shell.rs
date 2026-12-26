@@ -215,6 +215,8 @@ impl NosTubeApp {
                 | MainViewMode::Live
                 | MainViewMode::ShortsGrid
                 | MainViewMode::AudioGrid
+                | MainViewMode::AudioArtist
+                | MainViewMode::AudioAlbum
                 | MainViewMode::Library
                 | MainViewMode::AuthorFull(_)
         ) {
@@ -294,6 +296,8 @@ impl NosTubeApp {
                 MainViewMode::AuthorFull(tab) => self.render_author_full_view(tab, window, cx),
                 MainViewMode::ShortsGrid => self.render_shorts_grid(window, cx),
                 MainViewMode::AudioGrid => self.render_audio_grid(window, cx),
+                MainViewMode::AudioArtist => self.render_audio_artist_page(window, cx),
+                MainViewMode::AudioAlbum => self.render_audio_album_page(window, cx),
                 MainViewMode::AudioPlayer => self.render_audio_player(window, cx),
                 // Nothing is playing yet.
                 MainViewMode::Shorts => self.render_shorts_stage(window, cx),
@@ -384,6 +388,10 @@ impl NosTubeApp {
                     let mut changed = this.clear_card_selection();
                     if this.search_focused {
                         this.search_focused = false;
+                        changed = true;
+                    }
+                    if this.audio.filter_focused {
+                        this.audio.filter_focused = false;
                         changed = true;
                     }
                     if this.subtitle_menu_open || this.quality_menu_open || this.audio_menu_open {

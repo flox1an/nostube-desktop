@@ -78,7 +78,7 @@ impl NosTubeApp {
                         })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            this.open_author(pubkey.clone(), vec![], cx);
+                            this.open_audio_artist(pubkey.clone(), cx);
                         }))
                         .child(artist)
                         .into_any_element()

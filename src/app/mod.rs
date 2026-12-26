@@ -1,5 +1,6 @@
 mod account_card;
 mod account_controller;
+mod audio_pages;
 mod audio_player;
 pub(crate) mod audio_view;
 mod author_live;

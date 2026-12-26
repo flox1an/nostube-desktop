@@ -45,7 +45,7 @@ impl NosTubeApp {
                 .into_any_element();
         };
 
-        let cover_slot = self.image(ImageKind::Poster, track.cover_url.as_deref(), &track.pubkey);
+        let cover_slot = self.image(ImageKind::Cover, track.cover_url.as_deref(), &track.pubkey);
         let palette_key = track.cover_url.as_deref().unwrap_or(track.id.as_str());
         let (palette, blurred_bg): (CoverPalette, Option<Arc<RenderImage>>) =
             if let Some(loaded) = cover_slot.loaded.as_ref() {
@@ -92,11 +92,18 @@ impl NosTubeApp {
         let author_pubkey = track.pubkey.clone();
         let clickable_author = is_real_author_pubkey(&author_pubkey);
 
-        let meta_line: Option<String> = {
+        let album_key = self
+            .audio
+            .catalog
+            .album_key_for_track(track)
+            .map(str::to_owned);
+        let album_title = track
+            .album
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned);
+        let extra_meta: Option<String> = {
             let mut parts = Vec::new();
-            if let Some(album) = track.album.as_deref().filter(|s| !s.is_empty()) {
-                parts.push(album.to_owned());
-            }
             if let Some(rel) = track.released.as_deref().filter(|s| !s.is_empty()) {
                 parts.push(rel.chars().take(4).collect());
             }
@@ -553,7 +560,7 @@ impl NosTubeApp {
                                             .text_color(rgba(0xffffffcc))
                                             .hover(|s| s.text_color(rgb(palette.accent)))
                                             .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.open_author(author_pubkey.clone(), vec![], cx);
+                                                this.open_audio_artist(author_pubkey.clone(), cx);
                                             }))
                                             .child(track.artist.clone())
                                             .into_any_element()
@@ -564,13 +571,55 @@ impl NosTubeApp {
                                             .child(track.artist.clone())
                                             .into_any_element()
                                     })
-                                    .when_some(meta_line, |el, meta| {
+                                    .when(album_title.is_some() || extra_meta.is_some(), |el| {
                                         el.child(
                                             div()
-                                                .text_xs()
-                                                .text_color(rgba(0xffffff88))
-                                                .truncate()
-                                                .child(meta),
+                                                .flex()
+                                                .flex_row()
+                                                .flex_wrap()
+                                                .items_center()
+                                                .justify_center()
+                                                .gap_1p5()
+                                                .when_some(album_title, |el, alb| {
+                                                    if let Some(akey) = album_key {
+                                                        el.child(
+                                                            div()
+                                                                .id("audio-player-album-btn")
+                                                                .cursor_pointer()
+                                                                .text_xs()
+                                                                .text_color(rgba(0xffffffaa))
+                                                                .hover(|s| {
+                                                                    s.text_color(
+                                                                        rgb(palette.accent),
+                                                                    )
+                                                                })
+                                                                .on_click(cx.listener(
+                                                                    move |this, _, _, cx| {
+                                                                        this.open_audio_album(
+                                                                            akey.clone(),
+                                                                            cx,
+                                                                        );
+                                                                    },
+                                                                ))
+                                                                .child(alb),
+                                                        )
+                                                    } else {
+                                                        el.child(
+                                                            div()
+                                                                .text_xs()
+                                                                .text_color(rgba(0xffffff88))
+                                                                .child(alb),
+                                                        )
+                                                    }
+                                                })
+                                                .when_some(extra_meta, |el, extra| {
+                                                    el.child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(rgba(0xffffff77))
+                                                            .child(extra),
+                                                    )
+                                                }),
                                         )
                                     })
                                     .when(!genres.is_empty(), |el| {
