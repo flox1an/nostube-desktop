@@ -81,7 +81,12 @@ impl NosTubeApp {
                 this.author_loading = false;
                 match result {
                     Ok(catalog) => {
+                        let nip05 = catalog.profile.nip05.clone();
+                        let pk = catalog.profile.pubkey.clone();
                         this.remember_profile(Arc::new(catalog.profile.clone()));
+                        if let Some(addr) = nip05 {
+                            this.ensure_nip05_checked(addr, pk, cx);
+                        }
                         this.author_catalog = Some(catalog);
                         this.author_error = None;
                     }
@@ -214,6 +219,10 @@ impl NosTubeApp {
             tab_for_new_video(self.right_sidebar_tab, &self.active_queue, &queue);
         self.description_expanded = false;
         self.info_more_menu_open = false;
+        self.subtitle_menu_open = false;
+        self.quality_menu_open = false;
+        self.audio_menu_open = false;
+        self.selected_variant_url = None;
         self.error_details_open = false;
 
         let current_state = self.player.state();
@@ -255,6 +264,7 @@ impl NosTubeApp {
         };
 
         self.player.load_urls(play_urls, subs, start_secs);
+        self.ensure_blossom_mirrors_fetched(&video, cx);
         let video_id = video.id.clone();
         if let Some(pos) = resume_secs {
             let time = format_time(pos);
@@ -498,27 +508,6 @@ impl NosTubeApp {
             self.community.live_playback.mode,
             crate::live::playback::PlaybackMode::Live { .. }
         )
-    }
-
-    pub(crate) fn public_video_ref(video: &VideoItem) -> String {
-        use nostr_sdk::prelude::{
-            Coordinate, EventId, Kind, Nip19Coordinate, Nip19Event, PublicKey,
-        };
-        if (video.kind == 34235 || video.kind == 34236)
-            && let Some(d) = video.identifier.as_deref().filter(|s| !s.is_empty())
-            && let Ok(pk) = PublicKey::from_hex(&video.pubkey)
-        {
-            let coord = Coordinate::new(Kind::from_u16(video.kind), pk).identifier(d);
-            if let Ok(bech) = Nip19Coordinate::new(coord, Vec::new()).to_bech32() {
-                return bech;
-            }
-        }
-        if let Ok(eid) = EventId::from_hex(&video.id)
-            && let Ok(bech) = Nip19Event::new(eid).to_bech32()
-        {
-            return bech;
-        }
-        video.id.clone()
     }
 
     pub(crate) fn open_right_sidebar_tab(&mut self, tab: RightSidebarTab, cx: &mut Context<Self>) {

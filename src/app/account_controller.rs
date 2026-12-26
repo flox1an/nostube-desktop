@@ -96,7 +96,12 @@ impl NosTubeApp {
                     return;
                 }
                 if let Ok(profile) = result {
+                    let nip05 = profile.nip05.clone();
+                    let pk = profile.pubkey.clone();
                     this.remember_profile(Arc::new(profile));
+                    if let Some(addr) = nip05 {
+                        this.ensure_nip05_checked(addr, pk, cx);
+                    }
                     cx.notify();
                 }
             });

@@ -82,7 +82,22 @@ fn audio_delay(user_offset: f64, output_latency: f64, speed: f64) -> f64 {
     (user_offset - output_latency) * speed
 }
 
+const LOUDNESS_NORM_FILTER: &str = "lavfi=[dynaudnorm=f=150:g=15]";
+
+pub(super) fn loudness_filter(enabled: bool) -> &'static str {
+    if enabled { LOUDNESS_NORM_FILTER } else { "" }
+}
+
 impl ControlContext {
+    fn refresh_tracks(&mut self) {
+        if let Some(json) = get_string_property(self.mpv, c"track-list") {
+            let (audio_tracks, video_tracks) = super::parse_track_list(&json);
+            let mut st = lock_unpoisoned(&self.state);
+            st.audio_tracks = audio_tracks;
+            st.video_tracks = video_tracks;
+        }
+    }
+
     fn refresh_output_latency(&mut self) {
         let latency = crate::audio_latency::unreported_secs();
         if latency != self.output_latency {
@@ -185,6 +200,8 @@ impl ControlContext {
                     st.video_height = 0;
                     st.has_subtitles = false;
                     st.selected_sub_index = None;
+                    st.audio_tracks.clear();
+                    st.video_tracks.clear();
                     st.status_text = "Load error: no playable URL".to_string();
                     return true;
                 }
@@ -206,6 +223,8 @@ impl ControlContext {
                     } else {
                         Some(0)
                     };
+                    st.audio_tracks.clear();
+                    st.video_tracks.clear();
                 }
                 self.load_current_fallback(None);
             }
@@ -234,6 +253,8 @@ impl ControlContext {
                 st.video_height = 0;
                 st.has_subtitles = false;
                 st.selected_sub_index = None;
+                st.audio_tracks.clear();
+                st.video_tracks.clear();
                 st.status_text = "Stopped".to_string();
             }
             PlayerCommand::TogglePause => {
@@ -304,6 +325,9 @@ impl ControlContext {
                 self.audio_offset = secs;
                 self.sync_audio_delay();
             }
+            PlayerCommand::SetLoudnessNormalization(enabled) => {
+                let _ = run_command(self.mpv, &["set", "af", loudness_filter(enabled)]);
+            }
             PlayerCommand::ToggleMute => {
                 let _ = run_command(self.mpv, &["cycle", "mute"]);
                 self.poll_properties();
@@ -340,11 +364,27 @@ impl ControlContext {
                 }
                 self.poll_properties();
             }
-            PlayerCommand::SelectUrl(url) => {
+            PlayerCommand::SelectAudioTrack(id) => {
+                let _ = run_command(self.mpv, &["set", "aid", &id.to_string()]);
+                self.refresh_tracks();
+            }
+            PlayerCommand::SelectVideoTrack(id) => {
+                let _ = run_command(self.mpv, &["set", "vid", &id.to_string()]);
+                self.refresh_tracks();
+                self.refresh_video_dimensions();
+            }
+            PlayerCommand::SelectUrl { url, start_secs } => {
                 if let Some(source) = Source::new(&url) {
                     self.fallback_urls = vec![source];
                     self.fallback_index = 0;
-                    self.pending_start_secs = None;
+                    self.pending_start_secs = start_secs.and_then(sanitize_start_secs);
+                    self.subtitles_loaded = false;
+                    self.loaded_sub_sids.clear();
+                    {
+                        let mut st = lock_unpoisoned(&self.state);
+                        st.audio_tracks.clear();
+                        st.video_tracks.clear();
+                    }
                     self.load_current_fallback(None);
                 }
             }
@@ -400,10 +440,12 @@ impl ControlContext {
                     let _ = run_command(self.mpv, &["seek", &target, "absolute"]);
                     lock_unpoisoned(&self.state).position = secs;
                 }
+                self.refresh_tracks();
                 self.poll_properties();
             }
             MPV_EVENT_VIDEO_RECONFIG => {
                 self.refresh_video_dimensions();
+                self.refresh_tracks();
                 self.log_decoder();
             }
             MPV_EVENT_END_FILE => {
@@ -762,6 +804,12 @@ fn subtitle_sources(subtitles: &[String], own_file: bool) -> Vec<String> {
 #[cfg(test)]
 mod subtitle_tests {
     use super::*;
+
+    #[test]
+    fn loudness_filter_toggles_dynaudnorm() {
+        assert_eq!(loudness_filter(false), "");
+        assert!(loudness_filter(true).contains("dynaudnorm"));
+    }
 
     #[test]
     fn local_subtitles_need_a_local_video() {

@@ -30,9 +30,7 @@ mod source;
 
 #[path = "mpv_control.rs"]
 mod control;
-use control::control_loop;
-#[cfg(test)]
-use control::sanitize_start_secs;
+use control::{control_loop, sanitize_start_secs};
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -42,6 +40,79 @@ pub struct VideoFrame {
     pub width: u32,
     pub height: u32,
     pub bgra: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrackInfo {
+    pub id: i64,
+    pub lang: Option<String>,
+    pub title: Option<String>,
+    pub codec: Option<String>,
+    pub selected: bool,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+/// Parses mpv's `track-list` JSON property into `(audio_tracks, video_tracks)`.
+pub fn parse_track_list(json: &str) -> (Vec<TrackInfo>, Vec<TrackInfo>) {
+    let Ok(items) = serde_json::from_str::<Vec<serde_json::Value>>(json) else {
+        return (Vec::new(), Vec::new());
+    };
+    let mut audio = Vec::new();
+    let mut video = Vec::new();
+    for item in items {
+        let Some(kind) = item.get("type").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let Some(id) = item.get("id").and_then(|v| v.as_i64()) else {
+            continue;
+        };
+        // Ignore attached album-art streams in video tracks.
+        if kind == "video" && item.get("albumart").and_then(|v| v.as_bool()) == Some(true) {
+            continue;
+        }
+        let info = TrackInfo {
+            id,
+            lang: item
+                .get("lang")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
+            title: item
+                .get("title")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
+            codec: item
+                .get("codec")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
+            selected: item
+                .get("selected")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+            width: item
+                .get("demux-w")
+                .and_then(|v| v.as_u64())
+                .filter(|&w| w > 0)
+                .and_then(|w| u32::try_from(w).ok()),
+            height: item
+                .get("demux-h")
+                .and_then(|v| v.as_u64())
+                .filter(|&h| h > 0)
+                .and_then(|h| u32::try_from(h).ok()),
+        };
+        match kind {
+            "audio" => audio.push(info),
+            "video" => video.push(info),
+            _ => {}
+        }
+    }
+    (audio, video)
 }
 
 #[derive(Clone, Debug)]
@@ -61,6 +132,8 @@ pub struct PlaybackState {
     pub sub_visible: bool,
     pub has_subtitles: bool,
     pub selected_sub_index: Option<usize>,
+    pub audio_tracks: Vec<TrackInfo>,
+    pub video_tracks: Vec<TrackInfo>,
 }
 
 impl Default for PlaybackState {
@@ -81,6 +154,8 @@ impl Default for PlaybackState {
             sub_visible: true,
             has_subtitles: false,
             selected_sub_index: None,
+            audio_tracks: Vec::new(),
+            video_tracks: Vec::new(),
         }
     }
 }
@@ -115,10 +190,16 @@ enum PlayerCommand {
     SetSpeed(f64),
     /// Seconds by which the sound plays later than the picture, as set by the user.
     SetAudioOffset(f64),
+    SetLoudnessNormalization(bool),
     ToggleMute,
     ToggleSubtitles,
     SelectSubtitle(Option<usize>),
-    SelectUrl(String),
+    SelectAudioTrack(i64),
+    SelectVideoTrack(i64),
+    SelectUrl {
+        url: String,
+        start_secs: Option<f64>,
+    },
     Shutdown,
 }
 
@@ -583,6 +664,10 @@ impl MpvPlayer {
         self.send_cmd(PlayerCommand::SetAudioOffset(secs));
     }
 
+    pub fn set_loudness_normalization(&self, enabled: bool) {
+        self.send_cmd(PlayerCommand::SetLoudnessNormalization(enabled));
+    }
+
     pub fn toggle_mute(&self) {
         self.send_cmd(PlayerCommand::ToggleMute);
     }
@@ -596,8 +681,26 @@ impl MpvPlayer {
         self.send_cmd(PlayerCommand::SelectSubtitle(index));
     }
 
+    pub fn select_audio_track(&self, id: i64) {
+        self.send_cmd(PlayerCommand::SelectAudioTrack(id));
+    }
+
+    pub fn select_video_track(&self, id: i64) {
+        self.send_cmd(PlayerCommand::SelectVideoTrack(id));
+    }
+
     pub fn select_url(&self, url: String) {
-        self.send_cmd(PlayerCommand::SelectUrl(url));
+        self.send_cmd(PlayerCommand::SelectUrl {
+            url,
+            start_secs: None,
+        });
+    }
+
+    pub fn select_url_at(&self, url: String, start_secs: f64) {
+        self.send_cmd(PlayerCommand::SelectUrl {
+            url,
+            start_secs: sanitize_start_secs(start_secs),
+        });
     }
 
     /// One consumer. Emptying the slot marks the frame as delivered.

@@ -118,6 +118,8 @@ impl NosTubeApp {
                         })
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.subtitle_menu_open = !this.subtitle_menu_open;
+                            this.quality_menu_open = false;
+                            this.audio_menu_open = false;
                             this.note_user_activity();
                             cx.notify();
                         }))

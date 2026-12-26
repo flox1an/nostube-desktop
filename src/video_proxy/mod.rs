@@ -322,6 +322,41 @@ impl VideoProxy {
         Some(proxy_url)
     }
 
+    /// Appends newly discovered failover mirror URLs (e.g. from `kind 10063` or `kind 1063`)
+    /// to any active proxy session matching `sha256`.
+    pub fn add_candidates_for_hash(&self, sha256: &str, urls: Vec<String>) {
+        let needle = format!("blossom:{}", sha256.trim().to_ascii_lowercase());
+        let token = {
+            let key_map = self
+                .state
+                .key_to_token
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            key_map.get(&needle).cloned()
+        };
+        let Some(token) = token else {
+            return;
+        };
+        let session = {
+            let map = self
+                .state
+                .sessions_by_token
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            map.get(&token).cloned()
+        };
+        let Some(session) = session else {
+            return;
+        };
+        let mut inner = session.inner.lock().unwrap_or_else(|e| e.into_inner());
+        for raw in urls {
+            let trimmed = raw.trim().to_string();
+            if is_cacheable_video_url(&trimmed) && !inner.candidates.contains(&trimmed) {
+                inner.candidates.push(trimmed);
+            }
+        }
+    }
+
     pub fn original_urls_for(&self, proxy_url: &str) -> Option<Vec<String>> {
         let prefix = self.url_prefix();
         let rest = proxy_url.strip_prefix(&prefix)?;

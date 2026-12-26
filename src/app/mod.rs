@@ -33,6 +33,8 @@ mod right_panel;
 mod search_filters;
 pub(crate) mod search_scope;
 pub(crate) mod search_slot;
+pub(crate) mod share_dialog;
+pub(crate) mod share_links;
 mod shell;
 mod shortcuts_overlay;
 mod shorts;

@@ -1,4 +1,6 @@
+mod audio_tracks;
 mod fit;
+mod quality;
 mod subtitles;
 
 use crate::accent;
@@ -634,6 +636,16 @@ impl NosTubeApp {
                                     this.note_user_activity();
                                 }))
                                 .child(speed_label)))
+                        .when_some(
+                            self.render_quality_picker(cx)
+                                .filter(|_| fit.speed_subtitles),
+                            |el, picker| el.child(picker),
+                        )
+                        .when_some(
+                            self.render_audio_picker(cx)
+                                .filter(|_| fit.speed_subtitles),
+                            |el, picker| el.child(picker),
+                        )
                         .when_some(
                             self.render_subtitle_picker(cx)
                                 .filter(|_| fit.speed_subtitles),

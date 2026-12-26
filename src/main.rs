@@ -15,6 +15,7 @@ mod app;
 mod app_menu;
 mod audio_latency;
 mod blossom;
+mod blossom_discovery;
 mod cast;
 mod chat_images;
 mod community;
@@ -38,6 +39,7 @@ mod media_cache;
 mod media_url;
 mod moderation;
 mod mpv_player;
+mod nip05;
 mod nip46;
 mod nostr_feed;
 mod paths;
@@ -283,6 +285,9 @@ pub(crate) struct NosTubeApp {
     description_expanded: bool,
     info_more_menu_open: bool,
     subtitle_menu_open: bool,
+    quality_menu_open: bool,
+    audio_menu_open: bool,
+    selected_variant_url: Option<String>,
     /// Files currently dragged over the window from another application.
     dragged_files: Option<gpui::ExternalPaths>,
     live_status_filter: LiveStatusFilter,
@@ -320,6 +325,9 @@ pub(crate) struct NosTubeApp {
     library: app::library_lists::LibraryState,
     alerts: app::channel_alerts::AlertState,
     cast: app::cast_dialog::CastState,
+    share_dialog: Option<app::share_dialog::ShareDialogState>,
+    nip05_cache: nip05::Nip05Cache,
+    blossom_failover: blossom_discovery::BlossomFailoverState,
     /// Picture links the user asked to see although their author is not trusted.
     revealed_images: std::collections::HashSet<String>,
     _open_settings_task: Option<Task<()>>,
@@ -482,6 +490,9 @@ impl NosTubeApp {
             description_expanded: false,
             info_more_menu_open: false,
             subtitle_menu_open: false,
+            quality_menu_open: false,
+            audio_menu_open: false,
+            selected_variant_url: None,
             dragged_files: None,
             live_status_filter: LiveStatusFilter::default(),
             live_filter_open: false,
@@ -513,6 +524,9 @@ impl NosTubeApp {
             library: Default::default(),
             alerts: app::channel_alerts::AlertState::load(),
             cast: Default::default(),
+            share_dialog: None,
+            nip05_cache: nip05::Nip05Cache::load(),
+            blossom_failover: blossom_discovery::BlossomFailoverState::default(),
             _open_settings_task: None,
             pending_open_files,
             _feed_task: None,
@@ -771,6 +785,7 @@ fn create_player(settings: &AppSettings, window: Option<&Window>) -> MpvPlayer {
         Ok(player) => {
             player.set_volume(settings.default_volume);
             player.set_audio_offset(settings.audio_offset_secs());
+            player.set_loudness_normalization(settings.loudness_normalization);
             player
         }
         Err(err) => {

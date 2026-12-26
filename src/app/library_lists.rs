@@ -206,23 +206,139 @@ impl NosTubeApp {
 
     /// Where the player looks for a video, best place first.
     pub(crate) fn playback_urls(&self, video: &VideoItem) -> Vec<String> {
-        let mut urls = video.video_urls.clone();
         if is_local_video_item(video) {
-            return urls;
+            return video.video_urls.clone();
         }
+        let now = Instant::now();
+        let blob = crate::blossom_discovery::blob_identity_from_urls(&video.video_urls);
+        let author_servers = self
+            .blossom_failover
+            .author_servers
+            .get_fresh(&video.pubkey, now)
+            .unwrap_or(&[]);
+        let nip94_urls = blob
+            .as_ref()
+            .and_then(|(hash, _)| self.blossom_failover.blob_mirrors.get_fresh(hash, now))
+            .unwrap_or(&[]);
+        let own_servers = self.settings.active_blossom_servers();
+        let mut urls = crate::blossom_discovery::merge_failover_urls(
+            &video.video_urls,
+            author_servers,
+            nip94_urls,
+            &own_servers,
+            blob.as_ref().map(|(h, _)| h.as_str()),
+            blob.as_ref().and_then(|(_, e)| e.as_deref()),
+        );
         if let Some(path) = self.library.saved.file_of(video) {
             urls.insert(0, path.to_string_lossy().into_owned());
         } else if self.settings.cache_videos {
             let cache = media_cache::MediaCache::global();
-            if let Some(path) = cache.find_cached_video(&video.video_urls) {
+            if let Some(path) = cache.find_cached_video(&urls) {
                 urls.insert(0, path.to_string_lossy().into_owned());
             } else if let Some(proxy) = &self.video_proxy
-                && let Some(proxy_url) = proxy.proxy_url_for(video.video_urls.clone())
+                && let Some(proxy_url) = proxy.proxy_url_for(urls.clone())
             {
                 urls.insert(0, proxy_url);
             }
         }
         urls
+    }
+
+    /// Asynchronously fetches the creator's BUD-03 `kind 10063` server list and NIP-94
+    /// `kind 1063` `x`-tag mirrors for a video's Blossom blob, pushing newly discovered URLs
+    /// straight into the active video proxy session for live failover.
+    pub(crate) fn ensure_blossom_mirrors_fetched(
+        &mut self,
+        video: &VideoItem,
+        cx: &mut Context<Self>,
+    ) {
+        if is_local_video_item(video) {
+            return;
+        }
+        let Some((sha256, ext)) =
+            crate::blossom_discovery::blob_identity_from_urls(&video.video_urls)
+        else {
+            return;
+        };
+        let now = Instant::now();
+        let mut relays = self
+            .community
+            .author_relays
+            .get_fresh(&video.pubkey, now)
+            .map(|l| l.outbox_relays.clone())
+            .unwrap_or_default();
+        relays.extend(self.settings.active_relays());
+        if relays.is_empty() {
+            return;
+        }
+
+        if is_real_author_pubkey(&video.pubkey)
+            && self
+                .blossom_failover
+                .author_servers
+                .begin_fetch(&video.pubkey, now)
+        {
+            let pubkey = video.pubkey.clone();
+            let fetch_pubkey = pubkey.clone();
+            let fetch_relays = relays.clone();
+            let hash = sha256.clone();
+            let ext_opt = ext.clone();
+            let (tx, rx) = oneshot::channel();
+            self.runtime.spawn(async move {
+                let servers = crate::blossom_discovery::fetch_author_blossom_servers(
+                    &fetch_relays,
+                    &fetch_pubkey,
+                )
+                .await;
+                let _ = tx.send(servers);
+            });
+            cx.spawn(async move |this, cx| {
+                let Ok(servers) = rx.await else {
+                    return;
+                };
+                let _ = this.update(cx, |this, _| {
+                    let mirror_urls: Vec<String> =
+                        crate::blossom::mirrors(&servers, &hash, ext_opt.as_deref()).collect();
+                    this.blossom_failover
+                        .author_servers
+                        .store(&pubkey, servers, Instant::now());
+                    if !mirror_urls.is_empty()
+                        && let Some(proxy) = &this.video_proxy
+                    {
+                        proxy.add_candidates_for_hash(&hash, mirror_urls);
+                    }
+                });
+            })
+            .detach();
+        }
+
+        if self.blossom_failover.blob_mirrors.begin_fetch(&sha256, now) {
+            let hash = sha256.clone();
+            let fetch_hash = sha256;
+            let (tx, rx) = oneshot::channel();
+            self.runtime.spawn(async move {
+                let urls =
+                    crate::blossom_discovery::fetch_nip94_mirrors_by_hash(&relays, &fetch_hash)
+                        .await;
+                let _ = tx.send(urls);
+            });
+            cx.spawn(async move |this, cx| {
+                let Ok(urls) = rx.await else {
+                    return;
+                };
+                let _ = this.update(cx, |this, _| {
+                    this.blossom_failover
+                        .blob_mirrors
+                        .store(&hash, urls.clone(), Instant::now());
+                    if !urls.is_empty()
+                        && let Some(proxy) = &this.video_proxy
+                    {
+                        proxy.add_candidates_for_hash(&hash, urls);
+                    }
+                });
+            })
+            .detach();
+        }
     }
 
     /// Whether a change to this playlist is on its way.

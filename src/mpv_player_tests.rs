@@ -151,6 +151,29 @@ fn playback_state_default_values() {
     assert!(!st.muted);
     assert!(st.sub_visible);
     assert!(!st.has_subtitles);
+    assert!(st.audio_tracks.is_empty());
+    assert!(st.video_tracks.is_empty());
+}
+
+#[test]
+fn parse_track_list_extracts_audio_and_video_tracks() {
+    let json = r#"[
+        {"id": 1, "type": "video", "selected": true, "demux-w": 1920, "demux-h": 1080, "codec": "h264"},
+        {"id": 2, "type": "video", "selected": false, "demux-w": 1280, "demux-h": 720, "albumart": false},
+        {"id": 3, "type": "video", "albumart": true},
+        {"id": 1, "type": "audio", "lang": "de", "title": "Deutsch", "codec": "aac", "selected": true},
+        {"id": 2, "type": "audio", "lang": "en", "selected": false},
+        {"id": 1, "type": "sub", "lang": "de"}
+    ]"#;
+    let (audio, video) = parse_track_list(json);
+    assert_eq!(audio.len(), 2);
+    assert_eq!(audio[0].id, 1);
+    assert_eq!(audio[0].lang.as_deref(), Some("de"));
+    assert_eq!(audio[0].title.as_deref(), Some("Deutsch"));
+    assert!(audio[0].selected);
+    assert_eq!(video.len(), 2);
+    assert_eq!(video[0].height, Some(1080));
+    assert_eq!(video[1].height, Some(720));
 }
 
 #[test]

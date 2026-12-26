@@ -608,6 +608,12 @@ impl NosTubeApp {
             }
             return;
         }
+        if self.share_dialog_open() {
+            if event.keystroke.key == "escape" {
+                self.close_share_dialog(cx);
+            }
+            return;
+        }
         if key == "escape" && (self.login_panel_open || self.profile_panel_open) {
             self.close_account_overlays(cx);
             return;
@@ -780,6 +786,7 @@ impl NosTubeApp {
         self.error_details_open = false;
         self.clear_video_frame(cx);
         self.player.load_urls(play_urls, subs, pos);
+        self.ensure_blossom_mirrors_fetched(&video, cx);
         self.note_user_activity();
         cx.notify();
     }

@@ -264,29 +264,26 @@ impl NosTubeApp {
                             cx,
                         )
                     }))
-                    .child(
-                        div()
-                            .id("action-share-btn")
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .bg(rgb(BG_BUTTON))
-                            .hover(|s| s.bg(rgb(BG_BUTTON_HOVER)))
-                            .border_1()
-                            .border_color(rgb(BORDER_SUBTLE))
-                            .cursor_pointer()
-                            .text_xs()
-                            .text_color(rgb(TEXT_SECONDARY))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let public_ref = NosTubeApp::public_video_ref(&video_for_share);
-                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(public_ref));
-                                this.set_notice(
-                                    tr(this.settings.language, "notice.link_copied"),
-                                    cx,
-                                );
-                            }))
-                            .child(tr(lang, "info.share")),
-                    )
+                    .when(!is_local_video_item(video), |el| {
+                        el.child(
+                            div()
+                                .id("action-share-btn")
+                                .px_2()
+                                .py_1()
+                                .rounded_md()
+                                .bg(rgb(BG_BUTTON))
+                                .hover(|s| s.bg(rgb(BG_BUTTON_HOVER)))
+                                .border_1()
+                                .border_color(rgb(BORDER_SUBTLE))
+                                .cursor_pointer()
+                                .text_xs()
+                                .text_color(rgb(TEXT_SECONDARY))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.open_share_dialog(video_for_share.clone(), cx);
+                                }))
+                                .child(tr(lang, "info.share")),
+                        )
+                    })
                     .child(self.info_save_button(video, cx))
                     .child(self.cast_button("action-cast-btn", cx))
                     .when(can_author_act, |el| {

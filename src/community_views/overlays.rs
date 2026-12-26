@@ -307,6 +307,7 @@ impl NosTubeApp {
             || self.zaps.dialog.is_some()
             || self.library.dialog.is_some()
             || self.cast_dialog_open()
+            || self.share_dialog_open()
     }
 
     pub(crate) fn render_community_overlays(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -315,6 +316,7 @@ impl NosTubeApp {
         out.extend(self.render_zap_dialog(cx));
         out.extend(self.render_library_dialog(cx));
         out.extend(self.render_cast_dialog(cx));
+        out.extend(self.render_share_dialog(cx));
 
         if self.delivery_panel_open && !self.community.delivery.is_empty() {
             out.push(self.render_delivery_queue_overlay(cx));

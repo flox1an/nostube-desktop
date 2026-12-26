@@ -418,12 +418,12 @@ impl NosTubeApp {
                                                         ),
                                                 )
                                                 .when_some(nip05, |el, addr| {
-                                                    el.child(
-                                                        div()
-                                                            .text_xs()
-                                                            .text_color(rgb(accent::text()))
-                                                            .child(addr),
-                                                    )
+                                                    el.child(self.render_nip05_badge(
+                                                        &addr,
+                                                        addr.clone(),
+                                                        &catalog.profile.pubkey,
+                                                        accent::text(),
+                                                    ))
                                                 })
                                                 .when_some(bio, |el, text| {
                                                     el.child(

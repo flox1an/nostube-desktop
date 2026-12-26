@@ -24,13 +24,96 @@ fn readable_nip05(nip05: &str) -> &str {
 }
 
 impl NosTubeApp {
+    pub(crate) fn ensure_nip05_checked(
+        &mut self,
+        nip05: String,
+        pubkey_hex: String,
+        cx: &mut Context<Self>,
+    ) {
+        let now = crate::nip05::now_unix_secs();
+        if !self.nip05_cache.begin_lookup(&nip05, &pubkey_hex, now) {
+            return;
+        }
+        let nip05_req = nip05.clone();
+        let pubkey_req = pubkey_hex.clone();
+        let (tx, rx) = oneshot::channel();
+        self.runtime.spawn(async move {
+            let status = crate::nip05::verify_nip05(&nip05_req, &pubkey_req).await;
+            let _ = tx.send(status);
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(status) = rx.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.nip05_cache
+                    .record(&nip05, &pubkey_hex, status, crate::nip05::now_unix_secs());
+                this.nip05_cache.save();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn render_nip05_badge(
+        &self,
+        raw_nip05: &str,
+        display: String,
+        pubkey_hex: &str,
+        default_color: u32,
+    ) -> AnyElement {
+        let lang = self.settings.language;
+        let status =
+            self.nip05_cache
+                .get_fresh(raw_nip05, pubkey_hex, crate::nip05::now_unix_secs());
+        let (color, mark, tip): (u32, Option<(Icon, u32)>, Option<SharedString>) = match status {
+            Some(crate::nip05::Nip05Status::Verified) => (
+                0x22c55e,
+                Some((Icon::Check, 0x22c55e)),
+                Some(tr(lang, "nip05.verified").into()),
+            ),
+            Some(crate::nip05::Nip05Status::Mismatch) => (
+                TEXT_ERROR,
+                Some((Icon::X, TEXT_ERROR)),
+                Some(tr(lang, "nip05.mismatch").into()),
+            ),
+            Some(crate::nip05::Nip05Status::Unavailable) | None => (default_color, None, None),
+        };
+        div()
+            .id(SharedString::from(format!("nip05-badge-{pubkey_hex}")))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .max_w_full()
+            .text_xs()
+            .text_color(rgb(color))
+            .when_some(tip, |el, text| {
+                el.tooltip(move |_, cx| Self::tooltip_view(text.clone(), cx))
+            })
+            .child(div().truncate().child(display))
+            .when_some(mark, |el, (sym, c)| {
+                el.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(rgb(c))
+                        .child(icon(sym, 12.0)),
+                )
+            })
+            .into_any_element()
+    }
+
     pub(crate) fn render_account_card(&self, key: &str, cx: &mut Context<Self>) -> AnyElement {
         let lang = self.settings.language;
         let profile = self.profiles.get(key);
         let (name, handle) = self.profile_labels(key, None);
-        let address = profile
+        let raw_nip05 = profile
             .as_ref()
             .and_then(|p| p.nip05.as_deref())
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned);
+        let address = raw_nip05
+            .as_deref()
             .map(readable_nip05)
             .filter(|s| !s.is_empty())
             .map(str::to_owned)
@@ -138,14 +221,18 @@ impl NosTubeApp {
                     .child(name),
             )
             .when_some(address, |el, address| {
-                el.child(
-                    div()
-                        .max_w_full()
-                        .truncate()
-                        .text_xs()
-                        .text_color(rgb(TEXT_SECONDARY))
-                        .child(address),
-                )
+                if let Some(raw) = raw_nip05.as_deref() {
+                    el.child(self.render_nip05_badge(raw, address, key, TEXT_SECONDARY))
+                } else {
+                    el.child(
+                        div()
+                            .max_w_full()
+                            .truncate()
+                            .text_xs()
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .child(address),
+                    )
+                }
             })
             .child(
                 div()

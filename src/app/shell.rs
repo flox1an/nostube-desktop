@@ -377,8 +377,10 @@ impl NosTubeApp {
                         this.search_focused = false;
                         changed = true;
                     }
-                    if this.subtitle_menu_open {
+                    if this.subtitle_menu_open || this.quality_menu_open || this.audio_menu_open {
                         this.subtitle_menu_open = false;
+                        this.quality_menu_open = false;
+                        this.audio_menu_open = false;
                         changed = true;
                     }
                     if changed {

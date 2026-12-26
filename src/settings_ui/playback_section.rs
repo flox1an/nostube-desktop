@@ -148,6 +148,24 @@ pub(super) fn render_playback(
         audio_offset_control(settings, cx),
     );
 
+    let loudness_row = setting_row(
+        tr(lang, "settings.playback.loudness_norm"),
+        Some(tr(lang, "settings.playback.loudness_norm_desc")),
+        toggle_switch(
+            "loudness-norm-toggle",
+            settings.loudness_normalization,
+            cx.listener(|this, _, _, cx| {
+                this.main_app.update(cx, |app, cx| {
+                    app.apply_settings_change(false, cx, |s, player, _| {
+                        s.loudness_normalization = !s.loudness_normalization;
+                        player.set_loudness_normalization(s.loudness_normalization);
+                    });
+                });
+                cx.notify();
+            }),
+        ),
+    );
+
     let hw_row = setting_row(
         tr(lang, "settings.playback.hardware_decoding"),
         None::<&str>,
@@ -389,7 +407,10 @@ pub(super) fn render_playback(
             None::<&str>,
             vec![playlist_row, related_row],
         ))
-        .child(setting_section(None::<&str>, vec![volume_row, offset_row]))
+        .child(setting_section(
+            None::<&str>,
+            vec![volume_row, offset_row, loudness_row],
+        ))
         // macOS only for now (see `file_associations`).
         .when(crate::file_associations::SUPPORTED, |el| {
             el.child(setting_section(

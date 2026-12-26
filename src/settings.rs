@@ -147,6 +147,8 @@ pub struct AppSettings {
     pub default_zap_sats: u64,
     /// Plays the sound later (positive) or earlier (negative) than the picture.
     pub audio_offset_ms: i32,
+    /// Evens out quiet and loud passages via mpv's dynamic audio normalizer.
+    pub loudness_normalization: bool,
     pub cache_thumbnails: bool,
     pub cache_videos: bool,
     pub max_cache_size_mb: u64,
@@ -186,6 +188,7 @@ impl Default for AppSettings {
             default_volume: DEFAULT_VOLUME,
             default_zap_sats: crate::zaps::DEFAULT_ZAP_SATS,
             audio_offset_ms: 0,
+            loudness_normalization: false,
             cache_thumbnails: true,
             cache_videos: true,
             max_cache_size_mb: DEFAULT_MAX_CACHE_SIZE_MB,
@@ -617,6 +620,7 @@ mod tests {
             default_volume: 42.5,
             default_zap_sats: 210,
             audio_offset_ms: -150,
+            loudness_normalization: true,
             cache_thumbnails: false,
             cache_videos: false,
             max_cache_size_mb: 4096,
@@ -661,6 +665,7 @@ mod tests {
         assert_eq!(decoded.default_volume, original.default_volume);
         assert_eq!(decoded.audio_offset_ms, original.audio_offset_ms);
         assert_eq!(decoded.audio_offset_secs(), -0.15);
+        assert!(decoded.loudness_normalization);
         assert_eq!(decoded.cache_thumbnails, original.cache_thumbnails);
         assert_eq!(decoded.cache_videos, original.cache_videos);
         assert_eq!(decoded.max_cache_size_mb, original.max_cache_size_mb);
@@ -709,6 +714,7 @@ mod tests {
         assert!(legacy.auto_advance_related);
         assert_eq!(legacy.default_volume, 55.0);
         assert_eq!(legacy.audio_offset_ms, 0);
+        assert!(!legacy.loudness_normalization);
         assert!(legacy.cache_thumbnails);
         assert!(!legacy.use_image_proxy);
         assert!(legacy.check_updates);
