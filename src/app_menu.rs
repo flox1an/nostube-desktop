@@ -3,7 +3,7 @@
 use crate::*;
 
 /// Set anew whenever a check mark changes.
-pub(crate) fn menus(lang: Language, keep_on_top: bool) -> Vec<Menu> {
+pub(crate) fn menus(lang: Language, keep_on_top: bool, mini_player: bool) -> Vec<Menu> {
     vec![
         Menu::new(APP_NAME).items([
             MenuItem::action(tr(lang, "menu.account"), OpenAccountAction),
@@ -33,6 +33,8 @@ pub(crate) fn menus(lang: Language, keep_on_top: bool) -> Vec<Menu> {
             MenuItem::action(tr(lang, "menu.toggle_browse_grid"), ToggleBrowseGridAction),
             MenuItem::separator(),
             MenuItem::action(tr(lang, "menu.toggle_fullscreen"), ToggleFullscreenAction),
+            MenuItem::action(tr(lang, "menu.mini_player"), ToggleMiniPlayerAction)
+                .checked(mini_player),
             MenuItem::action(tr(lang, "menu.keep_on_top"), ToggleKeepOnTopAction)
                 .checked(keep_on_top),
             MenuItem::separator(),

@@ -31,7 +31,7 @@ The `Build` workflow publishes three artifacts for every release:
 
 - The app needs a **Vulkan** driver (`mesa-vulkan-drivers` for AMD and Intel).
 - On **Wayland** the video is rendered on the GPU. X11 and systems without a suitable OpenGL driver use the software renderer. If the picture is missing or wrong, start the app with `NOSTUBE_VIDEO_RENDERER=software`. Started from a terminal, it prints `[mpv] video output: GPU` or `software`, and `[mpv] hardware decoding: …` for each video.
-- Includes a desktop entry (`be.nostu.native.desktop`) so `.mp4`, `.mov` and `.mkv` files appear under **Open With**.
+- Includes a desktop entry (`be.nostu.native.desktop`) so `.mp4`, `.mov`, `.mkv`, `.mp3`, `.flac`, `.m4a`, `.ogg`/`.opus`, `.wav` and `.aiff` files appear under **Open With**.
 - Older Debian/Ubuntu releases may fail on `glibc` or `libmpv2` versions.
 - For login credentials, a Secret Service daemon (GNOME Keyring or KWallet) must be running.
 
@@ -140,8 +140,8 @@ You can open local video files directly from the command line on any platform:
 nostube /path/to/video.mp4
 ```
 
-- **macOS:** open **Settings → Playback → File Associations**. Click **Create association** to register `.mp4`, `.mov` and `.mkv` with Finder's **Open With** menu without changing your default player (`LSHandlerRank = Alternate`). When running as a standalone binary, this creates a lightweight launcher bundle at `~/Applications/nostube.app` that symlinks to the executable. You can optionally toggle Nostube as the default handler per format; turning it off restores your previous default player.
-- **Linux:** the `.deb` installs `be.nostu.native.desktop` with `Exec=nostube %F` and `MimeType=video/mp4;video/quicktime;video/x-matroska;`.
+- **macOS:** open **Settings → Playback → File Associations**. Click **Create association** to register `.mp4`, `.mov`, `.mkv`, `.mp3`, `.flac`, `.m4a`, `.ogg`/`.opus`, `.wav` and `.aiff` with Finder's **Open With** menu without changing your default player (`LSHandlerRank = Alternate`). When running as a standalone binary, this creates a lightweight launcher bundle at `~/Applications/nostube.app` that symlinks to the executable. You can optionally toggle Nostube as the default handler per format; turning it off restores your previous default player.
+- **Linux:** the `.deb` installs `be.nostu.native.desktop` with `Exec=nostube %F` and `MimeType=video/mp4;video/quicktime;video/x-matroska;audio/mpeg;audio/flac;audio/mp4;audio/ogg;audio/wav;audio/aiff;`.
 
 ## Updating
 

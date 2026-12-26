@@ -8,13 +8,14 @@ use gpui::{linear_color_stop, linear_gradient};
 use super::virtual_rows::{RowOffsets, virtual_rows};
 use crate::accent;
 use crate::audio::AudioTrack;
+use crate::audio::catalog_db::AudioSourceFilter;
 use crate::audio::palette::CoverPalette;
 use crate::*;
 
-const TRACK_ROW_HEIGHT: f32 = 56.0;
+pub(super) const TRACK_ROW_HEIGHT: f32 = 56.0;
 
 impl NosTubeApp {
-    fn render_track_list_row(
+    pub(crate) fn render_track_list_row(
         &self,
         id_prefix: &'static str,
         idx: usize,
@@ -48,11 +49,24 @@ impl NosTubeApp {
             .catalog
             .album_key_for_track(track)
             .map(str::to_owned);
+        let artist_name = track.artist.clone();
+        let artist_uploader = track.pubkey.clone();
+        let clickable_artist = !track.artist.trim().is_empty();
+        let show_local_hint =
+            track.is_local() && self.audio.source_filter == AudioSourceFilter::All;
+        let format_badge = track
+            .is_local()
+            .then(|| track.format.clone())
+            .flatten()
+            .filter(|f| !f.is_empty());
         let click_track = track.clone();
         let click_queue = queue.to_vec();
 
+        let row_group: SharedString = format!("{id_prefix}-row-{idx}").into();
+
         div()
             .id((id_prefix, idx))
+            .group(row_group.clone())
             .w_full()
             .h(px(TRACK_ROW_HEIGHT))
             .px_3()
@@ -69,13 +83,21 @@ impl NosTubeApp {
             .items_center()
             .gap_3()
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.open_audio_track(click_track.clone(), click_queue.clone(), cx);
+                if is_current {
+                    this.toggle_playback(cx);
+                } else {
+                    this.play_audio_track(click_track.clone(), click_queue.clone(), cx);
+                }
             }))
             .child(
                 div()
+                    .relative()
                     .w(px(26.0))
+                    .h(px(20.0))
                     .flex_shrink_0()
-                    .text_center()
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .text_xs()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(if is_current {
@@ -94,7 +116,30 @@ impl NosTubeApp {
                         )
                         .into_any_element()
                     } else {
-                        num.into_any_element()
+                        div()
+                            .relative()
+                            .size_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                div()
+                                    .group_hover(row_group.clone(), |s| s.invisible())
+                                    .child(num),
+                            )
+                            .child(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .invisible()
+                                    .group_hover(row_group, |s| s.visible())
+                                    .child(icons::icon(icons::Icon::Play, 13.0)),
+                            )
+                            .into_any_element()
                     }),
             )
             .child(
@@ -160,13 +205,32 @@ impl NosTubeApp {
                                 )
                             }),
                     )
-                    .child(
+                    .child(if clickable_artist {
+                        div()
+                            .id(SharedString::from(format!("{id_prefix}-art-{idx}")))
+                            .text_xs()
+                            .text_color(rgb(TEXT_MUTED))
+                            .hover(|s| s.text_color(rgb(accent::text())))
+                            .truncate()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.open_audio_artist(
+                                    artist_name.clone(),
+                                    artist_uploader.clone(),
+                                    cx,
+                                );
+                            }))
+                            .child(single_line(&track.artist))
+                            .into_any_element()
+                    } else {
                         div()
                             .text_xs()
                             .text_color(rgb(TEXT_MUTED))
                             .truncate()
-                            .child(single_line(&track.artist)),
-                    ),
+                            .child(single_line(&track.artist))
+                            .into_any_element()
+                    }),
             )
             .when_some(album_label, |el, album_name| {
                 el.child(if let Some(akey) = album_key {
@@ -196,6 +260,23 @@ impl NosTubeApp {
                         .into_any_element()
                 })
             })
+            .when(show_local_hint || format_badge.is_some(), |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .flex_shrink_0()
+                        .text_color(rgb(TEXT_MUTED))
+                        .when(show_local_hint, |inner| {
+                            inner.child(icons::icon(icons::Icon::HardDrive, 11.0))
+                        })
+                        .when_some(format_badge, |inner, fmt| {
+                            inner.child(div().text_size(px(10.0)).child(fmt))
+                        }),
+                )
+            })
             .child(
                 div()
                     .w(px(48.0))
@@ -214,11 +295,18 @@ impl NosTubeApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let lang = self.settings.language;
-        let Some(pubkey) = self.audio.active_artist_pubkey.as_deref() else {
+        let Some(key) = self.audio.active_artist_key.as_deref() else {
             return self.render_audio_grid(window, cx);
         };
 
-        let detail = self.audio.catalog.artist_detail(pubkey);
+        let detail = self.audio.catalog.artist_detail(key);
+        let pubkey = detail
+            .as_ref()
+            .map_or(self.audio.active_artist_uploader.as_str(), |d| {
+                d.artist.pubkey.as_str()
+            })
+            .to_owned();
+        let pubkey = pubkey.as_str();
         let available = self.page_grid_width(window);
         let (card_width, _cols) = grid_card_width(available, 185.0, 16.0, 8);
         let pk_for_channel = pubkey.to_owned();
@@ -226,7 +314,7 @@ impl NosTubeApp {
         let (name, cover_url, albums, tracks) = match detail {
             Some(d) => (d.artist.name, d.artist.cover_url, d.albums, d.tracks),
             None => (
-                self.profile_labels(pubkey, None).0,
+                key.to_owned(),
                 self.profiles.get(pubkey).and_then(|p| p.picture.clone()),
                 Vec::new(),
                 Vec::new(),
@@ -291,22 +379,24 @@ impl NosTubeApp {
                             .child(icons::icon(icons::Icon::ArrowLeft, 13.0))
                             .child(tr(lang, "audio.title")),
                     )
-                    .child(
-                        div()
-                            .id("audio-artist-nostr-profile-btn")
-                            .px_3()
-                            .py_1()
-                            .rounded_full()
-                            .bg(rgba(0xffffff16))
-                            .hover(|s| s.bg(rgba(0xffffff26)))
-                            .cursor_pointer()
-                            .text_xs()
-                            .text_color(rgba(0xffffffdd))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.open_author(pk_for_channel.clone(), vec![], cx);
-                            }))
-                            .child(tr(lang, "audio.open_channel")),
-                    ),
+                    .when(is_real_author_pubkey(&pk_for_channel), |el| {
+                        el.child(
+                            div()
+                                .id("audio-artist-nostr-profile-btn")
+                                .px_3()
+                                .py_1()
+                                .rounded_full()
+                                .bg(rgba(0xffffff16))
+                                .hover(|s| s.bg(rgba(0xffffff26)))
+                                .cursor_pointer()
+                                .text_xs()
+                                .text_color(rgba(0xffffffdd))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.open_author(pk_for_channel.clone(), vec![], cx);
+                                }))
+                                .child(tr(lang, "audio.open_channel")),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -549,7 +639,9 @@ impl NosTubeApp {
             })
             .unwrap_or_default();
 
-        let artist_pk = album.pubkey.clone();
+        let artist_name = album.artist.clone();
+        let uploader = album.pubkey.clone();
+        let channel = album.pubkey.clone();
         let play_tracks = (*tracks_arc).clone();
         let mut meta_parts = Vec::new();
         if let Some(rel) = album.released.as_deref().filter(|s| s.len() >= 4) {
@@ -580,25 +672,47 @@ impl NosTubeApp {
             .gap_4()
             .child(
                 div()
-                    .id("audio-album-back-btn")
-                    .w(px(110.0))
                     .flex()
                     .flex_row()
-                    .items_center()
-                    .gap_1p5()
-                    .px_3()
-                    .py_1()
-                    .rounded_full()
-                    .bg(rgba(0xffffff18))
-                    .hover(|s| s.bg(rgba(0xffffff28)))
-                    .cursor_pointer()
-                    .text_xs()
-                    .text_color(rgb(0xffffff))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.go_back(cx);
-                    }))
-                    .child(icons::icon(icons::Icon::ArrowLeft, 13.0))
-                    .child(tr(lang, "audio.back")),
+                    .justify_between()
+                    .child(
+                        div()
+                            .id("audio-album-back-btn")
+                            .w(px(110.0))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1p5()
+                            .px_3()
+                            .py_1()
+                            .rounded_full()
+                            .bg(rgba(0xffffff18))
+                            .hover(|s| s.bg(rgba(0xffffff28)))
+                            .cursor_pointer()
+                            .text_xs()
+                            .text_color(rgb(0xffffff))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.go_back(cx);
+                            }))
+                            .child(icons::icon(icons::Icon::ArrowLeft, 13.0))
+                            .child(tr(lang, "audio.back")),
+                    )
+                    .child(
+                        div()
+                            .id("audio-album-nostr-profile-btn")
+                            .px_3()
+                            .py_1()
+                            .rounded_full()
+                            .bg(rgba(0xffffff16))
+                            .hover(|s| s.bg(rgba(0xffffff26)))
+                            .cursor_pointer()
+                            .text_xs()
+                            .text_color(rgba(0xffffffdd))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.open_author(channel.clone(), vec![], cx);
+                            }))
+                            .child(tr(lang, "audio.open_channel")),
+                    ),
             )
             .child(
                 div()
@@ -671,7 +785,11 @@ impl NosTubeApp {
                                             .text_color(rgb(0xffffff))
                                             .hover(|s| s.text_color(rgb(palette.accent)))
                                             .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.open_audio_artist(artist_pk.clone(), cx);
+                                                this.open_audio_artist(
+                                                    artist_name.clone(),
+                                                    uploader.clone(),
+                                                    cx,
+                                                );
                                             }))
                                             .child(album.artist),
                                     )

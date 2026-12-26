@@ -18,7 +18,7 @@ impl NosTubeApp {
                     "on_top.unsupported"
                 } else {
                     this.keep_on_top = on_top;
-                    cx.set_menus(app_menu::menus(lang, on_top));
+                    this.sync_menus(cx);
                     if on_top { "on_top.on" } else { "on_top.off" }
                 };
                 this.set_notice(tr(lang, text), cx);

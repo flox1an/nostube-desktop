@@ -414,7 +414,7 @@ pub fn checkbox(
 /// Sidebar navigation row with icon, label, active highlight, and optional count badge.
 pub fn sidebar_nav_item(
     id: impl Into<ElementId>,
-    icon: &'static str,
+    icon: impl IntoElement,
     label: impl Into<SharedString>,
     badge: Option<SharedString>,
     active: bool,
@@ -448,6 +448,10 @@ pub fn sidebar_nav_item(
     row = row
         .child(
             div()
+                .w(px(16.0))
+                .flex()
+                .items_center()
+                .justify_center()
                 .flex_shrink_0()
                 .text_xs()
                 .text_color(rgb(if active { accent::text() } else { TEXT_MUTED }))
@@ -588,6 +592,10 @@ pub(crate) fn disclosure_row(
         .on_click(move |_, window, cx| on_toggle(window, cx))
         .child(
             div()
+                .w(px(16.0))
+                .flex()
+                .items_center()
+                .justify_center()
                 .flex_shrink_0()
                 .text_color(rgb(TEXT_MUTED))
                 .child(crate::icons::icon(chevron, 12.0)),

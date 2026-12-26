@@ -9,7 +9,11 @@ use gpui::{linear_color_stop, linear_gradient};
 use super::virtual_rows::{RowOffsets, virtual_rows};
 use crate::accent;
 use crate::audio::AudioTrack;
-use crate::audio::catalog_db::{AlbumSummary, ArtistSummary, AudioCatalogDb, AudioCatalogSnapshot};
+use crate::audio::catalog_db::{
+    AlbumSummary, ArtistSummary, AudioCatalogDb, AudioCatalogSnapshot, AudioSourceFilter,
+};
+use crate::audio::queue::Repeat;
+use crate::audio::search::{AudioSearchResults, AudioSearchScope};
 use crate::text_edit::{TextEditBuffer, TextInputOptions};
 use crate::*;
 
@@ -18,12 +22,12 @@ pub(crate) const AUDIO_FILTER_OPTIONS: TextInputOptions = TextInputOptions {
     max_chars: Some(80),
 };
 
-const AUDIO_CARD_GAP: f32 = 16.0;
+pub(super) const AUDIO_CARD_GAP: f32 = 16.0;
 /// Fixed vertical chrome below the square cover on track/album cards (title + artist + album + padding).
-const AUDIO_CARD_FOOTER_PX: f32 = 76.0;
-const ARTIST_CARD_FOOTER_PX: f32 = 54.0;
+pub(super) const AUDIO_CARD_FOOTER_PX: f32 = 76.0;
+pub(super) const ARTIST_CARD_FOOTER_PX: f32 = 54.0;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum AudioBrowseTab {
     #[default]
     Tracks,
@@ -36,33 +40,32 @@ pub(crate) struct AudioUiState {
     pub(crate) catalog: AudioCatalogSnapshot,
     pub(crate) db_loaded: bool,
     pub(crate) browse_tab: AudioBrowseTab,
+    pub(crate) source_filter: AudioSourceFilter,
+    pub(crate) search_scope: AudioSearchScope,
+    pub(crate) search_results: Option<AudioSearchResults>,
+    pub(crate) search_generation: u64,
     pub(crate) filter: TextEditBuffer,
     pub(crate) filter_focused: bool,
     pub(crate) loading: bool,
+    pub(crate) local_scanning: bool,
+    pub(crate) scan_progress: Option<crate::audio::scanner::ScanProgress>,
+    pub(crate) local_scan_started: bool,
     pub(crate) error: Option<String>,
     pub(crate) selected: Option<AudioTrack>,
     pub(crate) queue: Vec<AudioTrack>,
-    pub(crate) active_artist_pubkey: Option<String>,
+    pub(crate) shuffle: bool,
+    pub(crate) repeat: Repeat,
+    /// The queue's own order while it is shuffled.
+    pub(crate) unshuffled: Vec<AudioTrack>,
+    pub(crate) active_artist_key: Option<String>,
+    /// Uploader behind the link that opened the artist, for artists not in the catalog yet.
+    pub(crate) active_artist_uploader: String,
     pub(crate) artist_loading: bool,
     pub(crate) active_album_key: Option<String>,
     pub(crate) _task: Option<Task<()>>,
     pub(crate) _artist_task: Option<Task<()>>,
-}
-
-impl AudioUiState {
-    /// Returns `(current_1_based, total)` inside the active audio queue, if present.
-    pub(crate) fn queue_position(&self) -> Option<(usize, usize)> {
-        let selected = self.selected.as_ref()?;
-        let idx = self.queue.iter().position(|t| t.id == selected.id)?;
-        Some((idx + 1, self.queue.len()))
-    }
-
-    pub(crate) fn adjacent_track(&self, delta: isize) -> Option<AudioTrack> {
-        let selected = self.selected.as_ref()?;
-        let idx = self.queue.iter().position(|t| t.id == selected.id)?;
-        let next_idx = idx.checked_add_signed(delta)?;
-        self.queue.get(next_idx).cloned()
-    }
+    pub(crate) _scan_task: Option<Task<()>>,
+    pub(crate) _search_task: Option<Task<()>>,
 }
 
 fn load_catalog_snapshot_sync() -> AudioCatalogSnapshot {
@@ -93,27 +96,55 @@ impl NosTubeApp {
         self.ensure_audio_db_loaded();
         self.main_view_mode = MainViewMode::AudioGrid;
         self.community.active_input = community_ui::ActiveCommunityInput::None;
+        if !self.settings.music_folders.is_empty()
+            && !self.audio.local_scan_started
+            && !self.audio.catalog.has_local_tracks()
+        {
+            self.scan_local_music_folders(false, cx);
+        }
         if self.audio.catalog.tracks.is_empty() && !self.audio.loading {
             self.refresh_audio_feed(cx);
         }
+        self.update_sync();
         self.note_user_activity();
         cx.notify();
     }
 
-    pub(crate) fn open_audio_artist(&mut self, pubkey: String, cx: &mut Context<Self>) {
-        let pk = pubkey.trim().to_ascii_lowercase();
-        if pk.is_empty() {
+    pub(crate) fn open_audio_artist(
+        &mut self,
+        artist: String,
+        uploader: String,
+        cx: &mut Context<Self>,
+    ) {
+        let key = crate::audio::merge::artist_key(&artist);
+        if key.is_empty() {
+            return;
+        }
+        if self.main_view_mode == MainViewMode::AudioArtist
+            && self.audio.active_artist_key.as_ref() == Some(&key)
+        {
             return;
         }
         self.ensure_audio_db_loaded();
         self.push_nav_snapshot();
-        self.audio.active_artist_pubkey = Some(pk.clone());
+        self.audio.active_artist_key = Some(key.clone());
         self.audio.filter_focused = false;
         self.main_view_mode = MainViewMode::AudioArtist;
         self.page_scroll_handles
             .audio_artist
             .set_offset(point(px(0.0), px(0.0)));
-        self.sync_audio_artist_from_relays(pk, cx);
+        let pubkey = self
+            .audio
+            .catalog
+            .artist_detail(&key)
+            .map_or_else(|| uploader.clone(), |detail| detail.artist.pubkey);
+        self.audio.active_artist_uploader = uploader;
+        if is_real_author_pubkey(&pubkey) {
+            self.sync_audio_artist_from_relays(pubkey, cx);
+        } else {
+            self.audio.artist_loading = false;
+        }
+        self.update_sync();
         self.note_user_activity();
         cx.notify();
     }
@@ -130,9 +161,12 @@ impl NosTubeApp {
         self.page_scroll_handles
             .audio_album
             .set_offset(point(px(0.0), px(0.0)));
-        if let Some(detail) = self.audio.catalog.album_detail(&album_key) {
+        if let Some(detail) = self.audio.catalog.album_detail(&album_key)
+            && is_real_author_pubkey(&detail.album.pubkey)
+        {
             self.sync_audio_artist_from_relays(detail.album.pubkey, cx);
         }
+        self.update_sync();
         self.note_user_activity();
         cx.notify();
     }
@@ -216,6 +250,7 @@ impl NosTubeApp {
                     Ok(snapshot) => {
                         this.audio.catalog = snapshot;
                         this.audio.error = None;
+                        this.refresh_audio_search(cx);
                     }
                     Err(err) => {
                         this.audio.error = Some(err.to_string());
@@ -226,22 +261,51 @@ impl NosTubeApp {
         }));
     }
 
+    /// Plays `track` with `queue` without leaving the current browse/album/artist view.
+    /// The bottom audio bar appears so the user can keep browsing and click the bar to expand.
+    pub(crate) fn play_audio_track(
+        &mut self,
+        track: AudioTrack,
+        queue: Vec<AudioTrack>,
+        cx: &mut Context<Self>,
+    ) {
+        self.start_audio_track(track, queue, 0.0, false, cx);
+        self.audio.order_new_queue();
+        self.note_user_activity();
+    }
+
     pub(crate) fn open_audio_track(
         &mut self,
         track: AudioTrack,
         queue: Vec<AudioTrack>,
         cx: &mut Context<Self>,
     ) {
-        self.ensure_audio_db_loaded();
         self.remember_gallery();
         self.main_view_mode = MainViewMode::AudioPlayer;
+        self.audio.filter_focused = false;
+        self.play_audio_track(track, queue, cx);
+    }
+
+    /// Loads an audio track (optionally at `start_secs` and `start_paused` for session restore)
+    /// without changing the current view.
+    pub(super) fn start_audio_track(
+        &mut self,
+        track: AudioTrack,
+        queue: Vec<AudioTrack>,
+        start_secs: f64,
+        start_paused: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.ensure_audio_db_loaded();
         self.selected_video = None;
+        self.community.live_playback.return_to_video_mode();
         self.community.active_live_stream = None;
+        self.community.live_chat.close();
+        self._live_chat_task = None;
         self.show_info_sidebar = false;
         self.subtitle_menu_open = false;
         self.quality_menu_open = false;
         self.audio_menu_open = false;
-        self.audio.filter_focused = false;
         self.selected_variant_url = None;
         self.error_details_open = false;
         self.eof_advanced = false;
@@ -254,7 +318,7 @@ impl NosTubeApp {
         let duration_hint = track.duration_secs as f64;
         self.playback = PlaybackState {
             buffering: true,
-            position: 0.0,
+            position: start_secs,
             duration: duration_hint,
             volume: if current_state.volume > 0.0 || current_state.muted {
                 current_state.volume
@@ -263,6 +327,7 @@ impl NosTubeApp {
             },
             speed: 1.0,
             muted: current_state.muted,
+            paused: start_paused,
             eof: false,
             status_text: tr(lang, "player.connecting").to_string(),
             current_url: urls.first().cloned(),
@@ -275,8 +340,11 @@ impl NosTubeApp {
             queue
         };
         self.audio.selected = Some(track);
-        self.player.load_urls(urls, Vec::new(), 0.0);
-        self.note_user_activity();
+        if start_paused {
+            self.player.load_urls_paused(urls, Vec::new(), start_secs);
+        } else {
+            self.player.load_urls(urls, Vec::new(), start_secs);
+        }
         cx.notify();
     }
 
@@ -285,7 +353,12 @@ impl NosTubeApp {
             return false;
         };
         let queue = self.audio.queue.clone();
-        self.open_audio_track(next, queue, cx);
+        // While browsing, the next track plays on without pulling the user to the player.
+        self.start_audio_track(next, queue, 0.0, false, cx);
+        if !self.is_gallery_mode() {
+            self.main_view_mode = MainViewMode::AudioPlayer;
+            self.note_user_activity();
+        }
         true
     }
 
@@ -324,8 +397,9 @@ impl NosTubeApp {
         let preview_only = track.preview_only;
         let click_track = track.clone();
         let click_queue = queue.to_vec();
-        let author_pubkey = track.pubkey.clone();
-        let clickable_author = is_real_author_pubkey(&author_pubkey);
+        let artist_name = track.artist.clone();
+        let uploader = track.pubkey.clone();
+        let clickable_author = !track.artist.trim().is_empty();
 
         let cover = div()
             .relative()
@@ -434,7 +508,11 @@ impl NosTubeApp {
             .flex_col()
             .gap_2()
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.open_audio_track(click_track.clone(), click_queue.clone(), cx);
+                if is_current {
+                    this.toggle_playback(cx);
+                } else {
+                    this.play_audio_track(click_track.clone(), click_queue.clone(), cx);
+                }
             }))
             .child(cover)
             .child(
@@ -465,7 +543,7 @@ impl NosTubeApp {
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
-                                this.open_audio_artist(author_pubkey.clone(), cx);
+                                this.open_audio_artist(artist_name.clone(), uploader.clone(), cx);
                             }))
                             .child(artist)
                             .into_any_element()
@@ -522,7 +600,8 @@ impl NosTubeApp {
         let cover_slot = self.image(ImageKind::Cover, album.cover_url.as_deref(), &album.pubkey);
         let cover_size = (card_width - 16.0).max(120.0);
         let album_key = album.album_key.clone();
-        let artist_pk = album.pubkey.clone();
+        let artist_name = album.artist.clone();
+        let uploader = album.pubkey.clone();
         let year = album
             .released
             .as_deref()
@@ -622,7 +701,7 @@ impl NosTubeApp {
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
-                                this.open_audio_artist(artist_pk.clone(), cx);
+                                this.open_audio_artist(artist_name.clone(), uploader.clone(), cx);
                             }))
                             .child(truncate_chars(&single_line(&album.artist), 30)),
                     )
@@ -652,7 +731,8 @@ impl NosTubeApp {
             &artist.pubkey,
         );
         let art_size = (card_width - 28.0).max(110.0);
-        let pk = artist.pubkey.clone();
+        let artist_name = artist.name.clone();
+        let uploader = artist.pubkey.clone();
         let meta = if artist.album_count > 0 {
             format!(
                 "{} · {}",
@@ -692,7 +772,7 @@ impl NosTubeApp {
             .items_center()
             .gap_2p5()
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.open_audio_artist(pk.clone(), cx);
+                this.open_audio_artist(artist_name.clone(), uploader.clone(), cx);
             }))
             .child(
                 div()
@@ -760,9 +840,16 @@ impl NosTubeApp {
         let lang = self.settings.language;
         let available = self.page_grid_width(window);
         let (card_width, cols) = grid_card_width(available, 185.0, AUDIO_CARD_GAP, 8);
-        let counts = self.audio.catalog.counts();
+        let has_local = self.audio.catalog.has_local_tracks();
+        let source = if has_local {
+            self.audio.source_filter
+        } else {
+            AudioSourceFilter::All
+        };
+        let counts = self.audio.catalog.counts_for(source);
         let tab = self.audio.browse_tab;
         let query = self.audio.filter.text.clone();
+        let is_searching = !query.trim().is_empty();
 
         let sub_tab = |id: &'static str, label: String, target: AudioBrowseTab| {
             let active = tab == target;
@@ -805,9 +892,53 @@ impl NosTubeApp {
                 .child(label)
         };
 
+        let source_control = has_local.then(|| {
+            crate::ui_controls::segmented_control(vec![
+                crate::ui_controls::SegmentItem {
+                    id: "audio-source-all".into(),
+                    label: tr(lang, "audio.source_all").into(),
+                    active: source == AudioSourceFilter::All,
+                    on_click: Box::new(cx.listener(|this, _, _, cx| {
+                        this.audio.source_filter = AudioSourceFilter::All;
+                        this.refresh_audio_search(cx);
+                        this.page_scroll_handles
+                            .audio
+                            .set_offset(point(px(0.0), px(0.0)));
+                        cx.notify();
+                    })),
+                },
+                crate::ui_controls::SegmentItem {
+                    id: "audio-source-local".into(),
+                    label: tr(lang, "audio.source_local").into(),
+                    active: source == AudioSourceFilter::Local,
+                    on_click: Box::new(cx.listener(|this, _, _, cx| {
+                        this.audio.source_filter = AudioSourceFilter::Local;
+                        this.refresh_audio_search(cx);
+                        this.page_scroll_handles
+                            .audio
+                            .set_offset(point(px(0.0), px(0.0)));
+                        cx.notify();
+                    })),
+                },
+                crate::ui_controls::SegmentItem {
+                    id: "audio-source-nostr".into(),
+                    label: tr(lang, "audio.source_nostr").into(),
+                    active: source == AudioSourceFilter::Nostr,
+                    on_click: Box::new(cx.listener(|this, _, _, cx| {
+                        this.audio.source_filter = AudioSourceFilter::Nostr;
+                        this.refresh_audio_search(cx);
+                        this.page_scroll_handles
+                            .audio
+                            .set_offset(point(px(0.0), px(0.0)));
+                        cx.notify();
+                    })),
+                },
+            ])
+        });
+
         let filter_box = div()
             .id("audio-filter-input")
-            .w(px(230.0))
+            .w(px(280.0))
             .px_2p5()
             .py_1p5()
             .rounded_md()
@@ -865,80 +996,140 @@ impl NosTubeApp {
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.audio.filter = TextEditBuffer::default();
+                            this.refresh_audio_search(cx);
                             cx.notify();
                         }))
                         .child(icons::icon(icons::Icon::X, 12.0)),
                 )
             });
 
-        let header = div().flex().flex_col().gap_3().px_5().pt_4().pb_3().child(
+        let scan_banner = self.audio.local_scanning.then(|| {
+            let label = super::local_audio::format_scan_progress(lang, self.audio.scan_progress);
             div()
                 .flex()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .justify_between()
-                .gap_3()
+                .flex_col()
+                .gap_1p5()
+                .px_3()
+                .py_2()
+                .rounded_lg()
+                .bg(rgb(BG_CARD))
+                .border_1()
+                .border_color(rgb(BORDER_SUBTLE))
                 .child(
                     div()
                         .flex()
                         .flex_row()
                         .items_center()
                         .gap_2()
-                        .child(sub_tab(
-                            "audio-tab-tracks",
-                            tf(lang, "audio.tab.tracks", &[&counts.tracks.to_string()]),
-                            AudioBrowseTab::Tracks,
-                        ))
-                        .child(sub_tab(
-                            "audio-tab-albums",
-                            tf(lang, "audio.tab.albums", &[&counts.albums.to_string()]),
-                            AudioBrowseTab::Albums,
-                        ))
-                        .child(sub_tab(
-                            "audio-tab-artists",
-                            tf(lang, "audio.tab.artists", &[&counts.artists.to_string()]),
-                            AudioBrowseTab::Artists,
-                        )),
+                        .text_xs()
+                        .text_color(rgb(TEXT_SECONDARY))
+                        .child(icons::icon(icons::Icon::HardDrive, 12.0))
+                        .child(label),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .child(filter_box)
-                        .child(
-                            div()
-                                .id("audio-refresh-btn")
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap_1p5()
-                                .px_3()
-                                .py_1p5()
-                                .rounded_md()
-                                .bg(rgb(BG_BUTTON))
-                                .hover(|s| s.bg(rgb(BG_BUTTON_HOVER)))
-                                .border_1()
-                                .border_color(rgb(BORDER_SUBTLE))
-                                .cursor_pointer()
-                                .text_xs()
-                                .text_color(rgb(TEXT_PRIMARY))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.refresh_audio_feed(cx);
-                                }))
-                                .child(icons::icon(icons::Icon::RefreshCw, 13.0))
-                                .child(if self.audio.loading {
-                                    tr(lang, "common.loading")
-                                } else {
-                                    tr(lang, "common.refresh")
-                                }),
-                        ),
-                ),
-        );
+                .child(super::local_audio::scan_progress_bar(
+                    self.audio.scan_progress,
+                ))
+        });
 
-        let body: AnyElement = if self.audio.loading && self.audio.catalog.tracks.is_empty() {
+        let is_busy = self.audio.loading || self.audio.local_scanning;
+        let header = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .px_5()
+            .pt_4()
+            .pb_3()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .when(!is_searching, |el| {
+                                el.child(sub_tab(
+                                    "audio-tab-tracks",
+                                    tf(lang, "audio.tab.tracks", &[&counts.tracks.to_string()]),
+                                    AudioBrowseTab::Tracks,
+                                ))
+                                .child(sub_tab(
+                                    "audio-tab-albums",
+                                    tf(lang, "audio.tab.albums", &[&counts.albums.to_string()]),
+                                    AudioBrowseTab::Albums,
+                                ))
+                                .child(sub_tab(
+                                    "audio-tab-artists",
+                                    tf(lang, "audio.tab.artists", &[&counts.artists.to_string()]),
+                                    AudioBrowseTab::Artists,
+                                ))
+                            })
+                            .when(is_searching, |el| {
+                                el.child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .child(tf(lang, "audio.search_heading", &[query.trim()])),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .children(source_control)
+                            .child(filter_box)
+                            .child(
+                                div()
+                                    .id("audio-refresh-btn")
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .px_3()
+                                    .py_1p5()
+                                    .rounded_md()
+                                    .bg(rgb(BG_BUTTON))
+                                    .hover(|s| s.bg(rgb(BG_BUTTON_HOVER)))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .cursor_pointer()
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if this.audio.source_filter == AudioSourceFilter::Local {
+                                            this.scan_local_music_folders(true, cx);
+                                        } else {
+                                            this.refresh_audio_feed(cx);
+                                            if !this.settings.music_folders.is_empty() {
+                                                this.scan_local_music_folders(false, cx);
+                                            }
+                                        }
+                                    }))
+                                    .child(icons::icon(icons::Icon::RefreshCw, 13.0))
+                                    .child(if is_busy {
+                                        tr(lang, "common.loading")
+                                    } else {
+                                        tr(lang, "common.refresh")
+                                    }),
+                            ),
+                    ),
+            )
+            .children(scan_banner);
+
+        let body: AnyElement = if is_searching {
+            self.render_audio_search_results(card_width, cols, cx)
+        } else if self.audio.loading && self.audio.catalog.tracks.is_empty() {
             div()
                 .flex_1()
                 .flex()
@@ -967,7 +1158,7 @@ impl NosTubeApp {
             match tab {
                 AudioBrowseTab::Tracks => {
                     let tracks: Arc<Vec<AudioTrack>> =
-                        Arc::new(self.audio.catalog.filtered_tracks(&query));
+                        Arc::new(self.audio.catalog.browse_tracks(source));
                     if tracks.is_empty() {
                         div()
                             .p_8()
@@ -1010,7 +1201,7 @@ impl NosTubeApp {
                 }
                 AudioBrowseTab::Albums => {
                     let albums: Arc<Vec<AlbumSummary>> =
-                        Arc::new(self.audio.catalog.filtered_albums(&query));
+                        Arc::new(self.audio.catalog.browse_albums(source));
                     if albums.is_empty() {
                         div()
                             .p_8()
@@ -1052,7 +1243,7 @@ impl NosTubeApp {
                 }
                 AudioBrowseTab::Artists => {
                     let artists: Arc<Vec<ArtistSummary>> =
-                        Arc::new(self.audio.catalog.filtered_artists(&query));
+                        Arc::new(self.audio.catalog.browse_artists(source));
                     if artists.is_empty() {
                         div()
                             .p_8()

@@ -29,6 +29,21 @@ impl TextInputHost for SettingsWindow {
     }
 }
 
+/// Normalizes an optional HTTP(S) service URL, falling back to `default` when empty.
+/// Returns `None` for non-HTTP schemes or URLs without a host.
+fn normalize_http_url(raw: &str, default: &str) -> Option<String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Some(default.to_string());
+    }
+    let parsed = url::Url::parse(trimmed).ok()?;
+    if matches!(parsed.scheme(), "http" | "https") && parsed.has_host() {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
+}
+
 impl SettingsWindow {
     /// The text input on the current tab, if it has one.
     pub(super) fn tab_input(&mut self) -> Option<&mut TextEditBuffer> {
@@ -55,15 +70,10 @@ impl SettingsWindow {
 
     pub(super) fn save_search_service_url(&mut self, cx: &mut Context<Self>) {
         let lang = self.main_app.read(cx).settings.language;
-        let raw = self.search_service_input.text.trim().trim_end_matches('/');
-        let normalized = if raw.is_empty() {
-            crate::nostr_feed::SEARCH_SERVICE_URL.to_string()
-        } else if let Ok(parsed) = url::Url::parse(raw)
-            && matches!(parsed.scheme(), "http" | "https")
-            && parsed.has_host()
-        {
-            raw.to_string()
-        } else {
+        let Some(normalized) = normalize_http_url(
+            &self.search_service_input.text,
+            crate::nostr_feed::SEARCH_SERVICE_URL,
+        ) else {
             self.input_error = Some(tr(lang, "settings.general.invalid_url").to_string());
             cx.notify();
             return;
@@ -80,15 +90,10 @@ impl SettingsWindow {
 
     pub(super) fn save_image_proxy_url(&mut self, cx: &mut Context<Self>) {
         let lang = self.main_app.read(cx).settings.language;
-        let raw = self.image_proxy_input.text.trim().trim_end_matches('/');
-        let normalized = if raw.is_empty() {
-            crate::nostr_feed::IMGPROXY_BASE_URL.to_string()
-        } else if let Ok(parsed) = url::Url::parse(raw)
-            && matches!(parsed.scheme(), "http" | "https")
-            && parsed.has_host()
-        {
-            raw.to_string()
-        } else {
+        let Some(normalized) = normalize_http_url(
+            &self.image_proxy_input.text,
+            crate::nostr_feed::IMGPROXY_BASE_URL,
+        ) else {
             self.input_error = Some(tr(lang, "settings.general.invalid_url").to_string());
             cx.notify();
             return;
@@ -238,5 +243,44 @@ impl SettingsWindow {
             TextKeyOutcome::Edited => self.text_input_changed(cx),
             TextKeyOutcome::Typed | TextKeyOutcome::Ignored => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_http_url;
+
+    #[test]
+    fn normalize_http_url_uses_default_when_blank() {
+        assert_eq!(
+            normalize_http_url("   ", "https://example.com").as_deref(),
+            Some("https://example.com")
+        );
+    }
+
+    #[test]
+    fn normalize_http_url_strips_trailing_slashes_and_accepts_http_and_https() {
+        assert_eq!(
+            normalize_http_url(" https://search.example.com/// ", "https://default.test")
+                .as_deref(),
+            Some("https://search.example.com")
+        );
+        assert_eq!(
+            normalize_http_url("http://127.0.0.1:8080/", "https://default.test").as_deref(),
+            Some("http://127.0.0.1:8080")
+        );
+    }
+
+    #[test]
+    fn normalize_http_url_rejects_non_http_and_hostless_urls() {
+        assert_eq!(
+            normalize_http_url("wss://relay.example.com", "https://default.test"),
+            None
+        );
+        assert_eq!(
+            normalize_http_url("not a url", "https://default.test"),
+            None
+        );
+        assert_eq!(normalize_http_url("https://", "https://default.test"), None);
     }
 }

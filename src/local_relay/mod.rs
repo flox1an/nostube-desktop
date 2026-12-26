@@ -79,6 +79,9 @@ pub async fn ingest<'a>(events: impl IntoIterator<Item = &'a Event>) {
 pub fn videos() -> Filter {
     Filter::new().kinds([21, 22, 34235, 34236].map(nostr::prelude::Kind::from_u16))
 }
+pub fn audio() -> Filter {
+    Filter::new().kinds([31337, 34139, 36787].map(nostr::prelude::Kind::from_u16))
+}
 pub fn subscription_filters(followed: &[String]) -> Vec<Filter> {
     followed
         .chunks(50)

@@ -1,5 +1,5 @@
 use super::{
-    cached, store, subscription_filters,
+    audio, cached, store, subscription_filters,
     sync::{self, Plan},
     videos,
 };
@@ -55,6 +55,10 @@ impl ChangeBatch {
         self.has_kind(&[5, 21, 22, 34235, 34236])
     }
 
+    fn audio(&self) -> bool {
+        self.has_kind(&[31337, 34139, 36787])
+    }
+
     /// Own reactions, lists and deletions, or new videos from followed channels.
     fn account(&self, owner: Option<&str>, followed: &[String]) -> bool {
         if self.missed {
@@ -88,6 +92,7 @@ pub struct LocalState {
     plan: Option<watch::Sender<Plan>>,
     listener: Option<Task<()>>,
     feed: Option<Task<()>>,
+    audio: Option<Task<()>>,
     account: Option<Task<()>>,
     comments: Option<Task<()>>,
     author: Option<Task<()>>,
@@ -148,6 +153,9 @@ impl NosTubeApp {
                         if batch.feed() {
                             app.read_local_feed(cx);
                         }
+                        if batch.audio() {
+                            app.read_local_audio(cx);
+                        }
                         let owner = app.session_state.scope.pubkey().map(str::to_string);
                         if batch.account(owner.as_deref(), &app.community.follows.followed_pubkeys)
                         {
@@ -190,13 +198,31 @@ impl NosTubeApp {
         )
     }
 
+    pub(crate) fn audio_on_stage(&self) -> bool {
+        matches!(
+            self.main_view_mode,
+            crate::MainViewMode::AudioGrid
+                | crate::MainViewMode::AudioArtist
+                | crate::MainViewMode::AudioAlbum
+                | crate::MainViewMode::AudioPlayer
+        )
+    }
+
     pub(crate) fn update_sync(&self) {
         let Some(tx) = &self.local.plan else { return };
+        let relays = self
+            .session_state
+            .relay_plan(&self.settings.relays)
+            .read_relays;
+        let mut audio_relays = relays.clone();
+        for extra in crate::audio::AUDIO_DISCOVERY_RELAYS {
+            if !audio_relays.iter().any(|r| r.eq_ignore_ascii_case(extra)) {
+                audio_relays.push((*extra).to_string());
+            }
+        }
         let plan = Plan {
-            relays: self
-                .session_state
-                .relay_plan(&self.settings.relays)
-                .read_relays,
+            relays,
+            audio_relays,
             owner: self.session_state.scope.pubkey().map(str::to_string),
             authors: self.community.follows.followed_pubkeys.clone(),
             video: self
@@ -205,6 +231,7 @@ impl NosTubeApp {
                 .filter(|_| self.video_on_stage())
                 .filter(|v| crate::is_hex_event_id(&v.id))
                 .map(|v| v.video_ref()),
+            audio_active: self.audio_on_stage(),
             inactive: self.window_inactive,
         };
         tx.send_if_modified(|old| {
@@ -215,6 +242,61 @@ impl NosTubeApp {
                 true
             }
         });
+    }
+
+    /// Projects audio events newly synced into the local relay (`events.sqlite3`) into the
+    /// SQLite audio catalog index (`audio_catalog.sqlite`) and refreshes the live view.
+    pub(crate) fn read_local_audio(&mut self, cx: &mut Context<Self>) {
+        if self.local.plan.is_none() {
+            return;
+        }
+        let servers = self.settings.active_blossom_servers();
+        let task = self.runtime.spawn(async move {
+            let events = cached(audio().limit(1500)).await;
+            if events.is_empty() {
+                return None;
+            }
+            let mut tracks = Vec::new();
+            let mut albums = Vec::new();
+            for ev in &events {
+                match ev.kind.as_u16() {
+                    crate::audio::KIND_MUSIC_TRACK | crate::audio::KIND_AUDIO_TRACK => {
+                        if let Some(track) = crate::audio::parse_audio_event(ev, &servers) {
+                            tracks.push(track);
+                        }
+                    }
+                    crate::audio::KIND_MUSIC_COLLECTION => {
+                        if let Some(album) = crate::audio::parse_album_event(ev) {
+                            albums.push(album);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if tracks.is_empty() && albums.is_empty() {
+                return None;
+            }
+            tokio::task::spawn_blocking(move || {
+                let mut db = crate::audio::catalog_db::AudioCatalogDb::open_default().ok()?;
+                let _ = db.upsert_tracks(&tracks);
+                let _ = db.upsert_albums(&albums);
+                db.snapshot().ok()
+            })
+            .await
+            .ok()
+            .flatten()
+        });
+        self.local.audio = Some(cx.spawn(async move |this, cx| {
+            let Ok(Some(snapshot)) = task.await else {
+                return;
+            };
+            let _ = this.update(cx, |app, cx| {
+                app.audio.catalog = snapshot;
+                app.audio.db_loaded = true;
+                app.refresh_audio_search(cx);
+                cx.notify();
+            });
+        }));
     }
 
     pub(crate) fn read_local_feed(&mut self, cx: &mut Context<Self>) {

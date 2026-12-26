@@ -1,24 +1,28 @@
 mod accent_picker;
+mod account_section;
 mod appearance_section;
+mod blossom_section;
 mod cache_section;
+mod file_types;
 mod filter_section;
-mod general_and_network;
+mod general_section;
 mod inputs;
+mod local_relay_section;
 mod playback_section;
 mod relay_sections;
 mod wallet_section;
+mod widgets;
 
-use crate::accent;
 use gpui::{
-    AnyElement, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, ScrollHandle, SharedString,
-    Task, Window, div, prelude::*, px, rgb, rgba,
+    AnyElement, Context, Entity, FocusHandle, KeyDownEvent, ScrollHandle, SharedString, Task,
+    Window, div, point, prelude::*, px, rgb,
 };
 
-use crate::text_edit::TextEditBuffer;
-
 use crate::i18n::tr;
+use crate::icons::{Icon, icon};
+use crate::text_edit::TextEditBuffer;
 use crate::ui_controls::{
-    CARD_BORDER, CONTENT_PANEL_BG, DIVIDER, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
+    CARD_BORDER, CONTENT_PANEL_BG, DIVIDER, TEXT_MUTED, TEXT_PRIMARY, disclosure_row,
     platform_shortcut, sidebar_bg, sidebar_nav_item,
 };
 use crate::{CloseWindow, NosTubeApp, ShowSystemEmojiAction};
@@ -61,6 +65,7 @@ pub(crate) struct SettingsWindow {
     pub(super) focus_handle: FocusHandle,
     pub(super) tab: SettingsTab,
     pub(super) advanced_expanded: bool,
+    pub(super) file_formats_expanded: bool,
     pub(super) input_active: bool,
     pub(super) general_field: GeneralInputField,
     pub(super) search_service_input: TextEditBuffer,
@@ -124,12 +129,18 @@ impl SettingsWindow {
                 app.load_moderation_presets(cx);
             });
         }
+        if !main_app.read(cx).settings.music_folders.is_empty() {
+            main_app.update(cx, |app, _| {
+                app.ensure_audio_db_loaded();
+            });
+        }
         cx.observe(&main_app, |_, _, cx| cx.notify()).detach();
         let mut this = Self {
             main_app,
             focus_handle,
             tab,
-            advanced_expanded: false,
+            advanced_expanded: Self::is_advanced_tab(tab),
+            file_formats_expanded: false,
             input_active: false,
             general_field: GeneralInputField::SearchService,
             search_service_input,
@@ -237,41 +248,37 @@ impl SettingsWindow {
         .detach();
     }
 
+    /// Switches the active settings pane, ensuring advanced expansion, input reset,
+    /// scroll reset, and tab-specific refreshes stay consistent across mouse and keyboard.
     pub(crate) fn show_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
+        let changed = self.tab != tab;
         self.tab = tab;
+        if Self::is_advanced_tab(tab) {
+            self.advanced_expanded = true;
+        }
         self.input_active = false;
         self.input_error = None;
         self.nip65_error = None;
         self.private_relay_error = None;
+        if changed {
+            self.scroll_handle.set_offset(point(px(0.0), px(0.0)));
+        }
         if tab == SettingsTab::Relays {
             self.sync_nip65_draft_from_app(cx);
+        }
+        if matches!(tab, SettingsTab::Cache | SettingsTab::LocalRelay) && self.relay_stats.is_none()
+        {
+            self.refresh_relay_stats(cx);
         }
         cx.notify();
     }
 
     fn visible_tabs(&self) -> Vec<SettingsTab> {
-        let mut tabs = vec![
-            SettingsTab::General,
-            SettingsTab::Appearance,
-            SettingsTab::Playback,
-            SettingsTab::ContentFilter,
-            SettingsTab::Cache,
-            SettingsTab::Account,
-            SettingsTab::Wallet,
-        ];
-        if self.advanced_expanded {
-            tabs.push(SettingsTab::Relays);
-            tabs.push(SettingsTab::Blossom);
-            tabs.push(SettingsTab::LocalRelay);
-        }
-        tabs
+        visible_tabs_for(self.advanced_expanded)
     }
 
     fn is_advanced_tab(tab: SettingsTab) -> bool {
-        matches!(
-            tab,
-            SettingsTab::Relays | SettingsTab::Blossom | SettingsTab::LocalRelay
-        )
+        is_advanced_tab(tab)
     }
 
     fn handle_key_down(
@@ -301,14 +308,9 @@ impl SettingsWindow {
                     let tabs = self.visible_tabs();
                     if let Some(pos) = tabs.iter().position(|&t| t == self.tab) {
                         if pos + 1 < tabs.len() {
-                            self.tab = tabs[pos + 1];
-                            self.input_error = None;
-                            cx.notify();
+                            self.show_tab(tabs[pos + 1], cx);
                         } else if !self.advanced_expanded {
-                            self.advanced_expanded = true;
-                            self.tab = SettingsTab::Relays;
-                            self.input_error = None;
-                            cx.notify();
+                            self.show_tab(SettingsTab::Relays, cx);
                         }
                     }
                 }
@@ -317,16 +319,12 @@ impl SettingsWindow {
                     if let Some(pos) = tabs.iter().position(|&t| t == self.tab)
                         && pos > 0
                     {
-                        self.tab = tabs[pos - 1];
-                        self.input_error = None;
-                        cx.notify();
+                        self.show_tab(tabs[pos - 1], cx);
                     }
                 }
                 "left" if Self::is_advanced_tab(self.tab) => {
                     self.advanced_expanded = false;
-                    self.tab = SettingsTab::Wallet;
-                    self.input_error = None;
-                    cx.notify();
+                    self.show_tab(SettingsTab::Wallet, cx);
                 }
                 _ => {}
             }
@@ -345,7 +343,7 @@ impl Render for SettingsWindow {
             SharedString::from(settings.active_blossom_servers().len().to_string());
 
         let nav_item = |id: &'static str,
-                        icon: &'static str,
+                        nav_icon: Icon,
                         label: &'static str,
                         badge: Option<SharedString>,
                         tab: SettingsTab,
@@ -353,7 +351,7 @@ impl Render for SettingsWindow {
                         cx: &mut Context<Self>| {
             sidebar_nav_item(
                 id,
-                icon,
+                icon(nav_icon, 13.0),
                 label,
                 badge,
                 active,
@@ -362,66 +360,36 @@ impl Render for SettingsWindow {
         };
 
         let content: AnyElement = match self.tab {
-            SettingsTab::General => general_and_network::render_general(self, &settings, cx),
+            SettingsTab::General => general_section::render_general(self, &settings, cx),
             SettingsTab::Appearance => appearance_section::render_appearance(self, &settings, cx),
             SettingsTab::Playback => playback_section::render_playback(self, &settings, cx),
             SettingsTab::ContentFilter => {
                 filter_section::render_content_filter(self, &settings, cx)
             }
             SettingsTab::Cache => cache_section::render_cache(self, &settings, cx),
-            SettingsTab::Account => general_and_network::render_account(self, &settings, cx),
+            SettingsTab::Account => account_section::render_account(self, &settings, cx),
             SettingsTab::Wallet => wallet_section::render_wallet(self, &settings, cx),
-            SettingsTab::Relays => general_and_network::render_relays(self, &settings, cx),
-            SettingsTab::Blossom => general_and_network::render_blossom(self, &settings, cx),
-            SettingsTab::LocalRelay => general_and_network::render_local_relay(self, &settings, cx),
+            SettingsTab::Relays => relay_sections::render_relays(self, &settings, cx),
+            SettingsTab::Blossom => blossom_section::render_blossom(self, &settings, cx),
+            SettingsTab::LocalRelay => local_relay_section::render_local_relay(self, &settings, cx),
         };
 
-        let advanced_chevron = crate::icons::icon(
-            if self.advanced_expanded {
-                crate::icons::Icon::ChevronDown
-            } else {
-                crate::icons::Icon::ChevronRight
+        let entity = cx.entity();
+        let advanced_toggle = disclosure_row(
+            "settings-advanced-toggle",
+            self.advanced_expanded,
+            tr(lang, "settings.tab.advanced"),
+            move |_, cx| {
+                entity.update(cx, |this, cx| {
+                    this.advanced_expanded = !this.advanced_expanded;
+                    if !this.advanced_expanded && Self::is_advanced_tab(this.tab) {
+                        this.show_tab(SettingsTab::Wallet, cx);
+                    } else {
+                        cx.notify();
+                    }
+                });
             },
-            12.0,
         );
-        let advanced_toggle = div()
-            .id("settings-advanced-toggle")
-            .w_full()
-            .px(px(10.0))
-            .py(px(7.0))
-            .rounded(px(7.0))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_2()
-            .cursor_pointer()
-            .text_color(rgb(TEXT_SECONDARY))
-            .hover(|s| s.bg(rgba(0xffffff0a)).text_color(rgb(TEXT_PRIMARY)))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.advanced_expanded = !this.advanced_expanded;
-                if !this.advanced_expanded && Self::is_advanced_tab(this.tab) {
-                    this.tab = SettingsTab::Wallet;
-                    this.input_active = false;
-                    this.input_error = None;
-                }
-                cx.notify();
-            }))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .flex_shrink_0()
-                    .text_color(rgb(TEXT_MUTED))
-                    .child(advanced_chevron),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_xs()
-                    .child(tr(lang, "settings.tab.advanced")),
-            );
 
         let mut nav_list = div()
             .flex()
@@ -429,7 +397,7 @@ impl Render for SettingsWindow {
             .gap(px(2.0))
             .child(nav_item(
                 "settings-tab-general",
-                "⚙",
+                Icon::Settings,
                 tr(lang, "settings.tab.general"),
                 None,
                 SettingsTab::General,
@@ -438,63 +406,25 @@ impl Render for SettingsWindow {
             ))
             .child(nav_item(
                 "settings-tab-appearance",
-                "◐",
+                Icon::Sparkles,
                 tr(lang, "settings.tab.appearance"),
                 None,
                 SettingsTab::Appearance,
                 self.tab == SettingsTab::Appearance,
                 cx,
             ))
-            .child({
-                let active = self.tab == SettingsTab::Playback;
-                let mut row = div()
-                    .id("settings-tab-playback")
-                    .w_full()
-                    .px(px(10.0))
-                    .py(px(7.0))
-                    .rounded(px(7.0))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.tab = SettingsTab::Playback;
-                        this.input_active = false;
-                        this.input_error = None;
-                        cx.notify();
-                    }));
-                if active {
-                    row = row
-                        .bg(rgba(accent::tint(0x26)))
-                        .text_color(rgb(TEXT_PRIMARY))
-                        .font_weight(FontWeight::SEMIBOLD);
-                } else {
-                    row = row
-                        .text_color(rgb(TEXT_SECONDARY))
-                        .font_weight(FontWeight::MEDIUM)
-                        .hover(|s| s.bg(rgba(0xffffff0a)).text_color(rgb(TEXT_PRIMARY)));
-                }
-                row.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .flex_shrink_0()
-                        .text_color(rgb(if active { accent::text() } else { TEXT_MUTED }))
-                        .child(crate::icons::icon(crate::icons::Icon::Play, 11.0)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(13.0))
-                        .child(tr(lang, "settings.tab.playback")),
-                )
-            })
+            .child(nav_item(
+                "settings-tab-playback",
+                Icon::Play,
+                tr(lang, "settings.tab.playback"),
+                None,
+                SettingsTab::Playback,
+                self.tab == SettingsTab::Playback,
+                cx,
+            ))
             .child(nav_item(
                 "settings-tab-filter",
-                "⊘",
+                Icon::Shield,
                 tr(lang, "settings.tab.content_filter"),
                 None,
                 SettingsTab::ContentFilter,
@@ -503,7 +433,7 @@ impl Render for SettingsWindow {
             ))
             .child(nav_item(
                 "settings-tab-cache",
-                "◫",
+                Icon::HardDrive,
                 tr(lang, "settings.tab.cache"),
                 None,
                 SettingsTab::Cache,
@@ -512,7 +442,7 @@ impl Render for SettingsWindow {
             ))
             .child(nav_item(
                 "settings-tab-account",
-                "◉",
+                Icon::User,
                 tr(lang, "settings.tab.account"),
                 None,
                 SettingsTab::Account,
@@ -521,21 +451,21 @@ impl Render for SettingsWindow {
             ))
             .child(nav_item(
                 "settings-tab-wallet",
-                "ϟ",
+                Icon::Zap,
                 tr(lang, "settings.tab.wallet"),
                 None,
                 SettingsTab::Wallet,
                 self.tab == SettingsTab::Wallet,
                 cx,
             ))
-            .child(div().h(px(1.0)).mx_2().my_2().bg(rgba(DIVIDER)))
+            .child(div().h(px(1.0)).mx_2().my_2().bg(gpui::rgba(DIVIDER)))
             .child(advanced_toggle);
 
         if self.advanced_expanded {
             nav_list = nav_list
                 .child(div().pl_2().child(nav_item(
                     "settings-tab-relays",
-                    "⇄",
+                    Icon::Radio,
                     tr(lang, "settings.tab.relays"),
                     Some(active_relays),
                     SettingsTab::Relays,
@@ -544,7 +474,7 @@ impl Render for SettingsWindow {
                 )))
                 .child(div().pl_2().child(nav_item(
                     "settings-tab-blossom",
-                    "✿",
+                    Icon::Server,
                     tr(lang, "settings.tab.blossom"),
                     Some(active_blossom),
                     SettingsTab::Blossom,
@@ -553,7 +483,7 @@ impl Render for SettingsWindow {
                 )))
                 .child(div().pl_2().child(nav_item(
                     "settings-tab-local-relay",
-                    "⌘",
+                    Icon::Database,
                     tr(lang, "settings.tab.local_relay"),
                     None,
                     SettingsTab::LocalRelay,
@@ -596,7 +526,7 @@ impl Render for SettingsWindow {
             .rounded(px(12.0))
             .bg(rgb(CONTENT_PANEL_BG))
             .border_1()
-            .border_color(rgba(CARD_BORDER))
+            .border_color(gpui::rgba(CARD_BORDER))
             .overflow_hidden()
             .flex()
             .flex_col()
@@ -642,5 +572,49 @@ impl Render for SettingsWindow {
             .text_color(rgb(TEXT_PRIMARY))
             .child(sidebar)
             .child(right_shell)
+    }
+}
+
+fn is_advanced_tab(tab: SettingsTab) -> bool {
+    matches!(
+        tab,
+        SettingsTab::Relays | SettingsTab::Blossom | SettingsTab::LocalRelay
+    )
+}
+
+fn visible_tabs_for(advanced_expanded: bool) -> Vec<SettingsTab> {
+    let mut tabs = vec![
+        SettingsTab::General,
+        SettingsTab::Appearance,
+        SettingsTab::Playback,
+        SettingsTab::ContentFilter,
+        SettingsTab::Cache,
+        SettingsTab::Account,
+        SettingsTab::Wallet,
+    ];
+    if advanced_expanded {
+        tabs.push(SettingsTab::Relays);
+        tabs.push(SettingsTab::Blossom);
+        tabs.push(SettingsTab::LocalRelay);
+    }
+    tabs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SettingsTab, is_advanced_tab, visible_tabs_for};
+
+    #[test]
+    fn advanced_tabs_are_hidden_until_expanded() {
+        let collapsed = visible_tabs_for(false);
+        assert!(collapsed.iter().all(|&t| !is_advanced_tab(t)));
+
+        let expanded = visible_tabs_for(true);
+        assert_eq!(expanded.len(), collapsed.len() + 3);
+        assert!(expanded.ends_with(&[
+            SettingsTab::Relays,
+            SettingsTab::Blossom,
+            SettingsTab::LocalRelay,
+        ]));
     }
 }

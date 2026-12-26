@@ -43,6 +43,7 @@ struct ControlContext {
     fallback_index: usize,
     pending_subtitles: Vec<String>,
     pending_start_secs: Option<f64>,
+    pending_start_paused: bool,
     subtitles_loaded: bool,
     loaded_sub_sids: HashMap<usize, i64>,
     file_loaded: bool,
@@ -141,13 +142,13 @@ impl ControlContext {
         };
         self.switching_file = rc >= 0;
         if rc >= 0 {
-            let _ = set_flag_property(self.mpv, c"pause", false);
+            let _ = set_flag_property(self.mpv, c"pause", self.pending_start_paused);
         }
 
         let mut st = lock_unpoisoned(&self.state);
         st.position = start_position;
         st.duration = 0.0;
-        st.paused = false;
+        st.paused = self.pending_start_paused;
         st.eof = false;
         st.current_url = Some(source.url);
         if rc < 0 {
@@ -168,6 +169,7 @@ impl ControlContext {
                 urls,
                 subtitles,
                 start_secs,
+                start_paused,
                 load,
             } => {
                 self.load = load;
@@ -180,6 +182,7 @@ impl ControlContext {
                     self.fallback_index = 0;
                     self.pending_subtitles.clear();
                     self.pending_start_secs = None;
+                    self.pending_start_paused = false;
                     self.subtitles_loaded = false;
                     self.loaded_sub_sids.clear();
                     self.file_loaded = false;
@@ -210,6 +213,7 @@ impl ControlContext {
                 self.fallback_index = 0;
                 self.pending_subtitles = subtitles;
                 self.pending_start_secs = sanitize_start_secs(start_secs);
+                self.pending_start_paused = start_paused;
                 self.loaded_sub_sids.clear();
                 self.video_w.store(0, Ordering::Relaxed);
                 self.video_h.store(0, Ordering::Relaxed);
@@ -233,6 +237,7 @@ impl ControlContext {
                 self.fallback_index = 0;
                 self.pending_subtitles.clear();
                 self.pending_start_secs = None;
+                self.pending_start_paused = false;
                 self.stepping_frame = false;
                 self.subtitles_loaded = false;
                 self.loaded_sub_sids.clear();
@@ -694,6 +699,7 @@ pub(super) fn control_loop(
         fallback_index: 0,
         pending_subtitles: Vec::new(),
         pending_start_secs: None,
+        pending_start_paused: false,
         subtitles_loaded: false,
         loaded_sub_sids: HashMap::new(),
         file_loaded: false,

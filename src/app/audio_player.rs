@@ -2,19 +2,12 @@
 //! - Dynamic two-color cover-art gradient + soft blurred cover backdrop
 //! - Centered large square cover art with crisp elevation
 //! - Clean music-first transport controls (scrubbable progress bar, large circular Play/Pause,
-//!   previous/next track, ±10s seek, volume slider)
+//!   previous/next track, shuffle, repeat, volume slider)
 
+use super::audio_layout::{Full, PADDING, PlayerLayout, player_layout};
 use crate::audio::palette::CoverPalette;
 use crate::*;
 use gpui::{linear_color_stop, linear_gradient};
-
-const COVER_MAX_PX: f32 = 300.0;
-const COVER_MIN_PX: f32 = 190.0;
-
-/// Responsive square cover art side length based on viewport height.
-fn cover_side_px(viewport_height: f32) -> f32 {
-    (viewport_height * 0.38).clamp(COVER_MIN_PX, COVER_MAX_PX)
-}
 
 /// Formats remaining time as `-MM:SS` (or `0:00` when duration is unknown).
 fn format_remaining(position: f64, duration: f64) -> String {
@@ -57,40 +50,39 @@ impl NosTubeApp {
                 (CoverPalette::default(), None)
             };
 
-        let viewport_h = window.viewport_size().height.as_f32();
-        let cover_px = cover_side_px(viewport_h);
+        let viewport = window.viewport_size();
+        let (viewport_w, viewport_h) = (viewport.width.as_f32(), viewport.height.as_f32());
+        let layout = player_layout(viewport_w, viewport_h);
+        let (full, cover_px) = match layout {
+            PlayerLayout::Full(full) => (Some(full), full.cover),
+            PlayerLayout::Compact { cover } => (None, Some(cover)),
+            PlayerLayout::Mini(_) => (None, None),
+        };
+        // What the compact layout shows is only the cover and the bar.
+        let shows = full.unwrap_or(Full {
+            wide: false,
+            cover: None,
+            column: 0.0,
+            large_title: false,
+            utilities: false,
+            album_line: false,
+            genres: false,
+            description: false,
+            modes: false,
+            volume_slider: false,
+            queue_position: false,
+        });
 
         let state = &self.playback;
-        let duration = if state.duration > 0.0 {
-            state.duration
-        } else {
-            track.duration_secs as f64
-        };
-        let display_pos = self.seek_preview_secs.unwrap_or(state.position).max(0.0);
-        let progress_frac = if duration > 0.0 {
-            (display_pos / duration).clamp(0.0, 1.0) as f32
-        } else {
-            0.0
-        };
-        let audible_vol = if state.muted {
-            0.0
-        } else {
-            state.volume.clamp(0.0, 100.0)
-        };
-        let vol_frac = (audible_vol / 100.0) as f32;
-        let vol_icon = if audible_vol <= 0.0 {
-            icons::Icon::VolumeX
-        } else if audible_vol < 50.0 {
-            icons::Icon::Volume1
-        } else {
-            icons::Icon::Volume2
-        };
+        let duration = self.audio_duration();
+        let (display_pos, _) = self.audio_progress();
 
         let has_prev = self.audio.adjacent_track(-1).is_some();
         let has_next = self.audio.adjacent_track(1).is_some();
         let queue_pos = self.audio.queue_position();
-        let author_pubkey = track.pubkey.clone();
-        let clickable_author = is_real_author_pubkey(&author_pubkey);
+        let artist_name = track.artist.clone();
+        let uploader = track.pubkey.clone();
+        let clickable_author = is_real_author_pubkey(&track.pubkey);
 
         let album_key = self
             .audio
@@ -116,139 +108,65 @@ impl NosTubeApp {
         let description = (!track.description.trim().is_empty())
             .then(|| truncate_chars(&single_line(&track.description), 160));
 
-        let progress_bounds = self.progress_bounds.clone();
-        let volume_bounds = self.volume_bounds.clone();
-
-        let cover_box = div()
-            .relative()
-            .w(px(cover_px))
-            .h(px(cover_px))
-            .rounded_2xl()
-            .overflow_hidden()
-            .bg(linear_gradient(
-                135.0,
-                linear_color_stop(rgb(palette.top), 0.0),
-                linear_color_stop(rgb(palette.bottom), 1.0),
-            ))
-            .border_1()
-            .border_color(rgba(0xffffff26))
-            .shadow_lg()
-            .flex()
-            .items_center()
-            .justify_center()
-            .children(cover_slot.observer)
-            .child(if let Some(image) = cover_slot.loaded {
-                img(image)
-                    .size_full()
-                    .object_fit(ObjectFit::Cover)
-                    .into_any_element()
-            } else {
-                div()
-                    .text_color(rgba(0xffffff55))
-                    .child(icons::icon(icons::Icon::Radio, 64.0))
-                    .into_any_element()
-            })
-            .when(track.preview_only, |el| {
-                el.child(
+        let cover_box = cover_px.map(|side| {
+            div()
+                .relative()
+                .flex_shrink_0()
+                .w(px(side))
+                .h(px(side))
+                .rounded_2xl()
+                .overflow_hidden()
+                .bg(linear_gradient(
+                    135.0,
+                    linear_color_stop(rgb(palette.top), 0.0),
+                    linear_color_stop(rgb(palette.bottom), 1.0),
+                ))
+                .border_1()
+                .border_color(rgba(0xffffff26))
+                .shadow_lg()
+                .flex()
+                .items_center()
+                .justify_center()
+                .children(cover_slot.observer)
+                .child(if let Some(image) = cover_slot.loaded {
+                    // The box does not clip the picture to its round corners.
+                    img(image)
+                        .size_full()
+                        .rounded_2xl()
+                        .object_fit(ObjectFit::Cover)
+                        .into_any_element()
+                } else {
                     div()
-                        .absolute()
-                        .top_3()
-                        .left_3()
-                        .px_2()
-                        .py_0p5()
-                        .rounded_full()
-                        .bg(rgba(0x000000b8))
-                        .border_1()
-                        .border_color(rgba(0xfde68a55))
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(0xfde68a))
-                        .child(tr(lang, "audio.preview")),
-                )
-            });
+                        .text_color(rgba(0xffffff55))
+                        .child(icons::icon(icons::Icon::Radio, side * 0.22))
+                        .into_any_element()
+                })
+                .when(track.preview_only && side >= 140.0, |el| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .top_3()
+                            .left_3()
+                            .px_2()
+                            .py_0p5()
+                            .rounded_full()
+                            .bg(rgba(0x000000b8))
+                            .border_1()
+                            .border_color(rgba(0xfde68a55))
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(0xfde68a))
+                            .child(tr(lang, "audio.preview")),
+                    )
+                })
+        });
 
         let progress_bar = div()
             .flex()
             .flex_col()
             .gap_1p5()
             .w_full()
-            .child(
-                div()
-                    .id("audio-progress-track")
-                    .relative()
-                    .w_full()
-                    .h(px(20.0))
-                    .flex()
-                    .items_center()
-                    .cursor_pointer()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                            cx.stop_propagation();
-                            if let Some(bounds) = this.progress_bounds.get()
-                                && bounds.size.width.as_f32() > 1.0
-                            {
-                                let frac = ((event.position.x.as_f32() - bounds.origin.x.as_f32())
-                                    / bounds.size.width.as_f32())
-                                .clamp(0.0, 1.0);
-                                let dur = if this.playback.duration > 0.0 {
-                                    this.playback.duration
-                                } else {
-                                    this.audio
-                                        .selected
-                                        .as_ref()
-                                        .map(|t| t.duration_secs as f64)
-                                        .unwrap_or(0.0)
-                                };
-                                if dur > 0.0 {
-                                    let target = f64::from(frac) * dur;
-                                    this.dragging_seek = true;
-                                    this.seek_preview_secs = Some(target);
-                                    this.player.seek_absolute(target);
-                                    this.last_sent_seek_secs = Some(target);
-                                    this.last_drag_seek = Instant::now();
-                                    cx.notify();
-                                }
-                            }
-                        }),
-                    )
-                    .child(
-                        canvas(
-                            move |bounds, _, _| {
-                                progress_bounds.set(Some(bounds));
-                            },
-                            |_, _, _, _| {},
-                        )
-                        .absolute()
-                        .inset_0(),
-                    )
-                    .child(
-                        div()
-                            .relative()
-                            .w_full()
-                            .h(px(5.0))
-                            .rounded_full()
-                            .bg(rgba(0xffffff28))
-                            .child(
-                                div()
-                                    .h_full()
-                                    .w(relative(progress_frac))
-                                    .rounded_full()
-                                    .bg(rgb(palette.accent)),
-                            )
-                            .child(
-                                div()
-                                    .absolute()
-                                    .top(px(-4.0))
-                                    .left(relative(progress_frac))
-                                    .ml(px(-6.5))
-                                    .size(px(13.0))
-                                    .rounded_full()
-                                    .bg(rgb(0xffffff))
-                                    .shadow_md(),
-                            ),
-                    ),
-            )
+            .child(self.audio_seek_slider(palette.accent, cx))
             .child(
                 div()
                     .flex()
@@ -266,11 +184,19 @@ impl NosTubeApp {
             );
 
         let transport_controls = div()
+            .relative()
+            .w_full()
             .flex()
             .flex_row()
             .items_center()
             .justify_center()
-            .gap_5()
+            .when(shows.column >= 300.0, |el| el.gap_4())
+            .when(shows.column < 300.0, |el| el.gap_3())
+            .children(
+                shows
+                    .modes
+                    .then(|| self.audio_shuffle_button(palette.accent, cx)),
+            )
             .child(
                 div()
                     .id("audio-prev-btn")
@@ -292,23 +218,6 @@ impl NosTubeApp {
                             }))
                     })
                     .child(icons::icon(icons::Icon::SkipBack, 20.0)),
-            )
-            .child(
-                div()
-                    .id("audio-back10-btn")
-                    .size(px(36.0))
-                    .rounded_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .text_color(rgba(0xffffffcc))
-                    .hover(|s| s.bg(rgba(0xffffff1a)).text_color(rgb(0xffffff)))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.player.seek_relative(-10.0);
-                        cx.notify();
-                    }))
-                    .child(icons::icon(icons::Icon::RotateCcw, 17.0)),
             )
             .child(
                 div()
@@ -337,23 +246,6 @@ impl NosTubeApp {
             )
             .child(
                 div()
-                    .id("audio-fwd10-btn")
-                    .size(px(36.0))
-                    .rounded_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .text_color(rgba(0xffffffcc))
-                    .hover(|s| s.bg(rgba(0xffffff1a)).text_color(rgb(0xffffff)))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.player.seek_relative(10.0);
-                        cx.notify();
-                    }))
-                    .child(icons::icon(icons::Icon::RotateCw, 17.0)),
-            )
-            .child(
-                div()
                     .id("audio-next-btn")
                     .size(px(38.0))
                     .rounded_full()
@@ -373,118 +265,192 @@ impl NosTubeApp {
                             }))
                     })
                     .child(icons::icon(icons::Icon::SkipForward, 20.0)),
-            );
+            )
+            .children(
+                shows
+                    .modes
+                    .then(|| self.audio_repeat_button(palette.accent, cx)),
+            )
+            // Outside the row, so that the play button stays in the middle.
+            .children((!shows.utilities).then(|| {
+                div()
+                    .absolute()
+                    .right_0()
+                    .top_0()
+                    .bottom_0()
+                    .flex()
+                    .items_center()
+                    .child(self.audio_mute_button(cx))
+            }));
 
         let bottom_utilities = div()
             .flex()
             .flex_row()
             .items_center()
-            .justify_between()
             .w_full()
             .pt_1()
+            // Both sides are equally wide, so that the counter sits in the middle.
+            .child(
+                div().flex_1().flex_basis(px(0.0)).flex().child(
+                    div()
+                        .id("audio-back-grid-btn")
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1p5()
+                        .px_3()
+                        .py_1p5()
+                        .rounded_full()
+                        .bg(rgba(0xffffff14))
+                        .hover(|s| s.bg(rgba(0xffffff24)))
+                        .cursor_pointer()
+                        .text_xs()
+                        .text_color(rgba(0xffffffdd))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_audio_view(cx);
+                        }))
+                        .child(icons::icon(icons::Icon::ArrowLeft, 13.0))
+                        .child(tr(lang, "audio.title")),
+                ),
+            )
+            .when_some(
+                queue_pos.filter(|_| shows.queue_position),
+                |el, (idx, total)| {
+                    el.child(
+                        div()
+                            .text_xs()
+                            .text_color(rgba(0xffffff88))
+                            .child(format!("{idx} / {total}")),
+                    )
+                },
+            )
             .child(
                 div()
-                    .id("audio-back-grid-btn")
+                    .flex_1()
+                    .flex_basis(px(0.0))
                     .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_1p5()
-                    .px_3()
-                    .py_1p5()
-                    .rounded_full()
-                    .bg(rgba(0xffffff14))
-                    .hover(|s| s.bg(rgba(0xffffff24)))
-                    .cursor_pointer()
-                    .text_xs()
-                    .text_color(rgba(0xffffffdd))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.open_audio_view(cx);
-                    }))
-                    .child(icons::icon(icons::Icon::ArrowLeft, 13.0))
-                    .child(tr(lang, "audio.title")),
+                    .justify_end()
+                    .child(if shows.volume_slider {
+                        self.audio_volume_control(cx)
+                    } else {
+                        self.audio_mute_button(cx)
+                    }),
+            );
+
+        let track_info = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_1()
+            .child(
+                div()
+                    .w_full()
+                    .text_center()
+                    .when(shows.large_title, |el| el.text_2xl())
+                    .when(!shows.large_title, |el| el.text_base())
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(0xffffff))
+                    .truncate()
+                    .child(track.title.clone()),
             )
-            .when_some(queue_pos, |el, (idx, total)| {
+            .child(if clickable_author {
+                div()
+                    .id("audio-player-artist-btn")
+                    .max_w_full()
+                    .truncate()
+                    .cursor_pointer()
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgba(0xffffffcc))
+                    .hover(|s| s.text_color(rgb(palette.accent)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_audio_artist(artist_name.clone(), uploader.clone(), cx);
+                    }))
+                    .child(track.artist.clone())
+                    .into_any_element()
+            } else {
+                div()
+                    .max_w_full()
+                    .truncate()
+                    .text_sm()
+                    .text_color(rgba(0xffffffcc))
+                    .child(track.artist.clone())
+                    .into_any_element()
+            })
+            .when(
+                shows.album_line && (album_title.is_some() || extra_meta.is_some()),
+                |el| {
+                    el.child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .w_full()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .items_center()
+                            .justify_center()
+                            .gap_1p5()
+                            .when_some(album_title, |el, alb| {
+                                if let Some(akey) = album_key {
+                                    el.child(
+                                        div()
+                                            .id("audio-player-album-btn")
+                                            .cursor_pointer()
+                                            .text_xs()
+                                            .text_color(rgba(0xffffffaa))
+                                            .hover(|s| s.text_color(rgb(palette.accent)))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.open_audio_album(akey.clone(), cx);
+                                            }))
+                                            .child(alb),
+                                    )
+                                } else {
+                                    el.child(
+                                        div().text_xs().text_color(rgba(0xffffff88)).child(alb),
+                                    )
+                                }
+                            })
+                            .when_some(extra_meta, |el, extra| {
+                                el.child(div().text_xs().text_color(rgba(0xffffff77)).child(extra))
+                            }),
+                    )
+                },
+            )
+            .when(shows.genres && !genres.is_empty(), |el| {
                 el.child(
                     div()
-                        .text_xs()
-                        .text_color(rgba(0xffffff88))
-                        .child(format!("{idx} / {total}")),
+                        .flex()
+                        .flex_row()
+                        .w_full()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .justify_center()
+                        .gap_1p5()
+                        .pt_1()
+                        .children(genres.into_iter().map(|g| {
+                            div()
+                                .px_2()
+                                .py_0p5()
+                                .rounded_full()
+                                .bg(rgba(0xffffff16))
+                                .text_size(px(11.0))
+                                .text_color(rgba(0xffffffcc))
+                                .child(format!("#{g}"))
+                        })),
                 )
             })
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .id("audio-mute-btn")
-                            .p_1()
-                            .rounded_full()
-                            .hover(|s| s.bg(rgba(0xffffff1a)))
-                            .cursor_pointer()
-                            .text_color(rgba(0xffffffcc))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.toggle_mute(cx);
-                            }))
-                            .child(icons::icon(vol_icon, 15.0)),
-                    )
-                    .child(
-                        div()
-                            .id("audio-volume-track")
-                            .relative()
-                            .w(px(108.0))
-                            .h(px(20.0))
-                            .flex()
-                            .items_center()
-                            .cursor_pointer()
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                                    cx.stop_propagation();
-                                    if let Some(bounds) = this.volume_bounds.get()
-                                        && bounds.size.width.as_f32() > 1.0
-                                    {
-                                        let frac = ((event.position.x.as_f32()
-                                            - bounds.origin.x.as_f32())
-                                            / bounds.size.width.as_f32())
-                                        .clamp(0.0, 1.0);
-                                        let vol = f64::from(frac) * 100.0;
-                                        this.dragging_volume = true;
-                                        this.playback.volume = vol;
-                                        this.playback.muted = false;
-                                        this.player.set_volume(vol);
-                                        cx.notify();
-                                    }
-                                }),
-                            )
-                            .child(
-                                canvas(
-                                    move |bounds, _, _| {
-                                        volume_bounds.set(Some(bounds));
-                                    },
-                                    |_, _, _, _| {},
-                                )
-                                .absolute()
-                                .inset_0(),
-                            )
-                            .child(
-                                div()
-                                    .w_full()
-                                    .h(px(4.0))
-                                    .rounded_full()
-                                    .bg(rgba(0xffffff28))
-                                    .child(
-                                        div()
-                                            .h_full()
-                                            .w(relative(vol_frac))
-                                            .rounded_full()
-                                            .bg(rgb(0xffffff)),
-                                    ),
-                            ),
-                    ),
-            );
+            .when_some(description.filter(|_| shows.description), |el, desc| {
+                el.child(
+                    div()
+                        .pt_1()
+                        .text_center()
+                        .text_xs()
+                        .text_color(rgba(0xffffff80))
+                        .line_clamp(2)
+                        .child(desc),
+                )
+            });
 
         div()
             .id("audio-player-stage")
@@ -515,151 +481,54 @@ impl NosTubeApp {
                     linear_color_stop(rgba(0x09090fd6), 1.0),
                 )),
             )
-            .child(
-                div()
+            .child(match full {
+                _ if let PlayerLayout::Mini(mini) = layout => {
+                    let cover =
+                        self.image(ImageKind::Cover, track.cover_url.as_deref(), &track.pubkey);
+                    self.render_audio_mini(mini, cover, cx)
+                }
+                Some(full) => div()
+                    .relative()
+                    .size_full()
+                    .flex()
+                    .when(full.wide, |el| el.flex_row().gap_10())
+                    .when(!full.wide, |el| el.flex_col().gap_5())
+                    .items_center()
+                    .justify_center()
+                    .p(px(PADDING))
+                    .children(cover_box)
+                    .child(
+                        div()
+                            .w(px(full.column))
+                            .flex_shrink_0()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap_3()
+                            .child(track_info)
+                            .child(progress_bar)
+                            .child(transport_controls)
+                            .when(full.utilities, |el| el.child(bottom_utilities)),
+                    )
+                    .into_any_element(),
+                None => div()
                     .relative()
                     .size_full()
                     .flex()
                     .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .px_8()
-                    .py_6()
                     .child(
                         div()
-                            .w_full()
-                            .max_w(px(520.0))
+                            .flex_1()
+                            .min_h(px(0.0))
+                            .overflow_hidden()
                             .flex()
-                            .flex_col()
                             .items_center()
-                            .gap_5()
-                            .child(cover_box)
-                            .child(
-                                div()
-                                    .w_full()
-                                    .flex()
-                                    .flex_col()
-                                    .items_center()
-                                    .gap_1()
-                                    .child(
-                                        div()
-                                            .w_full()
-                                            .text_center()
-                                            .text_2xl()
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(rgb(0xffffff))
-                                            .truncate()
-                                            .child(track.title.clone()),
-                                    )
-                                    .child(if clickable_author {
-                                        div()
-                                            .id("audio-player-artist-btn")
-                                            .cursor_pointer()
-                                            .text_sm()
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(rgba(0xffffffcc))
-                                            .hover(|s| s.text_color(rgb(palette.accent)))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.open_audio_artist(author_pubkey.clone(), cx);
-                                            }))
-                                            .child(track.artist.clone())
-                                            .into_any_element()
-                                    } else {
-                                        div()
-                                            .text_sm()
-                                            .text_color(rgba(0xffffffcc))
-                                            .child(track.artist.clone())
-                                            .into_any_element()
-                                    })
-                                    .when(album_title.is_some() || extra_meta.is_some(), |el| {
-                                        el.child(
-                                            div()
-                                                .flex()
-                                                .flex_row()
-                                                .flex_wrap()
-                                                .items_center()
-                                                .justify_center()
-                                                .gap_1p5()
-                                                .when_some(album_title, |el, alb| {
-                                                    if let Some(akey) = album_key {
-                                                        el.child(
-                                                            div()
-                                                                .id("audio-player-album-btn")
-                                                                .cursor_pointer()
-                                                                .text_xs()
-                                                                .text_color(rgba(0xffffffaa))
-                                                                .hover(|s| {
-                                                                    s.text_color(
-                                                                        rgb(palette.accent),
-                                                                    )
-                                                                })
-                                                                .on_click(cx.listener(
-                                                                    move |this, _, _, cx| {
-                                                                        this.open_audio_album(
-                                                                            akey.clone(),
-                                                                            cx,
-                                                                        );
-                                                                    },
-                                                                ))
-                                                                .child(alb),
-                                                        )
-                                                    } else {
-                                                        el.child(
-                                                            div()
-                                                                .text_xs()
-                                                                .text_color(rgba(0xffffff88))
-                                                                .child(alb),
-                                                        )
-                                                    }
-                                                })
-                                                .when_some(extra_meta, |el, extra| {
-                                                    el.child(
-                                                        div()
-                                                            .text_xs()
-                                                            .text_color(rgba(0xffffff77))
-                                                            .child(extra),
-                                                    )
-                                                }),
-                                        )
-                                    })
-                                    .when(!genres.is_empty(), |el| {
-                                        el.child(
-                                            div()
-                                                .flex()
-                                                .flex_row()
-                                                .flex_wrap()
-                                                .justify_center()
-                                                .gap_1p5()
-                                                .pt_1()
-                                                .children(genres.into_iter().map(|g| {
-                                                    div()
-                                                        .px_2()
-                                                        .py_0p5()
-                                                        .rounded_full()
-                                                        .bg(rgba(0xffffff16))
-                                                        .text_size(px(11.0))
-                                                        .text_color(rgba(0xffffffcc))
-                                                        .child(format!("#{g}"))
-                                                })),
-                                        )
-                                    })
-                                    .when_some(description, |el, desc| {
-                                        el.child(
-                                            div()
-                                                .pt_1()
-                                                .text_center()
-                                                .text_xs()
-                                                .text_color(rgba(0xffffff80))
-                                                .line_clamp(2)
-                                                .child(desc),
-                                        )
-                                    }),
-                            )
-                            .child(progress_bar)
-                            .child(transport_controls)
-                            .child(bottom_utilities),
-                    ),
-            )
+                            .justify_center()
+                            .children(cover_box),
+                    )
+                    .children(self.render_compact_audio_bar(viewport_w, viewport_h, false, cx))
+                    .into_any_element(),
+            })
             .into_any_element()
     }
 }
@@ -667,12 +536,6 @@ impl NosTubeApp {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn cover_side_clamps_smoothly() {
-        assert_eq!(cover_side_px(400.0), COVER_MIN_PX);
-        assert_eq!(cover_side_px(1200.0), COVER_MAX_PX);
-    }
 
     #[test]
     fn format_remaining_counts_down() {

@@ -5,7 +5,12 @@
 //! - SQLite catalog index ([`catalog_db`]) for fast local Artist/Album/Track navigation.
 
 pub mod catalog_db;
+pub mod local;
+pub mod merge;
 pub mod palette;
+pub mod queue;
+pub mod scanner;
+pub mod search;
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -25,6 +30,9 @@ pub const KIND_AUDIO_TRACK: u16 = 31337;
 /// Addressable album/release (or playlist) collection event kind.
 pub const KIND_MUSIC_COLLECTION: u16 = 34139;
 
+/// Title of a track whose event has none.
+pub(crate) const UNTITLED_TRACK: &str = "Untitled Track";
+
 /// Dedicated music relay queried alongside the user's configured relays for audio discovery.
 pub const AUDIO_DISCOVERY_RELAYS: &[&str] = &["wss://relay.wavlake.com"];
 
@@ -39,10 +47,16 @@ pub struct AudioTrack {
     pub pubkey: String,
     pub title: String,
     pub artist: String,
+    /// Album artist (`ALBUMARTIST` / TPE2) when distinct from track artist (compilations, features).
+    #[serde(default)]
+    pub album_artist: Option<String>,
     pub album: Option<String>,
     /// Explicit `34139:<pubkey>:<d>` album event reference when present on the track.
     #[serde(default)]
     pub album_ref: Option<String>,
+    /// Disc position inside a multi-disc album.
+    #[serde(default)]
+    pub disc_number: Option<u32>,
     /// Track position inside its album (`track_number` or `track` tag).
     #[serde(default)]
     pub track_number: Option<u32>,
@@ -59,8 +73,26 @@ pub struct AudioTrack {
 }
 
 impl AudioTrack {
+    /// Whether this track comes from a local file on disk rather than a Nostr event.
+    pub fn is_local(&self) -> bool {
+        self.pubkey == local::LOCAL_PUBKEY
+    }
+
+    /// Artist used to group tracks into albums (`album_artist` when present, else `artist`).
+    pub fn effective_album_artist(&self) -> &str {
+        self.album_artist
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(self.artist.as_str())
+    }
+
     /// Canonical deduplication key matching NIP-33 replaceable coordinates when `d` is present.
+    /// Local files keep their exact path casing so case-sensitive filesystems stay unambiguous.
     pub fn canonical_key(&self) -> String {
+        if self.is_local() {
+            return self.id.clone();
+        }
         match self.identifier.as_deref().filter(|s| !s.is_empty()) {
             Some(d) => format!("{}:{}:{}", self.kind, self.pubkey.to_ascii_lowercase(), d),
             None => self.id.to_ascii_lowercase(),
@@ -283,7 +315,7 @@ pub fn parse_audio_event(event: &Event, blossom_servers: &[String]) -> Option<Au
     let identifier = first_tag_value(event, "d");
     let title = first_tag_value(event, "title")
         .or_else(|| first_tag_value(event, "subject"))
-        .unwrap_or_else(|| "Untitled Track".to_owned());
+        .unwrap_or_else(|| UNTITLED_TRACK.to_owned());
     let artist = first_tag_value(event, "artist").unwrap_or_else(|| crate::short_pubkey(&pubkey));
     let album = first_tag_value(event, "album");
     let track_number = first_tag_value(event, "track_number")
@@ -313,8 +345,10 @@ pub fn parse_audio_event(event: &Event, blossom_servers: &[String]) -> Option<Au
         pubkey,
         title,
         artist,
+        album_artist: None,
         album,
         album_ref,
+        disc_number: None,
         track_number,
         audio_urls,
         cover_url,
@@ -482,6 +516,8 @@ pub async fn fetch_audio_bundle(
         .timeout(FETCH_TIMEOUT)
         .await
         .context("failed to fetch audio events")?;
+
+    crate::local_relay::ingest(&events).await;
 
     let mut tracks = Vec::new();
     let mut albums = Vec::new();

@@ -111,6 +111,7 @@ actions!(
         ToggleBrowseGridAction,
         ToggleFullscreenAction,
         ToggleKeepOnTopAction,
+        ToggleMiniPlayerAction,
         CastAction,
         FocusSearchAction,
         OpenAccountAction,
@@ -230,6 +231,14 @@ pub(crate) struct NosTubeApp {
     shorts_direction: isize,
     /// The window stays in front of other apps. Off again after a restart.
     keep_on_top: bool,
+    mini_window_active: bool,
+    normal_window_frame: Option<window_fit::WindowRect>,
+    mini_window_frame: Option<window_fit::WindowRect>,
+    normal_window_size: Option<gpui::Size<Pixels>>,
+    mini_return_mode: Option<MainViewMode>,
+    last_window_bounds: Option<Bounds<Pixels>>,
+    last_session_json: Option<Vec<u8>>,
+    last_session_save: Instant,
     shorts_preload: app::shorts_preload::ShortsPreload,
     // NIP-46 remote signer account
     account_session: Option<Nip46Session>,
@@ -335,6 +344,7 @@ pub(crate) struct NosTubeApp {
     _open_settings_task: Option<Task<()>>,
     // Files queued via CLI args or OS open-file events (Finder double-click / "Open With")
     pending_open_files: Arc<std::sync::Mutex<Vec<std::path::PathBuf>>>,
+    _local_audio_task: Option<Task<()>>,
     // Background task handles
     _feed_task: Option<Task<()>>,
     _load_more_task: Option<Task<()>>,
@@ -447,6 +457,14 @@ impl NosTubeApp {
             last_shorts_wheel: past_instant(Duration::from_secs(1)),
             shorts_direction: 1,
             keep_on_top: false,
+            mini_window_active: false,
+            normal_window_frame: None,
+            mini_window_frame: None,
+            normal_window_size: None,
+            mini_return_mode: None,
+            last_window_bounds: None,
+            last_session_json: None,
+            last_session_save: Instant::now(),
             shorts_preload: Default::default(),
             account_session: None,
             private_mutes_decrypted_for: None,
@@ -532,6 +550,7 @@ impl NosTubeApp {
             blossom_failover: blossom_discovery::BlossomFailoverState::default(),
             _open_settings_task: None,
             pending_open_files,
+            _local_audio_task: None,
             _feed_task: None,
             _load_more_task: None,
             _image_task: None,
@@ -557,10 +576,10 @@ impl NosTubeApp {
             .ok()
             .map(|mut q| std::mem::take(&mut *q))
             .unwrap_or_default();
-        app.start_onboarding(!initial_files.is_empty(), cx);
-        if let Some(last_path) = initial_files.into_iter().last() {
-            app.open_local_file(last_path, cx);
-        }
+        let has_initial_files = !initial_files.is_empty();
+        app.start_onboarding(has_initial_files, cx);
+        app.open_local_files(initial_files, cx);
+        app.restore_saved_session(has_initial_files, window, cx);
         app.start_poll_loop(cx);
         app.announce_crash_report(cx);
         app.start_update_checks(cx);
@@ -684,7 +703,7 @@ fn main() {
                     path.is_file().then_some(path)
                 }
             })
-            .filter(|path| path.is_file() && file_associations::is_video_path(path))
+            .filter(|path| path.is_file() && file_associations::is_playable_path(path))
             .collect();
         if !paths.is_empty()
             && let Ok(mut queue) = pending_for_urls.lock()
@@ -700,8 +719,18 @@ fn main() {
         }
 
         cx.on_action(|_: &QuitApp, cx| cx.quit());
-        // State files are written on a background thread; finish them before exiting.
-        cx.on_app_quit(|_| async { persist::flush() }).detach();
+        let app_for_quit: Arc<std::sync::Mutex<Option<gpui::WeakEntity<NosTubeApp>>>> =
+            Arc::new(std::sync::Mutex::new(None));
+        let quit_slot = app_for_quit.clone();
+        // State files are written on a background thread; flush latest session before exiting.
+        cx.on_app_quit(move |cx| {
+            let weak = quit_slot.lock().ok().and_then(|g| g.clone());
+            if let Some(weak) = weak {
+                let _ = weak.update(cx, |app, _| app.save_session_now(None));
+            }
+            async { persist::flush() }
+        })
+        .detach();
         cx.bind_keys([
             KeyBinding::new(shortcut!(","), OpenSettings, None),
             KeyBinding::new(shortcut!("."), OpenSettings, None),
@@ -711,13 +740,14 @@ fn main() {
             KeyBinding::new(shortcut!("f"), FocusSearchAction, None),
             KeyBinding::new(shortcut!("i"), ToggleInfoSidebarAction, None),
             KeyBinding::new(shortcut!("g"), ToggleBrowseGridAction, None),
+            KeyBinding::new(shortcut!("shift-m"), ToggleMiniPlayerAction, None),
             #[cfg(target_os = "macos")]
             KeyBinding::new("cmd-ctrl-f", ToggleFullscreenAction, None),
             #[cfg(target_os = "macos")]
             KeyBinding::new("cmd-ctrl-space", ShowSystemEmojiAction, None),
             KeyBinding::new("f11", ToggleFullscreenAction, None),
         ]);
-        cx.set_menus(app_menu::menus(lang, false));
+        cx.set_menus(app_menu::menus(lang, false, false));
 
         #[cfg(target_os = "macos")]
         set_macos_dock_icon();
@@ -731,6 +761,8 @@ fn main() {
                 traffic_light_position: Some(point(px(14.0), px(12.0))),
             }),
             focus: true,
+            // Room for the mini audio player.
+            window_min_size: Some(size(px(240.0), px(app::audio_layout::MIN_WINDOW_HEIGHT))),
             // The GPU video output sits underneath the window; see `video_layer`.
             window_background: if cfg!(not(target_os = "macos"))
                 && player.as_ref().map_or_else(
@@ -753,10 +785,15 @@ fn main() {
             let app = cx.new(|cx| {
                 NosTubeApp::new(runtime, player, settings, pending_for_window, window, cx)
             });
+            if let Ok(mut slot) = app_for_quit.lock() {
+                *slot = Some(app.downgrade());
+            }
             // Otherwise an open settings window would keep the video playing out of sight.
             let main_window = window.window_handle().window_id();
+            let app_on_close = app.clone();
             cx.on_window_closed(move |cx, closed| {
                 if closed == main_window {
+                    app_on_close.update(cx, |app, _| app.save_session_now(None));
                     cx.quit();
                 }
             })
@@ -808,7 +845,7 @@ fn collect_cli_video_paths() -> Vec<std::path::PathBuf> {
                 return None;
             }
             let path = std::path::PathBuf::from(arg);
-            (path.is_file() && file_associations::is_video_path(&path)).then_some(path)
+            (path.is_file() && file_associations::is_playable_path(&path)).then_some(path)
         })
         .collect()
 }

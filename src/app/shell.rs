@@ -1,3 +1,4 @@
+use super::audio_layout::{PlayerLayout, player_layout};
 use crate::*;
 
 const GRID_RESIZE_DEBOUNCE: Duration = Duration::from_millis(120);
@@ -172,15 +173,32 @@ impl NosTubeApp {
             show_info && self.is_live_mode() && self.right_sidebar_tab == RightSidebarTab::Chat,
         );
         self.sync_window_lock(show_info, window, cx);
-        let overlay_cinema = matches!(
+        let current_bounds = window.bounds();
+        if self.last_window_bounds != Some(current_bounds) {
+            self.last_window_bounds = Some(current_bounds);
+            self.capture_window_frame(window);
+        }
+
+        let overlay_cinema = crate::app::navigation::is_cinema(
             self.main_view_mode,
-            MainViewMode::Player | MainViewMode::Shorts
-        ) && (self.selected_video.is_some() || self.is_live_mode());
+            self.selected_video.is_some() || self.is_live_mode(),
+            self.audio.selected.is_some(),
+        );
+        // The audio player brings its own controls, so it only gets the top bar.
+        let audio_stage = matches!(self.main_view_mode, MainViewMode::AudioPlayer);
         // Shorts use a minimal player (thin progress line on the video, click to pause):
         // no transport bar, and the top bar stays put instead of fading out.
         let shorts_stage = matches!(self.main_view_mode, MainViewMode::Shorts);
         let show_chrome =
             !overlay_cinema || shorts_stage || (self.chrome_visible && self.chrome_opacity > 0.001);
+        // The mini player needs every pixel of a very low window; the window buttons
+        // still fade in over it.
+        let viewport = window.viewport_size();
+        let mini_player = audio_stage
+            && matches!(
+                player_layout(viewport.width.as_f32(), viewport.height.as_f32()),
+                PlayerLayout::Mini(_)
+            );
         let chrome_opacity = if overlay_cinema && !shorts_stage {
             self.chrome_opacity
         } else {
@@ -230,10 +248,10 @@ impl NosTubeApp {
                 0.0
             };
             let stage_width = raw_viewport_width - panel_width;
-            let stage = if matches!(self.main_view_mode, MainViewMode::Shorts) {
-                self.render_shorts_stage(window, cx)
-            } else {
-                self.render_video_canvas(cx)
+            let stage = match self.main_view_mode {
+                MainViewMode::Shorts => self.render_shorts_stage(window, cx),
+                MainViewMode::AudioPlayer => self.render_audio_player(window, cx),
+                _ => self.render_video_canvas(cx),
             };
             div()
                 .flex_1()
@@ -249,7 +267,7 @@ impl NosTubeApp {
                         .h_full()
                         .flex()
                         .child(stage)
-                        .when(show_chrome, |el| {
+                        .when(show_chrome && !mini_player, |el| {
                             let bottom_h = if self.is_live_mode() && self.playback.duration <= 0.0 {
                                 48.0
                             } else {
@@ -263,20 +281,28 @@ impl NosTubeApp {
                                     .right(px(0.0))
                                     .h(px(38.0))
                                     .opacity(chrome_opacity)
-                                    .child(self.render_top_bar(is_fullscreen, true, cx)),
+                                    .child(self.render_top_bar(
+                                        is_fullscreen,
+                                        true,
+                                        raw_viewport_width,
+                                        cx,
+                                    )),
                             )
-                            .when(!shorts_stage, |el| {
-                                el.child(
-                                    div()
-                                        .absolute()
-                                        .bottom(px(0.0))
-                                        .left(px(0.0))
-                                        .right(px(0.0))
-                                        .h(px(bottom_h))
-                                        .opacity(chrome_opacity)
-                                        .child(self.render_transport_bar(stage_width, cx)),
-                                )
-                            })
+                            .when(
+                                !shorts_stage && !audio_stage,
+                                |el| {
+                                    el.child(
+                                        div()
+                                            .absolute()
+                                            .bottom(px(0.0))
+                                            .left(px(0.0))
+                                            .right(px(0.0))
+                                            .h(px(bottom_h))
+                                            .opacity(chrome_opacity)
+                                            .child(self.render_transport_bar(stage_width, cx)),
+                                    )
+                                },
+                            )
                         }),
                 )
                 .when(show_info, |el| {
@@ -333,9 +359,14 @@ impl NosTubeApp {
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
                 this.open_settings(cx);
             }))
-            .on_action(|_: &CloseWindow, window, _| {
+            .on_action(cx.listener(|this, _: &CloseWindow, window, _| {
+                this.save_session_now(Some(window));
                 window.remove_window();
-            })
+            }))
+            .on_action(cx.listener(|this, _: &QuitApp, window, cx| {
+                this.save_session_now(Some(window));
+                cx.quit();
+            }))
             .on_action(cx.listener(|this, _: &PastePlayAction, window, cx| {
                 this.paste_and_play(window, cx);
             }))
@@ -352,7 +383,7 @@ impl NosTubeApp {
                 this.toggle_shortcuts_overlay(cx);
             }))
             .on_action(cx.listener(|this, _: &TogglePlayPauseAction, _, cx| {
-                if this.selected_video.is_some() {
+                if this.selected_video.is_some() || this.audio.selected.is_some() {
                     this.toggle_playback(cx);
                 }
             }))
@@ -380,6 +411,9 @@ impl NosTubeApp {
             )
             .on_action(cx.listener(|this, _: &ToggleKeepOnTopAction, window, cx| {
                 this.toggle_keep_on_top(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleMiniPlayerAction, window, cx| {
+                this.toggle_mini_player(window, cx);
             }))
             .on_key_down(cx.listener(Self::handle_key_down))
             .on_mouse_down(
@@ -419,8 +453,13 @@ impl NosTubeApp {
         if overlay_cinema {
             root = root.child(main_area);
         } else {
-            root = root
-                .child(self.render_top_bar(is_fullscreen, false, cx))
+            let page = div()
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .flex()
+                .flex_col()
+                .overflow_hidden()
                 .when(
                     !matches!(
                         self.main_view_mode,
@@ -435,6 +474,11 @@ impl NosTubeApp {
                 )
                 .children(self.render_search_row(raw_viewport_width, cx))
                 .child(main_area);
+            let height = window.viewport_size().height.as_f32();
+            root = root
+                .child(self.render_top_bar(is_fullscreen, false, raw_viewport_width, cx))
+                .child(page)
+                .children(self.render_audio_bar(raw_viewport_width, height, cx));
         }
 
         root = root.children(self.render_onboarding(cx));

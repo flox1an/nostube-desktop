@@ -43,6 +43,7 @@ const GROUPS: [(&str, &[Shortcut]); 4] = [
         "group.view",
         &[
             (FULLSCREEN, "fullscreen"),
+            ("mod+shift+m", "mini_player"),
             ("t", "keep_on_top"),
             ("i mod+i", "info"),
             ("d", "discussion"),
@@ -80,6 +81,8 @@ fn key_label(keys: &str, mac: bool, lang: Language) -> String {
         .split('+')
         .map(|key| match key {
             "mod" | "cmd" if mac => "⌘".to_string(),
+            "shift" if mac => "⇧".to_string(),
+            "shift" => "Shift".to_string(),
             "ctrl" if mac => "⌃".to_string(),
             "alt" if mac => "⌥".to_string(),
             "esc" => "Esc".to_string(),
@@ -268,6 +271,11 @@ mod tests {
     #[test]
     fn keys_are_named_like_on_the_keyboard() {
         assert_eq!(key_label("mod+f", true, Language::De), "⌘F");
+        assert_eq!(key_label("mod+shift+m", true, Language::De), "⌘⇧M");
+        assert_eq!(
+            key_label("mod+shift+m", false, Language::En),
+            "Ctrl+Shift+M"
+        );
         assert_eq!(key_label("mod+f", false, Language::De), "Strg+F");
         assert_eq!(key_label("mod+enter", false, Language::En), "Ctrl+Enter");
         assert_eq!(key_label("ctrl+cmd+f", true, Language::En), "⌃⌘F");

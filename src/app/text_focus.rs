@@ -65,6 +65,9 @@ impl TextInputHost for NosTubeApp {
         if let Some(dialog) = &mut self.zaps.dialog {
             dialog.error = None;
         }
+        if self.audio.filter_focused {
+            self.refresh_audio_search(cx);
+        }
         cx.notify();
     }
 }

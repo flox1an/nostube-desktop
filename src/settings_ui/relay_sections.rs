@@ -1,5 +1,7 @@
-//! NIP-65 Inbox/Outbox (`kind 10002`) and Private Relays sections inside Settings → Relays.
-//! Keeps all three relay roles strictly separated:
+//! Network & Relays tab inside Settings → Advanced.
+//!
+//! Keeps all three relay roles strictly separated while sharing the same list and input
+//! components:
 //! 1. Video Feed Relays (`settings.relays`)
 //! 2. Personal Inbox & Outbox (`kind 10002`, `session_state.nip65_relays`)
 //! 3. Private Relays (`settings.private_relays`, local only)
@@ -12,10 +14,13 @@ use crate::community::session::RelayTarget;
 use crate::i18n::{tf, tr};
 use crate::settings::{AppSettings, RelayEntry};
 use crate::ui_controls::{
-    ButtonVariant, DANGER_TEXT, SUCCESS, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, action_button,
-    setting_row, setting_section, text_input, toggle_switch,
+    ButtonVariant, DANGER_TEXT, DIVIDER, SUCCESS, TEXT_MUTED, TEXT_PRIMARY, action_button,
+    pane_header, setting_row, setting_section,
 };
 
+use super::widgets::{
+    UrlAddBarConfig, remove_icon_button, subsection_header, toggle_server_row, url_add_bar,
+};
 use super::{RelayInputField, SettingsWindow};
 
 /// Returns `true` when `draft` differs from `synced` after normalization.
@@ -135,6 +140,129 @@ impl SettingsWindow {
     }
 }
 
+pub(super) fn render_relays(
+    this: &mut SettingsWindow,
+    settings: &AppSettings,
+    cx: &mut Context<SettingsWindow>,
+) -> AnyElement {
+    let lang = settings.language;
+
+    div()
+        .flex()
+        .flex_col()
+        .gap_5()
+        .child(pane_header(tr(lang, "settings.tab.relays"), None::<&str>))
+        .child(render_feed_relays_section(this, settings, cx))
+        .child(div().h(px(1.0)).w_full().bg(rgba(DIVIDER)))
+        .child(render_nip65_section(this, settings, cx))
+        .child(div().h(px(1.0)).w_full().bg(rgba(DIVIDER)))
+        .child(render_private_relays_section(this, settings, cx))
+        .into_any_element()
+}
+
+fn render_feed_relays_section(
+    this: &mut SettingsWindow,
+    settings: &AppSettings,
+    cx: &mut Context<SettingsWindow>,
+) -> AnyElement {
+    let lang = settings.language;
+    let active_count = settings.active_relays().len();
+
+    let rows: Vec<AnyElement> = settings
+        .relays
+        .iter()
+        .enumerate()
+        .map(|(idx, relay)| {
+            toggle_server_row(
+                SharedString::from(format!("relay-toggle-{idx}")),
+                SharedString::from(format!("relay-remove-{idx}")),
+                relay.url.clone(),
+                relay.enabled,
+                cx.listener(move |this, _, _, cx| {
+                    this.main_app.update(cx, |app, cx| {
+                        app.apply_settings_change(true, cx, |s, _, _| {
+                            if let Some(entry) = s.relays.get_mut(idx) {
+                                entry.enabled = !entry.enabled;
+                            }
+                        });
+                    });
+                    cx.notify();
+                }),
+                cx.listener(move |this, _, _, cx| {
+                    this.main_app.update(cx, |app, cx| {
+                        app.apply_settings_change(true, cx, |s, _, _| {
+                            if idx < s.relays.len() {
+                                s.relays.remove(idx);
+                            }
+                        });
+                    });
+                    cx.notify();
+                }),
+            )
+        })
+        .collect();
+
+    let add_bar = url_add_bar(
+        UrlAddBarConfig {
+            lang,
+            input_id: "relay-input-box",
+            paste_id: "relay-paste-btn",
+            add_id: "relay-add-btn",
+            buffer: &this.relay_input,
+            placeholder: tr(lang, "settings.relays.placeholder"),
+            focused: this.input_active && this.relay_field == RelayInputField::Feed,
+            error: this.input_error.clone(),
+        },
+        cx.listener(|this, _, _, cx| {
+            this.relay_field = RelayInputField::Feed;
+            this.input_active = true;
+            cx.notify();
+        }),
+        cx.listener(|this, _, _, cx| {
+            this.relay_field = RelayInputField::Feed;
+            this.paste_into_input(cx);
+        }),
+        cx.listener(|this, _, _, cx| {
+            this.add_relay_from_input(cx);
+        }),
+    );
+
+    let mut section = div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(subsection_header(
+            tf(
+                lang,
+                "settings.relays.heading",
+                &[&active_count.to_string()],
+            ),
+            tr(lang, "settings.relays.purpose"),
+        ))
+        .child(setting_section(None::<&str>, vec![add_bar]));
+
+    if !rows.is_empty() {
+        section = section.child(setting_section(None::<&str>, rows));
+    }
+
+    section
+        .child(div().flex().flex_row().justify_end().child(action_button(
+            "relay-reset-btn",
+            tr(lang, "settings.reset_defaults"),
+            ButtonVariant::Secondary,
+            cx.listener(|this, _, _, cx| {
+                this.input_error = None;
+                this.main_app.update(cx, |app, cx| {
+                    app.apply_settings_change(true, cx, |s, _, _| {
+                        s.relays = AppSettings::default_relays();
+                    });
+                });
+                cx.notify();
+            }),
+        )))
+        .into_any_element()
+}
+
 fn role_chip(
     id: SharedString,
     label: &'static str,
@@ -172,7 +300,7 @@ fn role_chip(
         .into_any_element()
 }
 
-pub(super) fn render_nip65_section(
+fn render_nip65_section(
     this: &mut SettingsWindow,
     settings: &AppSettings,
     cx: &mut Context<SettingsWindow>,
@@ -186,23 +314,10 @@ pub(super) fn render_nip65_section(
         )
     };
 
-    let heading = div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(TEXT_PRIMARY))
-                .child(tr(lang, "settings.nip65.title")),
-        )
-        .child(
-            div()
-                .text_xs()
-                .text_color(rgb(TEXT_SECONDARY))
-                .child(tr(lang, "settings.nip65.purpose")),
-        );
+    let heading = subsection_header(
+        tr(lang, "settings.nip65.title"),
+        tr(lang, "settings.nip65.purpose"),
+    );
 
     if !signed_in {
         return div()
@@ -297,84 +412,46 @@ pub(super) fn render_nip65_section(
                     },
                     cx,
                 ))
-                .child(
-                    div()
-                        .id(SharedString::from(format!("nip65-remove-{idx}")))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .px_2()
-                        .py(px(6.0))
-                        .rounded(px(7.0))
-                        .text_color(rgb(TEXT_SECONDARY))
-                        .hover(|s| s.bg(rgba(0xffffff0a)).text_color(rgb(TEXT_PRIMARY)))
-                        .cursor_pointer()
-                        .child(crate::icons::icon(crate::icons::Icon::X, 12.0))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if idx < this.nip65_draft.len() {
-                                this.nip65_draft.remove(idx);
-                                this.nip65_draft_dirty = true;
-                                this.nip65_status = None;
-                                cx.notify();
-                            }
-                        })),
-                )
+                .child(remove_icon_button(
+                    SharedString::from(format!("nip65-remove-{idx}")),
+                    cx.listener(move |this, _, _, cx| {
+                        if idx < this.nip65_draft.len() {
+                            this.nip65_draft.remove(idx);
+                            this.nip65_draft_dirty = true;
+                            this.nip65_status = None;
+                            cx.notify();
+                        }
+                    }),
+                ))
                 .into_any_element(),
         );
     }
 
-    let focused = this.input_active && this.relay_field == RelayInputField::Nip65;
-    let add_bar = div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .px_4()
-        .py_3()
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .child(
-                    div().flex_1().min_w_0().child(
-                        text_input(
-                            "nip65-input-box",
-                            &this.nip65_input,
-                            tr(lang, "settings.relays.placeholder"),
-                            focused,
-                            false,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.relay_field = RelayInputField::Nip65;
-                            this.input_active = true;
-                            this.nip65_error = None;
-                            cx.notify();
-                        })),
-                    ),
-                )
-                .child(action_button(
-                    "nip65-paste-btn",
-                    tr(lang, "common.paste"),
-                    ButtonVariant::Secondary,
-                    cx.listener(|this, _, _, cx| {
-                        this.relay_field = RelayInputField::Nip65;
-                        this.paste_into_input(cx);
-                    }),
-                ))
-                .child(action_button(
-                    "nip65-add-btn",
-                    tr(lang, "settings.add"),
-                    ButtonVariant::Primary,
-                    cx.listener(|this, _, _, cx| {
-                        this.add_nip65_relay_from_input(cx);
-                    }),
-                )),
-        )
-        .when_some(this.nip65_error.clone(), |el, err| {
-            el.child(div().text_xs().text_color(rgb(DANGER_TEXT)).child(err))
-        })
-        .into_any_element();
+    let add_bar = url_add_bar(
+        UrlAddBarConfig {
+            lang,
+            input_id: "nip65-input-box",
+            paste_id: "nip65-paste-btn",
+            add_id: "nip65-add-btn",
+            buffer: &this.nip65_input,
+            placeholder: tr(lang, "settings.relays.placeholder"),
+            focused: this.input_active && this.relay_field == RelayInputField::Nip65,
+            error: this.nip65_error.clone(),
+        },
+        cx.listener(|this, _, _, cx| {
+            this.relay_field = RelayInputField::Nip65;
+            this.input_active = true;
+            this.nip65_error = None;
+            cx.notify();
+        }),
+        cx.listener(|this, _, _, cx| {
+            this.relay_field = RelayInputField::Nip65;
+            this.paste_into_input(cx);
+        }),
+        cx.listener(|this, _, _, cx| {
+            this.add_nip65_relay_from_input(cx);
+        }),
+    );
 
     let can_save = !this.nip65_saving
         && !this.nip65_draft.is_empty()
@@ -436,7 +513,7 @@ pub(super) fn render_nip65_section(
         .into_any_element()
 }
 
-pub(super) fn render_private_relays_section(
+fn render_private_relays_section(
     this: &mut SettingsWindow,
     settings: &AppSettings,
     cx: &mut Context<SettingsWindow>,
@@ -444,160 +521,82 @@ pub(super) fn render_private_relays_section(
     let lang = settings.language;
     let active_count = settings.active_private_relays().len();
 
-    let heading = div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(TEXT_PRIMARY))
-                .child(tf(
-                    lang,
-                    "settings.private_relays.heading",
-                    &[&active_count.to_string()],
-                )),
-        )
-        .child(
-            div()
-                .text_xs()
-                .text_color(rgb(TEXT_SECONDARY))
-                .child(tr(lang, "settings.private_relays.purpose")),
-        );
+    let heading = subsection_header(
+        tf(
+            lang,
+            "settings.private_relays.heading",
+            &[&active_count.to_string()],
+        ),
+        tr(lang, "settings.private_relays.purpose"),
+    );
 
-    let mut rows = Vec::with_capacity(settings.private_relays.len());
-    for (idx, relay) in settings.private_relays.iter().enumerate() {
-        let enabled = relay.enabled;
-        let url_text = relay.url.clone();
-        rows.push(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_3()
-                .px_4()
-                .py(px(10.0))
-                .child(
-                    div()
-                        .w(px(7.0))
-                        .h(px(7.0))
-                        .flex_shrink_0()
-                        .rounded_full()
-                        .bg(rgb(if enabled { SUCCESS } else { TEXT_MUTED })),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(if enabled { TEXT_PRIMARY } else { TEXT_MUTED }))
-                        .child(url_text),
-                )
-                .child(toggle_switch(
-                    SharedString::from(format!("private-relay-toggle-{idx}")),
-                    enabled,
-                    cx.listener(move |this, _, _, cx| {
-                        this.main_app.update(cx, |app, cx| {
-                            app.apply_settings_change(false, cx, |s, _, _| {
-                                if let Some(entry) = s.private_relays.get_mut(idx) {
-                                    entry.enabled = !entry.enabled;
-                                }
-                            });
-                            if app
-                                .settings
-                                .private_relays
-                                .get(idx)
-                                .is_some_and(|e| e.enabled)
-                            {
-                                app.sync_private_mute_list(cx);
+    let rows: Vec<AnyElement> = settings
+        .private_relays
+        .iter()
+        .enumerate()
+        .map(|(idx, relay)| {
+            toggle_server_row(
+                SharedString::from(format!("private-relay-toggle-{idx}")),
+                SharedString::from(format!("private-relay-remove-{idx}")),
+                relay.url.clone(),
+                relay.enabled,
+                cx.listener(move |this, _, _, cx| {
+                    this.main_app.update(cx, |app, cx| {
+                        app.apply_settings_change(false, cx, |s, _, _| {
+                            if let Some(entry) = s.private_relays.get_mut(idx) {
+                                entry.enabled = !entry.enabled;
                             }
                         });
-                        cx.notify();
-                    }),
-                ))
-                .child(
-                    div()
-                        .id(SharedString::from(format!("private-relay-remove-{idx}")))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .px_2()
-                        .py(px(6.0))
-                        .rounded(px(7.0))
-                        .text_color(rgb(TEXT_SECONDARY))
-                        .hover(|s| s.bg(rgba(0xffffff0a)).text_color(rgb(TEXT_PRIMARY)))
-                        .cursor_pointer()
-                        .child(crate::icons::icon(crate::icons::Icon::X, 12.0))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.main_app.update(cx, |app, cx| {
-                                app.apply_settings_change(false, cx, |s, _, _| {
-                                    if idx < s.private_relays.len() {
-                                        s.private_relays.remove(idx);
-                                    }
-                                });
-                            });
-                            cx.notify();
-                        })),
-                )
-                .into_any_element(),
-        );
-    }
-
-    let focused = this.input_active && this.relay_field == RelayInputField::Private;
-    let add_bar = div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .px_4()
-        .py_3()
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .child(
-                    div().flex_1().min_w_0().child(
-                        text_input(
-                            "private-relay-input-box",
-                            &this.private_relay_input,
-                            tr(lang, "settings.private_relays.placeholder"),
-                            focused,
-                            false,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.relay_field = RelayInputField::Private;
-                            this.input_active = true;
-                            this.private_relay_error = None;
-                            cx.notify();
-                        })),
-                    ),
-                )
-                .child(action_button(
-                    "private-relay-paste-btn",
-                    tr(lang, "common.paste"),
-                    ButtonVariant::Secondary,
-                    cx.listener(|this, _, _, cx| {
-                        this.relay_field = RelayInputField::Private;
-                        this.paste_into_input(cx);
-                    }),
-                ))
-                .child(action_button(
-                    "private-relay-add-btn",
-                    tr(lang, "settings.add"),
-                    ButtonVariant::Primary,
-                    cx.listener(|this, _, _, cx| {
-                        this.add_private_relay_from_input(cx);
-                    }),
-                )),
-        )
-        .when_some(this.private_relay_error.clone(), |el, err| {
-            el.child(div().text_xs().text_color(rgb(DANGER_TEXT)).child(err))
+                        if app
+                            .settings
+                            .private_relays
+                            .get(idx)
+                            .is_some_and(|e| e.enabled)
+                        {
+                            app.sync_private_mute_list(cx);
+                        }
+                    });
+                    cx.notify();
+                }),
+                cx.listener(move |this, _, _, cx| {
+                    this.main_app.update(cx, |app, cx| {
+                        app.apply_settings_change(false, cx, |s, _, _| {
+                            if idx < s.private_relays.len() {
+                                s.private_relays.remove(idx);
+                            }
+                        });
+                    });
+                    cx.notify();
+                }),
+            )
         })
-        .into_any_element();
+        .collect();
+
+    let add_bar = url_add_bar(
+        UrlAddBarConfig {
+            lang,
+            input_id: "private-relay-input-box",
+            paste_id: "private-relay-paste-btn",
+            add_id: "private-relay-add-btn",
+            buffer: &this.private_relay_input,
+            placeholder: tr(lang, "settings.private_relays.placeholder"),
+            focused: this.input_active && this.relay_field == RelayInputField::Private,
+            error: this.private_relay_error.clone(),
+        },
+        cx.listener(|this, _, _, cx| {
+            this.relay_field = RelayInputField::Private;
+            this.input_active = true;
+            this.private_relay_error = None;
+            cx.notify();
+        }),
+        cx.listener(|this, _, _, cx| {
+            this.relay_field = RelayInputField::Private;
+            this.paste_into_input(cx);
+        }),
+        cx.listener(|this, _, _, cx| {
+            this.add_private_relay_from_input(cx);
+        }),
+    );
 
     let mut section = div()
         .flex()

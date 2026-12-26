@@ -4,19 +4,61 @@
 //! `kind 36787`, `kind 31337`, and `kind 34139` release events into a normalized local SQLite
 //! index and serve instant Artist, Album, and Track queries & filtering directly from disk.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use rusqlite::{Connection, params};
 
+use super::local::LOCAL_PUBKEY;
+use super::merge::{artist_key, merge_duplicates, normalize_key_part};
+use super::search::build_fts_query;
 use super::{AudioAlbumEvent, AudioTrack};
+
+/// Which audio source(s) to display in the Audio Hub and search results.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub enum AudioSourceFilter {
+    #[default]
+    All,
+    Local,
+    Nostr,
+}
+
+impl AudioSourceFilter {
+    pub fn matches_track(self, track: &AudioTrack) -> bool {
+        match self {
+            Self::All => true,
+            Self::Local => track.is_local(),
+            Self::Nostr => !track.is_local(),
+        }
+    }
+
+    pub fn matches_flags(self, has_local: bool, has_nostr: bool) -> bool {
+        match self {
+            Self::All => has_local || has_nostr,
+            Self::Local => has_local,
+            Self::Nostr => has_nostr,
+        }
+    }
+}
+
+/// Stored filesystem fingerprint of a scanned local audio file for incremental rescans.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalFileMeta {
+    pub canonical_key: String,
+    pub size: u64,
+    pub mtime_secs: u64,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AlbumSummary {
-    /// `34139:<pubkey>:<d>` for explicit album events or `virtual:<pubkey>:<album_norm>`.
+    /// `34139:<pubkey>:<d>` for explicit album events or `virtual:<artist>:<album_norm>`.
     pub album_key: String,
+    /// Uploader of the release (`local-file` when purely local).
     pub pubkey: String,
+    pub artist_key: String,
     pub title: String,
     pub artist: String,
     pub cover_url: Option<String>,
@@ -26,16 +68,23 @@ pub struct AlbumSummary {
     pub track_count: usize,
     pub total_duration_secs: u64,
     pub published_at: u64,
+    pub has_local: bool,
+    pub has_nostr: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArtistSummary {
+    /// See [`artist_key`].
+    pub key: String,
+    /// The account with the most tracks of this artist (`local-file` when purely local).
     pub pubkey: String,
     pub name: String,
     pub cover_url: Option<String>,
     pub track_count: usize,
     pub album_count: usize,
     pub latest_published_at: u64,
+    pub has_local: bool,
+    pub has_nostr: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,19 +107,24 @@ pub struct CatalogCounts {
     pub artists: usize,
 }
 
-pub fn normalize_key_part(raw: &str) -> String {
-    raw.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_ascii_lowercase()
-}
-
-pub fn virtual_album_key(pubkey: &str, album_title: &str) -> String {
+pub fn virtual_album_key(artist: &str, album_title: &str) -> String {
     format!(
         "virtual:{}:{}",
-        pubkey.trim().to_ascii_lowercase(),
+        artist_key(artist),
         normalize_key_part(album_title)
     )
+}
+
+/// The most frequent value; ties go to the smallest, so that reloading never flips it.
+fn most_frequent<'a>(values: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for value in values {
+        *counts.entry(value).or_insert(0) += 1;
+    }
+    counts
+        .into_iter()
+        .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(a.0)))
+        .map(|(value, _)| value)
 }
 
 pub struct AudioCatalogDb {
@@ -121,9 +175,11 @@ impl AudioCatalogDb {
                  title TEXT NOT NULL,
                  artist TEXT NOT NULL,
                  artist_norm TEXT NOT NULL,
+                 album_artist TEXT,
                  album TEXT,
                  album_norm TEXT,
                  album_ref TEXT,
+                 disc_number INTEGER,
                  track_number INTEGER,
                  audio_urls_json TEXT NOT NULL,
                  cover_url TEXT,
@@ -138,9 +194,30 @@ impl AudioCatalogDb {
              );
 
              CREATE INDEX IF NOT EXISTS idx_audio_tracks_pubkey ON audio_tracks(pubkey);
+             CREATE INDEX IF NOT EXISTS idx_audio_tracks_artist_norm ON audio_tracks(artist_norm);
+             CREATE INDEX IF NOT EXISTS idx_audio_tracks_album_norm ON audio_tracks(album_norm);
              CREATE INDEX IF NOT EXISTS idx_audio_tracks_album_ref ON audio_tracks(album_ref);
              CREATE INDEX IF NOT EXISTS idx_audio_tracks_pubkey_album ON audio_tracks(pubkey, album_norm);
              CREATE INDEX IF NOT EXISTS idx_audio_tracks_published ON audio_tracks(published_at DESC);
+
+             CREATE TABLE IF NOT EXISTS local_files (
+                 path TEXT PRIMARY KEY,
+                 canonical_key TEXT NOT NULL,
+                 size INTEGER NOT NULL,
+                 mtime_secs INTEGER NOT NULL
+             );
+
+             CREATE INDEX IF NOT EXISTS idx_local_files_key ON local_files(canonical_key);
+
+             CREATE VIRTUAL TABLE IF NOT EXISTS audio_tracks_fts USING fts5(
+                 canonical_key UNINDEXED,
+                 title,
+                 artist,
+                 album_artist,
+                 album,
+                 tags,
+                 tokenize = 'unicode61 remove_diacritics 2'
+             );
 
              CREATE TABLE IF NOT EXISTS audio_albums (
                  album_key TEXT PRIMARY KEY,
@@ -161,6 +238,57 @@ impl AudioCatalogDb {
              CREATE INDEX IF NOT EXISTS idx_audio_albums_pubkey ON audio_albums(pubkey);
              CREATE INDEX IF NOT EXISTS idx_audio_albums_published ON audio_albums(published_at DESC);",
         )?;
+        self.migrate_columns_and_fts()?;
+        Ok(())
+    }
+
+    fn migrate_columns_and_fts(&self) -> Result<()> {
+        let mut stmt = self.conn.prepare("PRAGMA table_info(audio_tracks)")?;
+        let cols: Vec<String> = stmt
+            .query_map([], |row| row.get::<_, String>(1))?
+            .filter_map(std::result::Result::ok)
+            .collect();
+        if !cols.iter().any(|c| c == "album_artist") {
+            self.conn
+                .execute("ALTER TABLE audio_tracks ADD COLUMN album_artist TEXT", [])?;
+        }
+        if !cols.iter().any(|c| c == "disc_number") {
+            self.conn.execute(
+                "ALTER TABLE audio_tracks ADD COLUMN disc_number INTEGER",
+                [],
+            )?;
+        }
+        // Populate FTS5 index once when upgrading an existing database.
+        let tracks_count: i64 =
+            self.conn
+                .query_row("SELECT COUNT(*) FROM audio_tracks", [], |r| r.get(0))?;
+        let fts_count: i64 =
+            self.conn
+                .query_row("SELECT COUNT(*) FROM audio_tracks_fts", [], |r| r.get(0))?;
+        if tracks_count > 0 && fts_count == 0 {
+            self.rebuild_fts()?;
+        }
+        Ok(())
+    }
+
+    fn rebuild_fts(&self) -> Result<()> {
+        let tracks = self.load_all_tracks()?;
+        let mut del = self.conn.prepare("DELETE FROM audio_tracks_fts")?;
+        del.execute([])?;
+        let mut ins = self.conn.prepare(
+            "INSERT INTO audio_tracks_fts (canonical_key, title, artist, album_artist, album, tags)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        )?;
+        for t in &tracks {
+            ins.execute(params![
+                t.canonical_key(),
+                t.title,
+                t.artist,
+                t.album_artist.as_deref().unwrap_or_default(),
+                t.album.as_deref().unwrap_or_default(),
+                t.tags.join(" "),
+            ])?;
+        }
         Ok(())
     }
 
@@ -173,14 +301,14 @@ impl AudioCatalogDb {
             let mut stmt = tx.prepare(
                 "INSERT INTO audio_tracks (
                      canonical_key, id, kind, identifier, pubkey, title, artist, artist_norm,
-                     album, album_norm, album_ref, track_number, audio_urls_json, cover_url,
-                     duration_secs, format, released, tags_json, preview_only, description,
-                     published_at, client
+                     album_artist, album, album_norm, album_ref, disc_number, track_number,
+                     audio_urls_json, cover_url, duration_secs, format, released, tags_json,
+                     preview_only, description, published_at, client
                  ) VALUES (
                      ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
                      ?9, ?10, ?11, ?12, ?13, ?14,
                      ?15, ?16, ?17, ?18, ?19, ?20,
-                     ?21, ?22
+                     ?21, ?22, ?23, ?24
                  )
                  ON CONFLICT(canonical_key) DO UPDATE SET
                      id = excluded.id,
@@ -190,9 +318,11 @@ impl AudioCatalogDb {
                      title = excluded.title,
                      artist = excluded.artist,
                      artist_norm = excluded.artist_norm,
+                     album_artist = excluded.album_artist,
                      album = excluded.album,
                      album_norm = excluded.album_norm,
                      album_ref = excluded.album_ref,
+                     disc_number = excluded.disc_number,
                      track_number = excluded.track_number,
                      audio_urls_json = excluded.audio_urls_json,
                      cover_url = excluded.cover_url,
@@ -206,9 +336,146 @@ impl AudioCatalogDb {
                      client = excluded.client
                  WHERE excluded.published_at >= audio_tracks.published_at",
             )?;
+            let mut fts_del =
+                tx.prepare("DELETE FROM audio_tracks_fts WHERE canonical_key = ?1")?;
+            let mut fts_ins = tx.prepare(
+                "INSERT INTO audio_tracks_fts (canonical_key, title, artist, album_artist, album, tags)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?;
             for t in tracks {
                 let key = t.canonical_key();
                 let pk = t.pubkey.to_ascii_lowercase();
+                let artist_norm = normalize_key_part(&t.artist);
+                let album_norm = t
+                    .album
+                    .as_deref()
+                    .map(normalize_key_part)
+                    .filter(|s| !s.is_empty());
+                let urls_json = serde_json::to_string(&t.audio_urls)?;
+                let tags_json = serde_json::to_string(&t.tags)?;
+                let changed = stmt.execute(params![
+                    key,
+                    t.id,
+                    i64::from(t.kind),
+                    t.identifier,
+                    pk,
+                    t.title,
+                    t.artist,
+                    artist_norm,
+                    t.album_artist,
+                    t.album,
+                    album_norm,
+                    t.album_ref,
+                    t.disc_number.map(i64::from),
+                    t.track_number.map(i64::from),
+                    urls_json,
+                    t.cover_url,
+                    t.duration_secs as i64,
+                    t.format,
+                    t.released,
+                    tags_json,
+                    i64::from(t.preview_only),
+                    t.description,
+                    t.published_at as i64,
+                    t.client,
+                ])?;
+                if changed > 0 {
+                    fts_del.execute(params![key])?;
+                    fts_ins.execute(params![
+                        key,
+                        t.title,
+                        t.artist,
+                        t.album_artist.as_deref().unwrap_or_default(),
+                        t.album.as_deref().unwrap_or_default(),
+                        t.tags.join(" "),
+                    ])?;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Reads the stored `(size, mtime_secs)` fingerprint of every previously scanned local file.
+    pub fn local_file_index(&self) -> Result<HashMap<String, LocalFileMeta>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT path, canonical_key, size, mtime_secs FROM local_files")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                LocalFileMeta {
+                    canonical_key: row.get(1)?,
+                    size: row.get::<_, i64>(2)?.max(0) as u64,
+                    mtime_secs: row.get::<_, i64>(3)?.max(0) as u64,
+                },
+            ))
+        })?;
+        let mut out = HashMap::new();
+        for row in rows {
+            let (path, meta) = row?;
+            out.insert(path, meta);
+        }
+        Ok(out)
+    }
+
+    /// Unconditionally upserts scanned local tracks and their filesystem fingerprints + FTS5 rows.
+    pub fn upsert_local_tracks(
+        &mut self,
+        tracks: &[AudioTrack],
+        files: &[(String, LocalFileMeta)],
+    ) -> Result<()> {
+        if tracks.is_empty() {
+            return Ok(());
+        }
+        let tx = self.conn.transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT INTO audio_tracks (
+                     canonical_key, id, kind, identifier, pubkey, title, artist, artist_norm,
+                     album_artist, album, album_norm, album_ref, disc_number, track_number,
+                     audio_urls_json, cover_url, duration_secs, format, released, tags_json,
+                     preview_only, description, published_at, client
+                 ) VALUES (
+                     ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+                     ?9, ?10, ?11, ?12, ?13, ?14,
+                     ?15, ?16, ?17, ?18, ?19, ?20,
+                     ?21, ?22, ?23, ?24
+                 )
+                 ON CONFLICT(canonical_key) DO UPDATE SET
+                     id = excluded.id,
+                     title = excluded.title,
+                     artist = excluded.artist,
+                     artist_norm = excluded.artist_norm,
+                     album_artist = excluded.album_artist,
+                     album = excluded.album,
+                     album_norm = excluded.album_norm,
+                     disc_number = excluded.disc_number,
+                     track_number = excluded.track_number,
+                     audio_urls_json = excluded.audio_urls_json,
+                     cover_url = excluded.cover_url,
+                     duration_secs = excluded.duration_secs,
+                     format = excluded.format,
+                     released = excluded.released,
+                     tags_json = excluded.tags_json,
+                     published_at = excluded.published_at",
+            )?;
+            let mut file_stmt = tx.prepare(
+                "INSERT INTO local_files (path, canonical_key, size, mtime_secs)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(path) DO UPDATE SET
+                     canonical_key = excluded.canonical_key,
+                     size = excluded.size,
+                     mtime_secs = excluded.mtime_secs",
+            )?;
+            let mut fts_del =
+                tx.prepare("DELETE FROM audio_tracks_fts WHERE canonical_key = ?1")?;
+            let mut fts_ins = tx.prepare(
+                "INSERT INTO audio_tracks_fts (canonical_key, title, artist, album_artist, album, tags)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?;
+            for (t, (path, meta)) in tracks.iter().zip(files.iter()) {
+                let key = t.canonical_key();
                 let artist_norm = normalize_key_part(&t.artist);
                 let album_norm = t
                     .album
@@ -222,13 +489,15 @@ impl AudioCatalogDb {
                     t.id,
                     i64::from(t.kind),
                     t.identifier,
-                    pk,
+                    LOCAL_PUBKEY,
                     t.title,
                     t.artist,
                     artist_norm,
+                    t.album_artist,
                     t.album,
                     album_norm,
                     t.album_ref,
+                    t.disc_number.map(i64::from),
                     t.track_number.map(i64::from),
                     urls_json,
                     t.cover_url,
@@ -241,10 +510,97 @@ impl AudioCatalogDb {
                     t.published_at as i64,
                     t.client,
                 ])?;
+                file_stmt.execute(params![
+                    path,
+                    meta.canonical_key,
+                    meta.size as i64,
+                    meta.mtime_secs as i64,
+                ])?;
+                fts_del.execute(params![key])?;
+                fts_ins.execute(params![
+                    key,
+                    t.title,
+                    t.artist,
+                    t.album_artist.as_deref().unwrap_or_default(),
+                    t.album.as_deref().unwrap_or_default(),
+                    t.tags.join(" "),
+                ])?;
             }
         }
         tx.commit()?;
         Ok(())
+    }
+
+    /// Removes vanished local files from `local_files`, `audio_tracks` (local only), and FTS5.
+    pub fn remove_local_files(&mut self, paths: &[String]) -> Result<usize> {
+        if paths.is_empty() {
+            return Ok(0);
+        }
+        let tx = self.conn.transaction()?;
+        let mut removed = 0usize;
+        {
+            let mut lookup = tx.prepare("SELECT canonical_key FROM local_files WHERE path = ?1")?;
+            let mut del_file = tx.prepare("DELETE FROM local_files WHERE path = ?1")?;
+            let mut del_track =
+                tx.prepare("DELETE FROM audio_tracks WHERE canonical_key = ?1 AND pubkey = ?2")?;
+            let mut del_fts =
+                tx.prepare("DELETE FROM audio_tracks_fts WHERE canonical_key = ?1")?;
+            for path in paths {
+                let key: Option<String> = lookup.query_row(params![path], |r| r.get(0)).ok();
+                removed += del_file.execute(params![path])?;
+                if let Some(key) = key {
+                    del_track.execute(params![key, LOCAL_PUBKEY])?;
+                    del_fts.execute(params![key])?;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(removed)
+    }
+
+    /// Indexed SQLite FTS5 prefix search returning ranked `canonical_key`s.
+    pub fn search_fts(
+        &self,
+        query: &str,
+        source: AudioSourceFilter,
+        limit: usize,
+    ) -> Result<Vec<String>> {
+        let Some(fts_query) = build_fts_query(query) else {
+            return Ok(Vec::new());
+        };
+        let limit = limit.max(1) as i64;
+        let sql = match source {
+            AudioSourceFilter::All => {
+                "SELECT f.canonical_key
+                 FROM audio_tracks_fts f
+                 WHERE audio_tracks_fts MATCH ?1
+                 ORDER BY bm25(audio_tracks_fts, 10.0, 6.0, 5.0, 6.0, 2.0)
+                 LIMIT ?2"
+            }
+            AudioSourceFilter::Local => {
+                "SELECT f.canonical_key
+                 FROM audio_tracks_fts f
+                 JOIN audio_tracks t ON t.canonical_key = f.canonical_key
+                 WHERE audio_tracks_fts MATCH ?1 AND t.pubkey = 'local-file'
+                 ORDER BY bm25(audio_tracks_fts, 10.0, 6.0, 5.0, 6.0, 2.0)
+                 LIMIT ?2"
+            }
+            AudioSourceFilter::Nostr => {
+                "SELECT f.canonical_key
+                 FROM audio_tracks_fts f
+                 JOIN audio_tracks t ON t.canonical_key = f.canonical_key
+                 WHERE audio_tracks_fts MATCH ?1 AND t.pubkey != 'local-file'
+                 ORDER BY bm25(audio_tracks_fts, 10.0, 6.0, 5.0, 6.0, 2.0)
+                 LIMIT ?2"
+            }
+        };
+        let mut stmt = self.conn.prepare(sql)?;
+        let rows = stmt.query_map(params![fts_query, limit], |row| row.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
     }
 
     pub fn upsert_albums(&mut self, albums: &[AudioAlbumEvent]) -> Result<()> {
@@ -299,17 +655,18 @@ impl AudioCatalogDb {
 
     fn load_all_tracks(&self) -> Result<Vec<AudioTrack>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, kind, identifier, pubkey, title, artist, album, album_ref, track_number,
-                    audio_urls_json, cover_url, duration_secs, format, released, tags_json,
-                    preview_only, description, published_at, client
+            "SELECT id, kind, identifier, pubkey, title, artist, album_artist, album, album_ref,
+                    disc_number, track_number, audio_urls_json, cover_url, duration_secs, format,
+                    released, tags_json, preview_only, description, published_at, client
              FROM audio_tracks
              ORDER BY published_at DESC, id ASC",
         )?;
         let rows = stmt.query_map([], |row| {
-            let urls_json: String = row.get(9)?;
-            let tags_json: String = row.get(14)?;
-            let track_num: Option<i64> = row.get(8)?;
-            let preview_i: i64 = row.get(15)?;
+            let urls_json: String = row.get(11)?;
+            let tags_json: String = row.get(16)?;
+            let disc_num: Option<i64> = row.get(9)?;
+            let track_num: Option<i64> = row.get(10)?;
+            let preview_i: i64 = row.get(17)?;
             Ok(AudioTrack {
                 id: row.get(0)?,
                 kind: row.get::<_, i64>(1)?.max(0) as u16,
@@ -317,19 +674,21 @@ impl AudioCatalogDb {
                 pubkey: row.get(3)?,
                 title: row.get(4)?,
                 artist: row.get(5)?,
-                album: row.get(6)?,
-                album_ref: row.get(7)?,
+                album_artist: row.get(6)?,
+                album: row.get(7)?,
+                album_ref: row.get(8)?,
+                disc_number: disc_num.and_then(|n| u32::try_from(n).ok()),
                 track_number: track_num.and_then(|n| u32::try_from(n).ok()),
                 audio_urls: serde_json::from_str(&urls_json).unwrap_or_default(),
-                cover_url: row.get(10)?,
-                duration_secs: row.get::<_, i64>(11)?.max(0) as u64,
-                format: row.get(12)?,
-                released: row.get(13)?,
+                cover_url: row.get(12)?,
+                duration_secs: row.get::<_, i64>(13)?.max(0) as u64,
+                format: row.get(14)?,
+                released: row.get(15)?,
                 tags: serde_json::from_str(&tags_json).unwrap_or_default(),
                 preview_only: preview_i != 0,
-                description: row.get(16)?,
-                published_at: row.get::<_, i64>(17)?.max(0) as u64,
-                client: row.get(18)?,
+                description: row.get(18)?,
+                published_at: row.get::<_, i64>(19)?.max(0) as u64,
+                client: row.get(20)?,
             })
         })?;
         let mut out = Vec::new();
@@ -386,83 +745,167 @@ pub struct AudioCatalogSnapshot {
     pub artists: Vec<ArtistSummary>,
     album_tracks: HashMap<String, Vec<AudioTrack>>,
     track_to_album: HashMap<String, String>,
+    /// Addresses and virtual keys that another album stands for. An open album page stays
+    /// valid when a reload picks a different one.
+    album_aliases: HashMap<String, String>,
 }
 
 impl AudioCatalogSnapshot {
     pub fn build(tracks: Vec<AudioTrack>, album_events: Vec<AudioAlbumEvent>) -> Self {
-        let track_by_coord: HashMap<String, &AudioTrack> =
-            tracks.iter().map(|t| (t.canonical_key(), t)).collect();
+        let (tracks, aliases) = merge_duplicates(tracks);
 
         let mut album_tracks: HashMap<String, Vec<AudioTrack>> = HashMap::new();
         let mut track_to_album: HashMap<String, String> = HashMap::new();
         let mut albums_by_key: HashMap<String, AlbumSummary> = HashMap::new();
-        // Maps `(pubkey, title_norm)` -> explicit `34139:...` album_key so tracks with matching
-        // `album` name join the explicit album rather than creating a duplicate virtual album.
+        // The same release published by several accounts is one album. These map its name, and
+        // each publisher's address and `(pubkey, title)`, to the album that stands for it.
         let mut explicit_by_name: HashMap<(String, String), String> = HashMap::new();
+        let mut explicit_by_uploader: HashMap<(String, String), String> = HashMap::new();
+        let mut explicit_by_address: HashMap<String, String> = HashMap::new();
 
-        // 1. Seed explicit `kind 34139` albums first (preserving their track order!).
-        for ev in &album_events {
-            let key = ev.address();
+        // 1. Seed explicit `kind 34139` albums first (preserving their track order!). The
+        //    most complete copy goes first.
+        let resolved = |ev: &AudioAlbumEvent| {
+            ev.track_refs
+                .iter()
+                .filter(|coord| aliases.contains_key(*coord))
+                .count()
+        };
+        let mut events: Vec<&AudioAlbumEvent> = album_events.iter().collect();
+        events.sort_by_key(|ev| std::cmp::Reverse(resolved(ev)));
+        for ev in events {
             let pk = ev.pubkey.to_ascii_lowercase();
             let title_norm = normalize_key_part(&ev.title);
-            explicit_by_name
+            let refs: Vec<&AudioTrack> = ev
+                .track_refs
+                .iter()
+                .filter_map(|coord| aliases.get(coord).map(|&at| &tracks[at]))
+                .collect();
+            // Without an `artist` tag the event only names its uploader.
+            let artist = match refs.first() {
+                Some(track) if ev.artist == crate::short_pubkey(&pk) => track.artist.clone(),
+                _ => ev.artist.clone(),
+            };
+            // Some publishers put their own npub into the `artist` tag.
+            let artist = match refs.first() {
+                Some(track) if artist.starts_with("npub1") => track.artist.clone(),
+                _ => artist,
+            };
+            let akey = artist_key(&artist);
+            let key = explicit_by_name
+                .entry((akey.clone(), title_norm.clone()))
+                .or_insert_with(|| ev.address())
+                .clone();
+            explicit_by_uploader
                 .entry((pk.clone(), title_norm))
                 .or_insert_with(|| key.clone());
+            explicit_by_address.insert(ev.address(), key.clone());
 
-            let mut ordered = Vec::new();
-            let mut seen_ids = HashSet::new();
-            for coord in &ev.track_refs {
-                if let Some(&track) = track_by_coord.get(coord)
-                    && seen_ids.insert(track.id.clone())
-                {
-                    ordered.push(track.clone());
-                    track_to_album
-                        .entry(track.id.clone())
-                        .or_insert_with(|| key.clone());
+            let summary = albums_by_key
+                .entry(key.clone())
+                .or_insert_with(|| AlbumSummary {
+                    album_key: key.clone(),
+                    pubkey: pk,
+                    artist_key: akey,
+                    title: ev.title.clone(),
+                    artist,
+                    cover_url: ev.cover_url.clone(),
+                    released: ev.released.clone(),
+                    release_type: ev.release_type.clone(),
+                    description: ev.description.clone(),
+                    track_count: 0,
+                    total_duration_secs: 0,
+                    published_at: ev.published_at,
+                    has_local: false,
+                    has_nostr: true,
+                });
+            let list = album_tracks.entry(key.clone()).or_default();
+            for track in refs {
+                track_to_album
+                    .entry(track.id.clone())
+                    .or_insert_with(|| key.clone());
+                if !list.iter().any(|existing| existing.id == track.id) {
+                    list.push(track.clone());
+                }
+                if summary.cover_url.is_none() {
+                    summary.cover_url = track.cover_url.clone();
                 }
             }
-            let cover = ev
-                .cover_url
-                .clone()
-                .or_else(|| ordered.iter().find_map(|t| t.cover_url.clone()));
-            let summary = AlbumSummary {
-                album_key: key.clone(),
-                pubkey: pk,
-                title: ev.title.clone(),
-                artist: ev.artist.clone(),
-                cover_url: cover,
-                released: ev.released.clone(),
-                release_type: ev.release_type.clone(),
-                description: ev.description.clone(),
-                track_count: ordered.len(),
-                total_duration_secs: ordered.iter().map(|t| t.duration_secs).sum(),
-                published_at: ev.published_at,
-            };
-            albums_by_key.insert(key.clone(), summary);
-            album_tracks.insert(key, ordered);
         }
 
-        // 2. Attach tracks via `album_ref` or `(pubkey, album)` to explicit or virtual albums.
+        // One uploader, album name and cover but several artists is a compilation: it goes
+        // under its most frequent artist instead of falling apart.
+        let compilation_of = |track: &AudioTrack| {
+            Some((
+                track.pubkey.to_ascii_lowercase(),
+                normalize_key_part(track.album.as_deref()?),
+                track.cover_url.clone()?,
+            ))
+        };
+        let mut compilation_artists: HashMap<(String, String, String), Vec<&str>> = HashMap::new();
+        for track in &tracks {
+            if let Some(key) = compilation_of(track) {
+                compilation_artists
+                    .entry(key)
+                    .or_default()
+                    .push(&track.artist);
+            }
+        }
+        let mut album_aliases = explicit_by_address.clone();
+
+        // 2. Attach tracks via `album_ref` or `(album_artist, album)` to explicit or virtual albums.
         for track in &tracks {
             let pk = track.pubkey.to_ascii_lowercase();
-            let target_key = if let Some(aref) = track.album_ref.as_deref()
-                && albums_by_key.contains_key(aref)
+            let group_artist = track.effective_album_artist();
+            let akey = artist_key(group_artist);
+            let target_key = if let Some(key) = track
+                .album_ref
+                .as_deref()
+                .and_then(|aref| explicit_by_address.get(aref))
             {
-                Some(aref.to_owned())
+                Some(key.clone())
             } else if let Some(album_name) = track.album.as_deref().filter(|s| !s.trim().is_empty())
             {
                 let norm = normalize_key_part(album_name);
-                if let Some(existing_key) = explicit_by_name.get(&(pk.clone(), norm.clone())) {
+                // The uploader's album of that name may be another artist's: it has to
+                // share the cover, or be a compilation.
+                let own_upload = explicit_by_uploader
+                    .get(&(pk.clone(), norm.clone()))
+                    .filter(|key| {
+                        albums_by_key.get(*key).is_some_and(|album| {
+                            album.artist_key == "various artists"
+                                || (album.cover_url.is_some() && album.cover_url == track.cover_url)
+                        })
+                    });
+                let artist = if track.album_artist.is_some() {
+                    group_artist.to_owned()
+                } else {
+                    compilation_of(track)
+                        .and_then(|key| compilation_artists.get(&key))
+                        .and_then(|names| most_frequent(names.iter().copied()))
+                        .unwrap_or(group_artist)
+                        .to_owned()
+                };
+                if let Some(existing_key) = explicit_by_name
+                    .get(&(artist_key(&artist), norm.clone()))
+                    .or_else(|| explicit_by_name.get(&(akey.clone(), norm.clone())))
+                    .or(own_upload)
+                {
+                    album_aliases.insert(
+                        virtual_album_key(group_artist, album_name),
+                        existing_key.clone(),
+                    );
                     Some(existing_key.clone())
                 } else {
-                    let vkey = virtual_album_key(&pk, album_name);
+                    let vkey = virtual_album_key(&artist, album_name);
                     albums_by_key
                         .entry(vkey.clone())
                         .or_insert_with(|| AlbumSummary {
                             album_key: vkey.clone(),
                             pubkey: pk.clone(),
+                            artist_key: artist_key(&artist),
                             title: album_name.trim().to_owned(),
-                            artist: track.artist.clone(),
+                            artist: artist.clone(),
                             cover_url: track.cover_url.clone(),
                             released: track.released.clone(),
                             release_type: "album".to_owned(),
@@ -470,6 +913,8 @@ impl AudioCatalogSnapshot {
                             track_count: 0,
                             total_duration_secs: 0,
                             published_at: track.published_at,
+                            has_local: false,
+                            has_nostr: false,
                         });
                     Some(vkey)
                 }
@@ -490,7 +935,19 @@ impl AudioCatalogSnapshot {
                         summary.cover_url = track.cover_url.clone();
                     }
                     summary.published_at = summary.published_at.max(track.published_at);
+                    if track.is_local() {
+                        summary.has_local = true;
+                    } else {
+                        summary.has_nostr = true;
+                    }
                 }
+            }
+        }
+
+        // A merged copy can still be the one that plays, e.g. from an author's profile.
+        for (alias, &at) in &aliases {
+            if let Some(key) = track_to_album.get(&tracks[at].id).cloned() {
+                track_to_album.entry(alias.clone()).or_insert(key);
             }
         }
 
@@ -501,9 +958,14 @@ impl AudioCatalogSnapshot {
             let list = album_tracks.entry(key.clone()).or_default();
             if key.starts_with("virtual:") {
                 list.sort_by(|a, b| {
-                    a.track_number
+                    a.disc_number
                         .unwrap_or(u32::MAX)
-                        .cmp(&b.track_number.unwrap_or(u32::MAX))
+                        .cmp(&b.disc_number.unwrap_or(u32::MAX))
+                        .then_with(|| {
+                            a.track_number
+                                .unwrap_or(u32::MAX)
+                                .cmp(&b.track_number.unwrap_or(u32::MAX))
+                        })
                         .then_with(|| a.published_at.cmp(&b.published_at))
                         .then_with(|| a.title.cmp(&b.title))
                 });
@@ -511,6 +973,8 @@ impl AudioCatalogSnapshot {
             if list.is_empty() {
                 continue;
             }
+            summary.has_local = list.iter().any(AudioTrack::is_local);
+            summary.has_nostr = list.iter().any(|t| !t.is_local());
             summary.track_count = list.len();
             summary.total_duration_secs = list.iter().map(|t| t.duration_secs).sum();
             if summary.release_type == "album" && list.len() == 1 {
@@ -524,43 +988,52 @@ impl AudioCatalogSnapshot {
                 .then_with(|| a.title.cmp(&b.title))
         });
 
-        // 4. Aggregate artists by canonical pubkey.
+        // 4. Aggregate artists by name.
         let mut artist_tracks: HashMap<String, Vec<&AudioTrack>> = HashMap::new();
         for t in &tracks {
             artist_tracks
-                .entry(t.pubkey.to_ascii_lowercase())
+                .entry(artist_key(&t.artist))
                 .or_default()
                 .push(t);
         }
-        let mut artist_album_counts: HashMap<String, usize> = HashMap::new();
+        let mut artist_album_counts: HashMap<&str, usize> = HashMap::new();
         for a in &albums {
-            *artist_album_counts.entry(a.pubkey.clone()).or_insert(0) += 1;
+            *artist_album_counts.entry(&a.artist_key).or_insert(0) += 1;
         }
 
         let mut artists: Vec<ArtistSummary> = artist_tracks
             .into_iter()
-            .map(|(pubkey, list)| {
-                // Pick the most frequent artist display name for this pubkey.
-                let mut name_counts: HashMap<&str, usize> = HashMap::new();
-                for t in &list {
-                    *name_counts.entry(t.artist.trim()).or_insert(0) += 1;
-                }
-                let name = name_counts
-                    .into_iter()
-                    .max_by_key(|(_, c)| *c)
-                    .map(|(n, _)| n.to_owned())
+            .map(|(key, list)| {
+                let has_local = list.iter().any(|t| t.is_local());
+                let has_nostr = list.iter().any(|t| !t.is_local());
+                let pubkey = most_frequent(
+                    list.iter()
+                        .filter(|t| !t.is_local())
+                        .map(|t| t.pubkey.as_str()),
+                )
+                .or_else(|| most_frequent(list.iter().map(|t| t.pubkey.as_str())))
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+                // The most frequent spelling without a featured guest.
+                let names = list.iter().map(|t| t.artist.trim());
+                let name = most_frequent(names.clone().filter(|n| normalize_key_part(n) == key))
+                    .or_else(|| most_frequent(names))
+                    .map(str::to_owned)
                     .filter(|s| !s.is_empty())
                     .unwrap_or_else(|| crate::short_pubkey(&pubkey));
                 let cover_url = list.iter().find_map(|t| t.cover_url.clone());
                 let latest_published_at = list.iter().map(|t| t.published_at).max().unwrap_or(0);
-                let album_count = artist_album_counts.get(&pubkey).copied().unwrap_or(0);
+                let album_count = artist_album_counts.get(key.as_str()).copied().unwrap_or(0);
                 ArtistSummary {
+                    key,
                     pubkey,
                     name,
                     cover_url,
                     track_count: list.len(),
                     album_count,
                     latest_published_at,
+                    has_local,
+                    has_nostr,
                 }
             })
             .collect();
@@ -577,6 +1050,7 @@ impl AudioCatalogSnapshot {
             artists,
             album_tracks,
             track_to_album,
+            album_aliases,
         }
     }
 
@@ -588,59 +1062,112 @@ impl AudioCatalogSnapshot {
         }
     }
 
+    pub fn has_local_tracks(&self) -> bool {
+        self.tracks.iter().any(AudioTrack::is_local)
+    }
+
+    pub fn local_track_count(&self) -> usize {
+        self.tracks.iter().filter(|t| t.is_local()).count()
+    }
+
+    pub fn counts_for(&self, source: AudioSourceFilter) -> CatalogCounts {
+        if source == AudioSourceFilter::All {
+            return self.counts();
+        }
+        CatalogCounts {
+            tracks: self
+                .tracks
+                .iter()
+                .filter(|t| source.matches_track(t))
+                .count(),
+            albums: self
+                .albums
+                .iter()
+                .filter(|a| source.matches_flags(a.has_local, a.has_nostr))
+                .count(),
+            artists: self
+                .artists
+                .iter()
+                .filter(|a| source.matches_flags(a.has_local, a.has_nostr))
+                .count(),
+        }
+    }
+
+    pub fn browse_tracks(&self, source: AudioSourceFilter) -> Vec<AudioTrack> {
+        let mut out: Vec<AudioTrack> = self
+            .tracks
+            .iter()
+            .filter(|t| source.matches_track(t))
+            .cloned()
+            .collect();
+        if source == AudioSourceFilter::Local {
+            out.sort_by(|a, b| {
+                a.artist
+                    .to_lowercase()
+                    .cmp(&b.artist.to_lowercase())
+                    .then_with(|| {
+                        a.album
+                            .as_deref()
+                            .unwrap_or_default()
+                            .to_lowercase()
+                            .cmp(&b.album.as_deref().unwrap_or_default().to_lowercase())
+                    })
+                    .then_with(|| {
+                        a.disc_number
+                            .unwrap_or(u32::MAX)
+                            .cmp(&b.disc_number.unwrap_or(u32::MAX))
+                    })
+                    .then_with(|| {
+                        a.track_number
+                            .unwrap_or(u32::MAX)
+                            .cmp(&b.track_number.unwrap_or(u32::MAX))
+                    })
+                    .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+            });
+        }
+        out
+    }
+
+    pub fn browse_albums(&self, source: AudioSourceFilter) -> Vec<AlbumSummary> {
+        let mut out: Vec<AlbumSummary> = self
+            .albums
+            .iter()
+            .filter(|a| source.matches_flags(a.has_local, a.has_nostr))
+            .cloned()
+            .collect();
+        if source == AudioSourceFilter::Local {
+            out.sort_by(|a, b| {
+                a.artist
+                    .to_lowercase()
+                    .cmp(&b.artist.to_lowercase())
+                    .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+            });
+        }
+        out
+    }
+
+    pub fn browse_artists(&self, source: AudioSourceFilter) -> Vec<ArtistSummary> {
+        let mut out: Vec<ArtistSummary> = self
+            .artists
+            .iter()
+            .filter(|a| source.matches_flags(a.has_local, a.has_nostr))
+            .cloned()
+            .collect();
+        if source == AudioSourceFilter::Local {
+            out.sort_by_key(|a| a.name.to_lowercase());
+        }
+        out
+    }
+
     pub fn album_key_for_track(&self, track: &AudioTrack) -> Option<&str> {
         self.track_to_album.get(&track.id).map(String::as_str)
     }
 
-    pub fn filtered_tracks(&self, query: &str) -> Vec<AudioTrack> {
-        let q = query.trim().to_ascii_lowercase();
-        if q.is_empty() {
-            return self.tracks.clone();
-        }
-        self.tracks
-            .iter()
-            .filter(|t| {
-                t.title.to_ascii_lowercase().contains(&q)
-                    || t.artist.to_ascii_lowercase().contains(&q)
-                    || t.album
-                        .as_deref()
-                        .is_some_and(|a| a.to_ascii_lowercase().contains(&q))
-                    || t.tags
-                        .iter()
-                        .any(|tag| tag.to_ascii_lowercase().contains(&q))
-            })
-            .cloned()
-            .collect()
-    }
-
-    pub fn filtered_albums(&self, query: &str) -> Vec<AlbumSummary> {
-        let q = query.trim().to_ascii_lowercase();
-        if q.is_empty() {
-            return self.albums.clone();
-        }
-        self.albums
-            .iter()
-            .filter(|a| {
-                a.title.to_ascii_lowercase().contains(&q)
-                    || a.artist.to_ascii_lowercase().contains(&q)
-            })
-            .cloned()
-            .collect()
-    }
-
-    pub fn filtered_artists(&self, query: &str) -> Vec<ArtistSummary> {
-        let q = query.trim().to_ascii_lowercase();
-        if q.is_empty() {
-            return self.artists.clone();
-        }
-        self.artists
-            .iter()
-            .filter(|a| a.name.to_ascii_lowercase().contains(&q))
-            .cloned()
-            .collect()
-    }
-
     pub fn album_detail(&self, album_key: &str) -> Option<AlbumDetail> {
+        let album_key = self
+            .album_aliases
+            .get(album_key)
+            .map_or(album_key, String::as_str);
         let album = self
             .albums
             .iter()
@@ -654,19 +1181,19 @@ impl AudioCatalogSnapshot {
         Some(AlbumDetail { album, tracks })
     }
 
-    pub fn artist_detail(&self, pubkey: &str) -> Option<ArtistDetail> {
-        let pk = pubkey.trim().to_ascii_lowercase();
-        let artist = self.artists.iter().find(|a| a.pubkey == pk)?.clone();
+    pub fn artist_detail(&self, artist: &str) -> Option<ArtistDetail> {
+        let key = artist_key(artist);
+        let artist = self.artists.iter().find(|a| a.key == key)?.clone();
         let albums = self
             .albums
             .iter()
-            .filter(|a| a.pubkey == pk)
+            .filter(|a| a.artist_key == key)
             .cloned()
             .collect();
         let tracks = self
             .tracks
             .iter()
-            .filter(|t| t.pubkey.eq_ignore_ascii_case(&pk))
+            .filter(|t| artist_key(&t.artist) == key)
             .cloned()
             .collect();
         Some(ArtistDetail {
@@ -700,8 +1227,10 @@ mod tests {
             pubkey: pk.to_owned(),
             title: title.to_owned(),
             artist: artist.to_owned(),
+            album_artist: None,
             album: album.map(str::to_owned),
             album_ref: album_ref.map(str::to_owned),
+            disc_number: None,
             track_number,
             audio_urls: vec![format!("https://cdn.example/{id}.mp3")],
             cover_url: Some("https://cdn.example/cover.jpg".to_owned()),
@@ -804,21 +1333,122 @@ mod tests {
         assert_eq!(ep.tracks[1].title, "Song One");
 
         // Virtual album sorts by track_number (Track 1 before Track 2).
-        let vkey = virtual_album_key(&pk_b, "Virtual LP");
+        let vkey = virtual_album_key("Band B", "Virtual LP");
         let v_album = snap.album_detail(&vkey).expect("virtual album");
         assert_eq!(v_album.tracks.len(), 2);
         assert_eq!(v_album.tracks[0].title, "Track 1");
         assert_eq!(v_album.tracks[1].title, "Track 2");
 
         // Artist detail exposes both albums and tracks.
-        let artist_b = snap.artist_detail(&pk_b).expect("artist b");
+        let artist_b = snap.artist_detail("band b").expect("artist b");
         assert_eq!(artist_b.artist.name, "Band B");
         assert_eq!(artist_b.albums.len(), 1);
         assert_eq!(artist_b.tracks.len(), 2);
 
-        // Filtering works locally across tracks, albums, and artists.
-        assert_eq!(snap.filtered_tracks("band a").len(), 2);
-        assert_eq!(snap.filtered_albums("virtual").len(), 1);
-        assert_eq!(snap.filtered_artists("band b").len(), 1);
+        // Grouped search works locally across tracks, albums, and artists.
+        assert_eq!(
+            crate::audio::search::search_catalog(&snap, None, "band a", AudioSourceFilter::All)
+                .tracks
+                .len(),
+            2
+        );
+        assert_eq!(
+            crate::audio::search::search_catalog(&snap, None, "virtual", AudioSourceFilter::All)
+                .albums
+                .len(),
+            1
+        );
+        assert_eq!(
+            crate::audio::search::search_catalog(&snap, None, "band b", AudioSourceFilter::All)
+                .artists
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn artists_and_albums_follow_names_not_uploaders() {
+        let uploader = "aa".repeat(32);
+        let other = "bb".repeat(32);
+        let track = |id: &str, pk: &str, title: &str, artist: &str, album: &str| {
+            sample_track(id, id, pk, title, artist, Some(album), None, None, 100)
+        };
+        let snap = AudioCatalogSnapshot::build(
+            vec![
+                track("1", &uploader, "Cochise", "Audioslave", "Audioslave"),
+                track(
+                    "2",
+                    &uploader,
+                    "Homesick",
+                    "Fall Out Boy",
+                    "Take This to Your Grave",
+                ),
+                track(
+                    "3",
+                    &other,
+                    "Saturday",
+                    "Fall Out Boy",
+                    "Take This To Your Grave",
+                ),
+                track("4", &uploader, "Waidler", "Gràb", "Kremess"),
+                track("5", &other, "Waidler", "GRÀB", "Kremess"),
+                track("6", &uploader, "Leere", "Gràb feat. Guest", "Kremess"),
+            ],
+            Vec::new(),
+        );
+
+        assert_eq!(snap.counts().artists, 3);
+        assert_eq!(snap.counts().albums, 3);
+        assert_eq!(snap.counts().tracks, 5);
+        let fob = snap.artist_detail("Fall Out Boy").unwrap();
+        assert_eq!((fob.albums.len(), fob.tracks.len()), (1, 2));
+        let grab = snap.artist_detail("gràb").unwrap();
+        assert_eq!(grab.artist.name, "Gràb");
+        assert_eq!(grab.albums[0].track_count, 2);
+        // The copy of the account with more of the artist stays, with both URLs.
+        let waidler = grab.tracks.iter().find(|t| t.title == "Waidler").unwrap();
+        assert_eq!(waidler.pubkey, uploader);
+        assert_eq!(waidler.audio_urls.len(), 2);
+    }
+
+    #[test]
+    fn compilations_stay_together_and_same_named_albums_stay_apart() {
+        let uploader = "aa".repeat(32);
+        let track = |id: &str, artist: &str, album: &str, cover: &str| AudioTrack {
+            cover_url: Some(cover.to_owned()),
+            ..sample_track(id, id, &uploader, id, artist, Some(album), None, None, 100)
+        };
+        let hits = AudioAlbumEvent {
+            event_id: "e".to_owned(),
+            pubkey: uploader.clone(),
+            identifier: "hits".to_owned(),
+            title: "Greatest Hits".to_owned(),
+            artist: "A".to_owned(),
+            cover_url: Some("a.jpg".to_owned()),
+            released: None,
+            release_type: "album".to_owned(),
+            description: String::new(),
+            track_refs: vec![format!("36787:{uploader}:1")],
+            published_at: 100,
+        };
+        let snap = AudioCatalogSnapshot::build(
+            vec![
+                track("1", "A", "Greatest Hits", "a.jpg"),
+                track("2", "B", "Greatest Hits", "b.jpg"),
+                track("3", "Mugita", "Foxing", "f.jpg"),
+                track("4", "Mugita", "Foxing", "f.jpg"),
+                track("5", "msokiovt", "Foxing", "f.jpg"),
+            ],
+            vec![hits],
+        );
+        assert_eq!(snap.counts().albums, 3);
+        assert_eq!(snap.artist_detail("b").unwrap().albums[0].track_count, 1);
+        assert_eq!(
+            snap.artist_detail("mugita").unwrap().albums[0].track_count,
+            3
+        );
+        // A virtual key from before still opens the album that took its place.
+        let old = virtual_album_key("A", "Greatest Hits");
+        assert!(snap.album_detail(&old).is_some());
     }
 }

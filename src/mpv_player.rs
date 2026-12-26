@@ -171,6 +171,7 @@ enum PlayerCommand {
         urls: Vec<String>,
         subtitles: Vec<String>,
         start_secs: f64,
+        start_paused: bool,
         /// See `Picture::begin_load`.
         load: u64,
     },
@@ -610,18 +611,34 @@ impl MpvPlayer {
     }
 
     pub fn load_urls(&self, urls: Vec<String>, subtitles: Vec<String>, start_secs: f64) {
+        self.load_urls_with_pause(urls, subtitles, start_secs, false);
+    }
+
+    pub fn load_urls_paused(&self, urls: Vec<String>, subtitles: Vec<String>, start_secs: f64) {
+        self.load_urls_with_pause(urls, subtitles, start_secs, true);
+    }
+
+    fn load_urls_with_pause(
+        &self,
+        urls: Vec<String>,
+        subtitles: Vec<String>,
+        start_secs: f64,
+        start_paused: bool,
+    ) {
         let load = self.picture.begin_load();
         {
             // Don't report an error of the previous source until the control thread gets to it.
             let mut state = lock_unpoisoned(&self.state);
             state.buffering = true;
             state.eof = false;
+            state.paused = start_paused;
             state.status_text = "Loading...".to_string();
         }
         self.send_cmd(PlayerCommand::LoadUrls {
             urls,
             subtitles,
             start_secs,
+            start_paused,
             load,
         });
     }

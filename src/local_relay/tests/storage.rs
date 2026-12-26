@@ -92,7 +92,8 @@ async fn retains_all_supported_public_kinds() {
     let db = dir.db();
     let k = Keys::generate();
     for kind in [
-        0, 1, 3, 5, 7, 21, 22, 1111, 1311, 10002, 10020, 30005, 30311, 34235, 34236,
+        0, 1, 3, 5, 7, 21, 22, 1111, 1311, 10002, 10020, 30005, 30311, 31337, 34139, 34235, 34236,
+        36787,
     ] {
         let e = event(&k, kind, 101, &[&["d", "foo"]], "test");
         accepted(&db, &e).await;

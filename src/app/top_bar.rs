@@ -6,9 +6,14 @@ impl NosTubeApp {
         &self,
         is_fullscreen: bool,
         overlay: bool,
+        width: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let lang = self.settings.language;
+        // The audio player has no side panel.
+        let has_side_panel = self.main_view_mode != MainViewMode::AudioPlayer;
+        // Narrow, it keeps the room for the title.
+        let narrow = !has_side_panel && width < 520.0;
         let notice_text = self.notice.as_ref().map(|(msg, _)| msg.clone());
         let is_live = self.is_live_mode();
         let info_active = self.info_panel_open() && !self.is_gallery_mode();
@@ -39,8 +44,9 @@ impl NosTubeApp {
         } else if let Some(track) = &self.audio.selected {
             let title = truncate_chars(&single_line(&track.title), 54);
             let artist = truncate_chars(&single_line(&track.artist), 32);
-            let pubkey = track.pubkey.clone();
-            let clickable_author = is_real_author_pubkey(&pubkey);
+            let artist_name = track.artist.clone();
+            let uploader = track.pubkey.clone();
+            let clickable_author = is_real_author_pubkey(&track.pubkey);
             div()
                 .flex()
                 .flex_row()
@@ -72,13 +78,13 @@ impl NosTubeApp {
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(TEXT_SECONDARY))
                         .hover(|s| s.text_color(rgb(accent::text())))
-                        .whitespace_nowrap()
+                        .truncate()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| {
                             cx.stop_propagation();
                         })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            this.open_audio_artist(pubkey.clone(), cx);
+                            this.open_audio_artist(artist_name.clone(), uploader.clone(), cx);
                         }))
                         .child(artist)
                         .into_any_element()
@@ -229,6 +235,7 @@ impl NosTubeApp {
             div()
                 .flex_1()
                 .min_w_0()
+                .overflow_hidden()
                 .h_full()
                 .flex()
                 .flex_row()
@@ -342,7 +349,7 @@ impl NosTubeApp {
                             .child(label),
                     )
                 })
-                .child({
+                .children((!narrow).then(|| {
                     if let Some(session) = &self.account_session {
                         let online = self.account_signer_online;
                         div()
@@ -391,7 +398,7 @@ impl NosTubeApp {
                             .child(tr(lang, "topbar.sign_in"))
                             .into_any_element()
                     }
-                })
+                }))
                 .when(is_live, |el| {
                     let chat_tip: SharedString = tr(lang, "live.chat_title").into();
                     el.child(crate::components::icon_toggle_button(
@@ -403,7 +410,7 @@ impl NosTubeApp {
                         cx.listener(|this, _, _, cx| this.toggle_discussion(cx)),
                     ))
                 })
-                .child({
+                .children((!narrow && has_side_panel).then(|| {
                     let info_tip: SharedString = tr(lang, "menu.toggle_info_sidebar").into();
                     crate::components::icon_toggle_button(
                         "toggle-info-btn",
@@ -415,7 +422,7 @@ impl NosTubeApp {
                             this.toggle_info_sidebar(window, cx);
                         }),
                     )
-                })
+                }))
                 // macOS has them in the application menu.
                 .when(cfg!(not(target_os = "macos")), |el| {
                     let tip: SharedString = tr(lang, "menu.settings").into();

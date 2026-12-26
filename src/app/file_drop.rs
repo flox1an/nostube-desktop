@@ -1,4 +1,4 @@
-//! Dropping video files from the file manager onto the window.
+//! Dropping video and audio files from the file manager onto the window.
 
 use crate::accent;
 use std::path::{Path, PathBuf};
@@ -7,12 +7,12 @@ use gpui::{DispatchPhase, DragMoveEvent, ExternalPaths, canvas, deferred};
 
 use crate::*;
 
-/// The file a drop plays: the first one with a supported video extension.
-fn first_video(paths: &[PathBuf]) -> Option<&Path> {
+/// The file a drop plays: the first one with a supported video or audio extension.
+fn first_playable(paths: &[PathBuf]) -> Option<&Path> {
     paths
         .iter()
         .map(PathBuf::as_path)
-        .find(|path| file_associations::is_video_path(path))
+        .find(|path| file_associations::is_playable_path(path))
 }
 
 impl NosTubeApp {
@@ -35,7 +35,7 @@ impl NosTubeApp {
         };
         // Shows the controls again, and with them the notice.
         self.note_user_activity();
-        let Some(path) = first_video(files.paths()) else {
+        let Some(path) = first_playable(files.paths()) else {
             self.set_notice(tr(self.settings.language, "drop.unsupported"), cx);
             return;
         };
@@ -44,7 +44,7 @@ impl NosTubeApp {
         }
         self.search_focused = false;
         self.close_account_overlays(cx);
-        self.open_local_file(path.to_path_buf(), cx);
+        self.open_local_files(files.paths().to_vec(), cx);
         self.focus_handle.focus(window, cx);
     }
 
@@ -57,8 +57,8 @@ impl NosTubeApp {
             // The files have left the window.
             self.dragged_files = None;
         }
-        let has_video = first_video(self.dragged_files.as_ref()?.paths()).is_some();
-        let (key, border) = if has_video {
+        let playable = first_playable(self.dragged_files.as_ref()?.paths()).is_some();
+        let (key, border) = if playable {
             ("drop.play", accent::fill())
         } else {
             ("drop.unsupported", BORDER_SUBTLE)
@@ -98,7 +98,7 @@ impl NosTubeApp {
                     .border_dashed()
                     .border_color(rgb(border))
                     .text_color(rgb(TEXT_PRIMARY))
-                    .when(has_video, |el| {
+                    .when(playable, |el| {
                         el.child(icons::icon(icons::Icon::Play, 40.0))
                     })
                     .child(tr(self.settings.language, key)),
@@ -112,10 +112,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn first_video_skips_other_files() {
+    fn first_playable_skips_other_files() {
         let paths = ["notes.txt", "clips", "b.MKV", "a.mp4"].map(PathBuf::from);
-        assert_eq!(first_video(&paths), Some(Path::new("b.MKV")));
-        assert_eq!(first_video(&paths[..2]), None);
-        assert_eq!(first_video(&[]), None);
+        assert_eq!(first_playable(&paths), Some(Path::new("b.MKV")));
+        assert_eq!(first_playable(&paths[..2]), None);
+        assert_eq!(first_playable(&[]), None);
     }
 }
