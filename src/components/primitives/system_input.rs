@@ -1,15 +1,21 @@
 //! Connects the focused text input of a window to the system's text input, which delivers
 //! typed characters, dictation, the emoji dialog and input methods.
 
+use std::cell::Cell;
 use std::ops::Range;
 
 use gpui::{
-    App, Bounds, Context, Entity, FocusHandle, InputHandler, IntoElement, Pixels, Point,
-    UTF16Selection, Window, canvas, prelude::*,
+    App, Bounds, Context, DispatchPhase, Entity, FocusHandle, InputHandler, IntoElement,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, UTF16Selection,
+    Window, canvas, prelude::*,
 };
 
-use super::text_input::last_caret;
-use crate::text_edit::{TextEditBuffer, TextInputOptions};
+use super::text_input::{clear_last_text_hit, last_caret, last_text_hit};
+use crate::text_edit::{PointerSelection, TextEditBuffer, TextInputOptions};
+
+thread_local! {
+    static POINTER_DRAG: Cell<Option<PointerSelection>> = const { Cell::new(None) };
+}
 
 /// A view with text inputs, of which at most one has the caret.
 pub(crate) trait TextInputHost: Sized + 'static {
@@ -30,7 +36,79 @@ pub(crate) fn system_text_input<V: TextInputHost>(
 ) -> impl IntoElement {
     canvas(
         |_, _, _| {},
-        move |_, _, window, cx| window.handle_input(&focus, Connection(view), cx),
+        move |_, _, window, cx| {
+            if window.is_window_active() {
+                clear_last_text_hit();
+            }
+            window.handle_input(&focus, Connection(view.clone()), cx);
+            let down_view = view.clone();
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                if phase != DispatchPhase::Capture
+                    || event.button != MouseButton::Left
+                    || !window.is_window_active()
+                {
+                    return;
+                }
+                let Some(hit) = last_text_hit() else {
+                    return;
+                };
+                if !hit.content_bounds.contains(&event.position) {
+                    return;
+                }
+                let index = hit.index_for_point(event.position);
+                let shift = event.modifiers.shift;
+                let drag = down_view.update(cx, |v, cx| {
+                    let result = v.with_text_input(|buffer, opts| {
+                        buffer.begin_pointer_selection(
+                            index,
+                            event.click_count,
+                            shift,
+                            opts.multiline,
+                        )
+                    });
+                    if result.is_some() {
+                        cx.notify();
+                    }
+                    result
+                });
+                if let Some(drag) = drag {
+                    POINTER_DRAG.set(Some(drag));
+                    cx.stop_propagation();
+                }
+            });
+            let move_view = view.clone();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                if phase != DispatchPhase::Capture || !window.is_window_active() {
+                    return;
+                }
+                let Some(drag) = POINTER_DRAG.get() else {
+                    return;
+                };
+                if event.pressed_button != Some(MouseButton::Left) {
+                    POINTER_DRAG.set(None);
+                    return;
+                }
+                let Some(hit) = last_text_hit() else {
+                    return;
+                };
+                let index = hit.index_for_point(event.position);
+                move_view.update(cx, |v, cx| {
+                    if v.with_text_input(|buffer, _| {
+                        buffer.update_pointer_selection(index, drag);
+                    })
+                    .is_some()
+                    {
+                        cx.notify();
+                    }
+                });
+                cx.stop_propagation();
+            });
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, _| {
+                if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                    POINTER_DRAG.set(None);
+                }
+            });
+        },
     )
     .absolute()
     .size_0()

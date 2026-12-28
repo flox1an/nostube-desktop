@@ -383,7 +383,9 @@ fn build_catalog(
                 }
             }
             crate::audio::KIND_MUSIC_TRACK | crate::audio::KIND_AUDIO_TRACK => {
-                if let Some(track) = crate::audio::parse_audio_event(event, &[]) {
+                if let Some(track) = crate::audio::parse_audio_event(event, &[])
+                    && !track.is_preview()
+                {
                     audio_raw.push(track);
                 }
             }

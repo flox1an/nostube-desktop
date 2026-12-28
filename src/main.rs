@@ -171,6 +171,8 @@ pub(crate) struct NosTubeApp {
     live_chat_scroll_handle: ScrollHandle,
     /// Category of the open emoji panel below the chat input.
     chat_emoji_category: Option<usize>,
+    /// Category of the open emoji panel below the comment input.
+    comment_emoji_category: Option<usize>,
     live_chat_jump: Option<community_views::ChatJump>,
     /// Receives new chat messages; dropping it ends the subscription.
     _live_chat_task: Option<Task<()>>,
@@ -410,6 +412,7 @@ impl NosTubeApp {
             info_scroll_handle: ScrollHandle::new(),
             live_chat_scroll_handle: ScrollHandle::new(),
             chat_emoji_category: None,
+            comment_emoji_category: None,
             live_chat_jump: None,
             _live_chat_task: None,
             videos: Vec::new(),

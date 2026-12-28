@@ -13,6 +13,20 @@ use crate::audio::palette::CoverPalette;
 use crate::*;
 
 pub(super) const TRACK_ROW_HEIGHT: f32 = 56.0;
+const ARTIST_ALBUM_MIN_CARD_WIDTH: f32 = 185.0;
+const ARTIST_ALBUM_MAX_COLS: usize = 8;
+
+/// Computes `(card_width, columns)` for the Artist page's album grid, subtracting the extra
+/// 8 px of horizontal padding (`px_6` vs `page_grid_width`'s `px_5` baseline).
+pub(crate) fn artist_album_grid_layout(page_grid_width: f32) -> (f32, usize) {
+    let available = (page_grid_width - 8.0).max(240.0);
+    grid_card_width(
+        available,
+        ARTIST_ALBUM_MIN_CARD_WIDTH,
+        super::audio_view::AUDIO_CARD_GAP,
+        ARTIST_ALBUM_MAX_COLS,
+    )
+}
 
 impl NosTubeApp {
     pub(crate) fn render_track_list_row(
@@ -307,8 +321,7 @@ impl NosTubeApp {
             })
             .to_owned();
         let pubkey = pubkey.as_str();
-        let available = self.page_grid_width(window);
-        let (card_width, _cols) = grid_card_width(available, 185.0, 16.0, 8);
+        let (card_width, cols) = artist_album_grid_layout(self.page_grid_width(window));
         let pk_for_channel = pubkey.to_owned();
 
         let (name, cover_url, albums, tracks) = match detail {
@@ -514,12 +527,32 @@ impl NosTubeApp {
             );
 
         let albums_section = (!albums.is_empty()).then(|| {
-            let cards: Vec<AnyElement> = albums
-                .iter()
+            let cols = cols.max(1);
+            let rows: Vec<AnyElement> = albums
+                .chunks(cols)
                 .enumerate()
-                .map(|(i, alb)| self.render_album_card("artist-alb", i, alb, card_width, cx))
+                .map(|(row_idx, chunk)| {
+                    let base = row_idx * cols;
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_start()
+                        .w_full()
+                        .gap(px(super::audio_view::AUDIO_CARD_GAP))
+                        .children(chunk.iter().enumerate().map(|(col_idx, alb)| {
+                            self.render_album_card(
+                                "artist-alb",
+                                base + col_idx,
+                                alb,
+                                card_width,
+                                cx,
+                            )
+                        }))
+                        .into_any_element()
+                })
                 .collect();
             div()
+                .w_full()
                 .flex()
                 .flex_col()
                 .gap_3()
@@ -536,10 +569,10 @@ impl NosTubeApp {
                 .child(
                     div()
                         .flex()
-                        .flex_wrap()
-                        .items_start()
-                        .gap_4()
-                        .children(cards),
+                        .flex_col()
+                        .w_full()
+                        .gap(px(super::audio_view::AUDIO_CARD_GAP))
+                        .children(rows),
                 )
         });
 
@@ -869,5 +902,30 @@ impl NosTubeApp {
                     .child(div().px_6().pb_6().child(tracklist)),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn artist_album_grid_fits_within_px6_container_without_overflow() {
+        for viewport in [600.0_f32, 960.0, 1280.0, 1440.0, 1920.0, 2560.0] {
+            let page_grid = (viewport - 41.0).max(240.0);
+            let inner_px6 = viewport - 48.0;
+            let (card_width, cols) = artist_album_grid_layout(page_grid);
+            let row_width = card_width * cols as f32
+                + super::super::audio_view::AUDIO_CARD_GAP * cols.saturating_sub(1) as f32;
+            assert!(
+                row_width <= inner_px6,
+                "viewport {viewport}: row {row_width} > inner {inner_px6} ({card_width}x{cols})"
+            );
+            assert!(
+                inner_px6 - row_width <= 2.0,
+                "viewport {viewport}: wasted right margin {}",
+                inner_px6 - row_width
+            );
+        }
     }
 }

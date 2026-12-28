@@ -241,6 +241,9 @@ impl NosTubeApp {
     }
 
     pub(crate) fn submit_comment(&mut self, cx: &mut Context<Self>) {
+        if self.comment_in_flight() {
+            return;
+        }
         let Some(video) = self.selected_video.clone() else {
             return;
         };
@@ -347,11 +350,15 @@ impl NosTubeApp {
             cx,
         );
         if sending {
+            self.comment_emoji_category = None;
             self.blur_community_input(ActiveCommunityInput::Comment, cx);
         }
     }
 
     pub(crate) fn submit_live_chat(&mut self, cx: &mut Context<Self>) {
+        if self.chat_in_flight() {
+            return;
+        }
         let Some(session) = self.account_session.clone() else {
             self.open_login_panel_for(Some(LoginReason::LiveChat), cx);
             return;
@@ -411,6 +418,7 @@ impl NosTubeApp {
             cx,
         );
         if sending {
+            self.chat_emoji_category = None;
             self.blur_community_input(ActiveCommunityInput::LiveChat, cx);
         }
     }

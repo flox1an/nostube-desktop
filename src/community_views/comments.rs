@@ -1,5 +1,7 @@
 use super::*;
 use crate::accent;
+use crate::components::primitives::emoji_panel::{EmojiPick, emoji_panel};
+use crate::icons::Icon;
 use crate::is_local_video_item;
 
 impl NosTubeApp {
@@ -504,6 +506,8 @@ impl NosTubeApp {
                     .child(tr(lang, "comments.guest_hint"))
                     .into_any_element()
             } else {
+                let comment_in_flight = self.comment_in_flight();
+                let can_send = !comment_in_flight && !draft_text.trim().is_empty();
                 div()
                     .flex()
                     .flex_col()
@@ -543,39 +547,85 @@ impl NosTubeApp {
                     .child({
                         let mut buf = self.community.comment_editor.clone();
                         buf.sync_text(&draft_text);
-                        crate::ui_controls::text_input(
-                            "comment-input-box",
-                            &buf,
-                            tr(lang, "comments.placeholder"),
-                            focused,
-                            true,
-                        )
-                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                            this.blur_community_input(ActiveCommunityInput::Comment, cx);
-                        }))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.search_focused = false;
-                            this.community.active_input = ActiveCommunityInput::Comment;
-                            this.focus_handle.focus(window, cx);
-                            cx.notify();
-                        }))
+                        if comment_in_flight {
+                            crate::ui_controls::text_input_disabled(
+                                "comment-input-box",
+                                &buf,
+                                tr(lang, "comments.placeholder"),
+                                true,
+                            )
+                        } else {
+                            crate::ui_controls::text_input(
+                                "comment-input-box",
+                                &buf,
+                                tr(lang, "comments.placeholder"),
+                                focused,
+                                true,
+                            )
+                            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                                this.blur_community_input(ActiveCommunityInput::Comment, cx);
+                            }))
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    this.search_focused = false;
+                                    this.community.active_input = ActiveCommunityInput::Comment;
+                                    this.focus_handle.focus(window, cx);
+                                    cx.notify();
+                                },
+                            ))
+                        }
                     })
                     .child(
                         div()
-                            .id("comment-send-btn")
-                            .self_end()
-                            .px_2p5()
-                            .py_1()
-                            .rounded_md()
-                            .bg(rgb(accent::fill()))
-                            .cursor_pointer()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(accent::on_fill()))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.submit_comment(cx);
-                            }))
-                            .child(format!("{} ⌘↵", tr(lang, "comments.send"))),
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(self.render_comment_emoji_button(comment_in_flight, cx))
+                            .child(div().flex_1())
+                            .child(
+                                div()
+                                    .id("comment-send-btn")
+                                    .flex_shrink_0()
+                                    .px_2p5()
+                                    .py_1()
+                                    .rounded_md()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .map(|el| {
+                                        if can_send {
+                                            el.bg(rgb(accent::fill()))
+                                                .hover(|s| s.bg(rgb(accent::hover())))
+                                                .cursor_pointer()
+                                                .text_color(rgb(accent::on_fill()))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.submit_comment(cx);
+                                                }))
+                                        } else {
+                                            el.bg(rgb(BG_BUTTON))
+                                                .opacity(0.6)
+                                                .cursor_default()
+                                                .text_color(rgb(TEXT_MUTED))
+                                        }
+                                    })
+                                    .child(if comment_in_flight {
+                                        tr(lang, "delivery.sending").to_string()
+                                    } else {
+                                        format!("{} ⌘↵", tr(lang, "comments.send"))
+                                    }),
+                            ),
+                    )
+                    .children(
+                        (!comment_in_flight)
+                            .then_some(self.comment_emoji_category)
+                            .flatten()
+                            .map(|category| {
+                                let app = cx.entity();
+                                emoji_panel(category, move |pick, window, cx| {
+                                    app.update(cx, |this, cx| {
+                                        this.pick_comment_emoji(pick, window, cx)
+                                    });
+                                })
+                            }),
                     )
                     .into_any_element()
             })
@@ -604,13 +654,77 @@ impl NosTubeApp {
             .into_any_element()
     }
 
+    /// Whether a comment for the currently selected video is being signed or sent.
+    pub(crate) fn comment_in_flight(&self) -> bool {
+        let Some(video) = &self.selected_video else {
+            return false;
+        };
+        let key = format!("comment:{}", video.video_ref().canonical_key());
+        self.community
+            .delivery
+            .get(&key)
+            .is_some_and(|op| matches!(op.phase, OperationPhase::Signing | OperationPhase::Sending))
+    }
+
+    fn render_comment_emoji_button(&self, disabled: bool, cx: &Context<Self>) -> AnyElement {
+        let open = !disabled && self.comment_emoji_category.is_some();
+        let tip: SharedString = tr(self.settings.language, "live.chat_emoji").into();
+        div()
+            .id("comment-emoji")
+            .p_1()
+            .rounded_md()
+            .text_color(rgb(if open { accent::text() } else { TEXT_MUTED }))
+            .when(disabled, |el| el.opacity(0.5).cursor_default())
+            .when(!disabled, |el| {
+                el.cursor_pointer()
+                    .when(open, |el| el.bg(rgba(accent::tint(0x33))))
+                    .hover(|s| s.bg(rgb(BG_BUTTON_HOVER)))
+                    .tooltip(move |_, cx| Self::tooltip_view(tip.clone(), cx))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.comment_emoji_category = match this.comment_emoji_category {
+                            Some(_) => None,
+                            None => Some(0),
+                        };
+                        cx.notify();
+                    }))
+            })
+            .child(crate::icons::icon(Icon::Smile, 16.0))
+            .into_any_element()
+    }
+
+    /// Puts an emoji at the caret of the comment input. The panel stays open for more.
+    fn pick_comment_emoji(
+        &mut self,
+        pick: EmojiPick,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.comment_in_flight() {
+            return;
+        }
+        match pick {
+            EmojiPick::Category(category) => self.comment_emoji_category = Some(category),
+            EmojiPick::Emoji(emoji) => {
+                self.search_focused = false;
+                self.community.active_input = ActiveCommunityInput::Comment;
+                self.with_community_editor(|editor| {
+                    editor.commit_text(None, emoji, crate::text_edit::MULTILINE);
+                });
+                self.focus_handle.focus(window, cx);
+            }
+        }
+        cx.notify();
+    }
+
     /// Whether the comment or chat input has the caret and an account to write with.
     pub(crate) fn community_input_ready(&self) -> bool {
         self.session_state.scope.pubkey().is_some()
             && match self.community.active_input {
                 ActiveCommunityInput::None => false,
-                ActiveCommunityInput::Comment => self.selected_video.is_some(),
-                ActiveCommunityInput::LiveChat => true,
+                ActiveCommunityInput::Comment => {
+                    self.selected_video.is_some() && !self.comment_in_flight()
+                }
+                ActiveCommunityInput::LiveChat => !self.chat_in_flight(),
             }
     }
 

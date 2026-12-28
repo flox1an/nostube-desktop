@@ -6,7 +6,9 @@ use gpui::{
     Window, div, prelude::*, px, relative, rgb, rgba,
 };
 
-pub use crate::components::primitives::text_input::{INPUT_BG, caret_visible, text_input};
+pub use crate::components::primitives::text_input::{
+    INPUT_BG, caret_visible, text_input, text_input_disabled,
+};
 
 // ============================================================================
 // Palette & Theme Constants (macOS / anomalyco-hex inspired dark palette)

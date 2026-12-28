@@ -78,6 +78,12 @@ impl AudioTrack {
         self.pubkey == local::LOCAL_PUBKEY
     }
 
+    /// Whether this track only carries a preview excerpt (paywall / `?preview=true` URL).
+    pub fn is_preview(&self) -> bool {
+        self.preview_only
+            || (!self.is_local() && self.audio_urls.first().is_some_and(|u| is_preview_url(u)))
+    }
+
     /// Artist used to group tracks into albums (`album_artist` when present, else `artist`).
     pub fn effective_album_artist(&self) -> &str {
         self.album_artist
@@ -181,6 +187,19 @@ fn parse_imeta_audio(entries: &[String]) -> (Option<String>, Option<String>, Opt
         }
     }
     (url, image, sha256)
+}
+
+fn is_preview_url(url: &str) -> bool {
+    url.split('#')
+        .next()
+        .and_then(|base| base.split_once('?').map(|(_, q)| q))
+        .is_some_and(|query| {
+            query.split('&').any(|pair| {
+                let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+                k.eq_ignore_ascii_case("preview")
+                    && matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "")
+            })
+        })
 }
 
 fn is_probably_audio_url(url: &str) -> bool {
@@ -332,8 +351,9 @@ pub fn parse_audio_event(event: &Event, blossom_servers: &[String]) -> Option<Au
     let format = first_tag_value(event, "format")
         .map(|f| f.strip_prefix("audio/").unwrap_or(&f).to_ascii_uppercase());
     let released = first_tag_value(event, "released");
-    let preview_only =
-        first_tag_value(event, "access_mode").is_some_and(|m| m.eq_ignore_ascii_case("paywall"));
+    let preview_only = first_tag_value(event, "access_mode")
+        .is_some_and(|m| m.eq_ignore_ascii_case("paywall") || m.eq_ignore_ascii_case("preview"))
+        || audio_urls.first().is_some_and(|u| is_preview_url(u));
     let description =
         first_tag_value(event, "summary").unwrap_or_else(|| event.content.trim().to_owned());
     let client = first_tag_value(event, "client");
@@ -524,7 +544,9 @@ pub async fn fetch_audio_bundle(
     for ev in events {
         match ev.kind.as_u16() {
             KIND_MUSIC_TRACK | KIND_AUDIO_TRACK => {
-                if let Some(track) = parse_audio_event(&ev, blossom_servers) {
+                if let Some(track) = parse_audio_event(&ev, blossom_servers)
+                    && !track.is_preview()
+                {
                     tracks.push(track);
                 }
             }

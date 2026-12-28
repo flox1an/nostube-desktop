@@ -261,7 +261,9 @@ impl NosTubeApp {
             for ev in &events {
                 match ev.kind.as_u16() {
                     crate::audio::KIND_MUSIC_TRACK | crate::audio::KIND_AUDIO_TRACK => {
-                        if let Some(track) = crate::audio::parse_audio_event(ev, &servers) {
+                        if let Some(track) = crate::audio::parse_audio_event(ev, &servers)
+                            && !track.is_preview()
+                        {
                             tracks.push(track);
                         }
                     }

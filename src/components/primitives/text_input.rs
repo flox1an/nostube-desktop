@@ -1,6 +1,6 @@
 //! The app's one text input: its box, text, selection and caret.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ops::Range;
 
 use crate::accent;
@@ -8,9 +8,61 @@ use crate::text_edit::{TextEditBuffer, TextInputOptions, TextKey, TextKeyOutcome
 use crate::ui_controls::{INPUT_BORDER_HOVER, TEXT_MUTED, TEXT_PRIMARY, TRANSPARENT};
 use gpui::{
     App, Bounds, ClipboardItem, Div, ElementId, HighlightStyle, KeyDownEvent, Pixels, Point,
-    SharedString, Size, Stateful, StyledText, UnderlineStyle, canvas, div, fill, point, prelude::*,
-    px, rgb, rgba, size,
+    SharedString, Size, Stateful, StyledText, TextLayout, UnderlineStyle, canvas, div, fill, point,
+    prelude::*, px, rgb, rgba, size,
 };
+
+/// One rendered text segment belonging to the focused text input.
+#[derive(Clone)]
+pub(super) struct TextHitPart {
+    offset: usize,
+    len: usize,
+    layout: TextLayout,
+}
+
+/// Geometry and layouts for the focused text input in the active window.
+#[derive(Clone)]
+pub(super) struct TextHitTarget {
+    pub content_bounds: Bounds<Pixels>,
+    pub multiline: bool,
+    pub text_len: usize,
+    parts: Vec<TextHitPart>,
+}
+
+impl TextHitTarget {
+    /// Maps a window point to the closest byte index in the focused input's text.
+    pub fn index_for_point(&self, pos: Point<Pixels>) -> usize {
+        if self.parts.is_empty() || self.text_len == 0 {
+            return 0;
+        }
+        if self.multiline || self.parts.len() == 1 {
+            let part = &self.parts[0];
+            let local = part.layout.index_for_position(pos).unwrap_or_else(|i| i);
+            return (part.offset + local).min(self.text_len);
+        }
+        let first = &self.parts[0];
+        if pos.x <= first.layout.bounds().left() {
+            return first.offset;
+        }
+        for window in self.parts.windows(2) {
+            let left = &window[0];
+            let right = &window[1];
+            if pos.x <= left.layout.bounds().right() {
+                let local = left.layout.index_for_position(pos).unwrap_or_else(|i| i);
+                return (left.offset + local).min(self.text_len);
+            }
+            if pos.x < right.layout.bounds().left() {
+                return (left.offset + left.len).min(self.text_len);
+            }
+        }
+        let last = &self.parts[self.parts.len() - 1];
+        if pos.x >= last.layout.bounds().right() {
+            return (last.offset + last.len).min(self.text_len);
+        }
+        let local = last.layout.index_for_position(pos).unwrap_or_else(|i| i);
+        (last.offset + local).min(self.text_len)
+    }
+}
 
 thread_local! {
     static LAST_CARET: Cell<Bounds<Pixels>> = const {
@@ -19,11 +71,46 @@ thread_local! {
             size: Size { width: px(0.0), height: px(0.0) },
         })
     };
+    static LAST_TEXT_HIT: RefCell<Option<TextHitTarget>> = const { RefCell::new(None) };
 }
 
 /// Where the active window painted its caret last.
 pub(super) fn last_caret() -> Bounds<Pixels> {
     LAST_CARET.get()
+}
+
+/// Clears the focused text input hit target before the frame's inputs paint.
+pub(super) fn clear_last_text_hit() {
+    LAST_TEXT_HIT.with(|cell| {
+        *cell.borrow_mut() = None;
+    });
+}
+
+/// Hit target painted by the focused text input in the active window.
+pub(super) fn last_text_hit() -> Option<TextHitTarget> {
+    LAST_TEXT_HIT.with(|cell| cell.borrow().clone())
+}
+
+fn record_hit_target(multiline: bool, text_len: usize, parts: Vec<TextHitPart>) -> Div {
+    div().absolute().inset_0().child(
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                if !window.is_window_active() {
+                    return;
+                }
+                LAST_TEXT_HIT.with(|cell| {
+                    *cell.borrow_mut() = Some(TextHitTarget {
+                        content_bounds: bounds,
+                        multiline,
+                        text_len,
+                        parts,
+                    });
+                });
+            },
+        )
+        .size_full(),
+    )
 }
 
 /// The highlight for text that the system is still composing.
@@ -41,15 +128,20 @@ fn composed(range: Range<usize>) -> (Range<usize>, HighlightStyle) {
 
 /// Text over several lines, with the caret painted where the text layout puts it: next to
 /// the text, an element would sit beside the whole wrapped block.
-fn multiline_content(buffer: &TextEditBuffer, placeholder: &str, focused: bool) -> Div {
+fn multiline_content(
+    buffer: &TextEditBuffer,
+    placeholder: &str,
+    focused: bool,
+    disabled: bool,
+) -> Div {
     let empty = buffer.text.is_empty();
-    let selection = buffer.selection_range().filter(|_| focused);
+    let selection = buffer.selection_range().filter(|_| focused && !disabled);
     let text = StyledText::new(if empty {
         SharedString::from(placeholder.to_owned())
     } else {
         SharedString::from(buffer.text.clone())
     })
-    .with_highlights(match buffer.marked.clone() {
+    .with_highlights(match buffer.marked.clone().filter(|_| !disabled) {
         Some(marked) => Some(composed(marked)),
         None => selection.map(|(start, end)| {
             let highlight = HighlightStyle {
@@ -60,6 +152,15 @@ fn multiline_content(buffer: &TextEditBuffer, placeholder: &str, focused: bool) 
         }),
     });
     let layout = text.layout().clone();
+    let hit_parts = if empty || disabled {
+        Vec::new()
+    } else {
+        vec![TextHitPart {
+            offset: 0,
+            len: buffer.text.len(),
+            layout: layout.clone(),
+        }]
+    };
     let index = buffer.render_parts().0.len();
     let caret = canvas(
         |_, _, _| {},
@@ -83,12 +184,22 @@ fn multiline_content(buffer: &TextEditBuffer, placeholder: &str, focused: bool) 
     .absolute()
     .size_0();
     div()
+        .relative()
         .flex_1()
         .min_w_0()
         .text_xs()
-        .text_color(rgb(if empty { TEXT_MUTED } else { TEXT_PRIMARY }))
+        .text_color(rgb(if empty || disabled {
+            TEXT_MUTED
+        } else {
+            TEXT_PRIMARY
+        }))
         .child(text)
-        .when(focused && selection.is_none(), |el| el.child(caret))
+        .when(focused && !disabled, |el| {
+            el.child(record_hit_target(true, buffer.text.len(), hit_parts))
+        })
+        .when(focused && !disabled && selection.is_none(), |el| {
+            el.child(caret)
+        })
 }
 
 pub const INPUT_BG: u32 = 0x0e0e15;
@@ -194,7 +305,30 @@ pub fn text_input(
     focused: bool,
     multiline: bool,
 ) -> Stateful<Div> {
+    text_input_inner(id, buffer, placeholder, focused, multiline, false)
+}
+
+/// Read-only, visually inactive text input (e.g. while a comment or chat message is sending).
+pub fn text_input_disabled(
+    id: impl Into<ElementId>,
+    buffer: &TextEditBuffer,
+    placeholder: &str,
+    multiline: bool,
+) -> Stateful<Div> {
+    text_input_inner(id, buffer, placeholder, false, multiline, true)
+}
+
+fn text_input_inner(
+    id: impl Into<ElementId>,
+    buffer: &TextEditBuffer,
+    placeholder: &str,
+    focused: bool,
+    multiline: bool,
+    disabled: bool,
+) -> Stateful<Div> {
+    let focused = focused && !disabled;
     let mut content = div()
+        .relative()
         .flex()
         .flex_row()
         .items_center()
@@ -203,17 +337,22 @@ pub fn text_input(
         .overflow_hidden()
         .whitespace_nowrap()
         .text_xs()
-        .text_color(rgb(TEXT_PRIMARY));
+        .text_color(rgb(if disabled { TEXT_MUTED } else { TEXT_PRIMARY }));
 
     if multiline {
-        content = multiline_content(buffer, placeholder, focused);
+        content = multiline_content(buffer, placeholder, focused, disabled);
     } else if buffer.text.is_empty() {
-        content = content.when(focused, |el| el.child(caret())).child(
-            div()
-                .text_color(rgb(TEXT_MUTED))
-                .truncate()
-                .child(SharedString::from(placeholder.to_owned())),
-        );
+        content = content
+            .when(focused, |el| el.child(caret()))
+            .when(focused, |el| {
+                el.child(record_hit_target(false, 0, Vec::new()))
+            })
+            .child(
+                div()
+                    .text_color(rgb(TEXT_MUTED))
+                    .truncate()
+                    .child(SharedString::from(placeholder.to_owned())),
+            );
     } else if focused {
         let (before, selected, after) = buffer.render_parts();
         let part = |offset: usize, text: &str| {
@@ -223,33 +362,59 @@ pub fn text_input(
             StyledText::new(text.to_owned())
                 .with_highlights(marked.filter(|marked| !marked.is_empty()).map(composed))
         };
+        let mut hit_parts = Vec::with_capacity(3);
+        let before_el = (!before.is_empty()).then(|| {
+            let styled = part(0, before);
+            hit_parts.push(TextHitPart {
+                offset: 0,
+                len: before.len(),
+                layout: styled.layout().clone(),
+            });
+            styled
+        });
+        let selected_el = (!selected.is_empty()).then(|| {
+            let offset = before.len();
+            let styled = part(offset, selected);
+            hit_parts.push(TextHitPart {
+                offset,
+                len: selected.len(),
+                layout: styled.layout().clone(),
+            });
+            styled
+        });
+        let after_el = (!after.is_empty()).then(|| {
+            let offset = buffer.text.len() - after.len();
+            let styled = part(offset, after);
+            hit_parts.push(TextHitPart {
+                offset,
+                len: after.len(),
+                layout: styled.layout().clone(),
+            });
+            styled
+        });
         // The end of the selection that moves.
         let caret_at_start = buffer
             .selection_range()
             .is_some_and(|(start, _)| start == buffer.cursor);
         content = content
-            .when(!before.is_empty(), |el| {
+            .child(record_hit_target(false, buffer.text.len(), hit_parts))
+            .when_some(before_el, |el, styled| {
                 // The text behind the caret gives way first.
                 el.child(stretch(
-                    part(0, before),
+                    styled,
                     true,
                     if caret_at_start { 1000.0 } else { 1.0 },
                 ))
             })
-            .child(if selected.is_empty() {
-                caret().into_any_element()
-            } else {
-                stretch(part(before.len(), selected), !caret_at_start, 1.0)
+            .child(match selected_el {
+                None => caret().into_any_element(),
+                Some(styled) => stretch(styled, !caret_at_start, 1.0)
                     .bg(rgba(accent::tint(0x55)))
                     .rounded_xs()
-                    .into_any_element()
+                    .into_any_element(),
             })
-            .when(!after.is_empty(), |el| {
-                el.child(stretch(
-                    part(buffer.text.len() - after.len(), after),
-                    false,
-                    1000.0,
-                ))
+            .when_some(after_el, |el, styled| {
+                el.child(stretch(styled, false, 1000.0))
             });
     } else {
         content = content.child(div().min_w_0().truncate().child(buffer.text.clone()));
@@ -273,9 +438,10 @@ pub fn text_input(
         } else {
             rgb(INPUT_BORDER)
         })
-        .when(!focused, |el| {
+        .when(!focused && !disabled, |el| {
             el.hover(|s| s.border_color(rgba(INPUT_BORDER_HOVER)))
         })
-        .cursor_text()
+        .when(disabled, |el| el.opacity(0.6).cursor_default())
+        .when(!disabled, |el| el.cursor_text())
         .child(content)
 }

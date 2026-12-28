@@ -573,7 +573,8 @@ impl AudioCatalogDb {
             AudioSourceFilter::All => {
                 "SELECT f.canonical_key
                  FROM audio_tracks_fts f
-                 WHERE audio_tracks_fts MATCH ?1
+                 JOIN audio_tracks t ON t.canonical_key = f.canonical_key
+                 WHERE audio_tracks_fts MATCH ?1 AND t.preview_only = 0
                  ORDER BY bm25(audio_tracks_fts, 10.0, 6.0, 5.0, 6.0, 2.0)
                  LIMIT ?2"
             }
@@ -581,7 +582,7 @@ impl AudioCatalogDb {
                 "SELECT f.canonical_key
                  FROM audio_tracks_fts f
                  JOIN audio_tracks t ON t.canonical_key = f.canonical_key
-                 WHERE audio_tracks_fts MATCH ?1 AND t.pubkey = 'local-file'
+                 WHERE audio_tracks_fts MATCH ?1 AND t.preview_only = 0 AND t.pubkey = 'local-file'
                  ORDER BY bm25(audio_tracks_fts, 10.0, 6.0, 5.0, 6.0, 2.0)
                  LIMIT ?2"
             }
@@ -589,7 +590,7 @@ impl AudioCatalogDb {
                 "SELECT f.canonical_key
                  FROM audio_tracks_fts f
                  JOIN audio_tracks t ON t.canonical_key = f.canonical_key
-                 WHERE audio_tracks_fts MATCH ?1 AND t.pubkey != 'local-file'
+                 WHERE audio_tracks_fts MATCH ?1 AND t.preview_only = 0 AND t.pubkey != 'local-file'
                  ORDER BY bm25(audio_tracks_fts, 10.0, 6.0, 5.0, 6.0, 2.0)
                  LIMIT ?2"
             }
@@ -750,8 +751,67 @@ pub struct AudioCatalogSnapshot {
     album_aliases: HashMap<String, String>,
 }
 
+/// Extracts an ascending-sortable `(year, month, day)` key from release date strings such as
+/// `"2026-04-03"`, `"2026-04"`, `"2026"`, or `"03.04.2026"`.
+pub fn release_sort_key(released: Option<&str>) -> Option<(u32, u32, u32)> {
+    let raw = released?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let date_part = raw.split(['T', ' ']).next().unwrap_or(raw);
+    let parts: Vec<&str> = date_part
+        .split(['-', '/', '.'])
+        .filter(|p| !p.is_empty())
+        .collect();
+    if let Some(&first) = parts.first()
+        && first.len() == 4
+        && let Ok(year) = first.parse::<u32>()
+        && (1000..=2999).contains(&year)
+    {
+        let month = parts
+            .get(1)
+            .and_then(|p| p.parse::<u32>().ok())
+            .filter(|&m| (1..=12).contains(&m))
+            .unwrap_or(0);
+        let day = parts
+            .get(2)
+            .and_then(|p| p.parse::<u32>().ok())
+            .filter(|&d| (1..=31).contains(&d))
+            .unwrap_or(0);
+        return Some((year, month, day));
+    }
+    if parts.len() == 3
+        && parts[2].len() == 4
+        && let Ok(year) = parts[2].parse::<u32>()
+        && (1000..=2999).contains(&year)
+    {
+        let day = parts[0]
+            .parse::<u32>()
+            .ok()
+            .filter(|&d| (1..=31).contains(&d))
+            .unwrap_or(0);
+        let month = parts[1]
+            .parse::<u32>()
+            .ok()
+            .filter(|&m| (1..=12).contains(&m))
+            .unwrap_or(0);
+        return Some((year, month, day));
+    }
+    for win in raw.as_bytes().windows(4) {
+        if win.iter().all(u8::is_ascii_digit)
+            && let Ok(s) = std::str::from_utf8(win)
+            && let Ok(year) = s.parse::<u32>()
+            && (1000..=2999).contains(&year)
+        {
+            return Some((year, 0, 0));
+        }
+    }
+    None
+}
+
 impl AudioCatalogSnapshot {
-    pub fn build(tracks: Vec<AudioTrack>, album_events: Vec<AudioAlbumEvent>) -> Self {
+    pub fn build(mut tracks: Vec<AudioTrack>, album_events: Vec<AudioAlbumEvent>) -> Self {
+        tracks.retain(|t| !t.is_preview());
         let (tracks, aliases) = merge_duplicates(tracks);
 
         let mut album_tracks: HashMap<String, Vec<AudioTrack>> = HashMap::new();
@@ -829,6 +889,9 @@ impl AudioCatalogSnapshot {
                 }
                 if summary.cover_url.is_none() {
                     summary.cover_url = track.cover_url.clone();
+                }
+                if summary.released.is_none() {
+                    summary.released = track.released.clone();
                 }
             }
         }
@@ -933,6 +996,9 @@ impl AudioCatalogSnapshot {
                 if let Some(summary) = albums_by_key.get_mut(&key) {
                     if summary.cover_url.is_none() {
                         summary.cover_url = track.cover_url.clone();
+                    }
+                    if summary.released.is_none() {
+                        summary.released = track.released.clone();
                     }
                     summary.published_at = summary.published_at.max(track.published_at);
                     if track.is_local() {
@@ -1184,12 +1250,21 @@ impl AudioCatalogSnapshot {
     pub fn artist_detail(&self, artist: &str) -> Option<ArtistDetail> {
         let key = artist_key(artist);
         let artist = self.artists.iter().find(|a| a.key == key)?.clone();
-        let albums = self
+        let mut albums: Vec<AlbumSummary> = self
             .albums
             .iter()
             .filter(|a| a.artist_key == key)
             .cloned()
             .collect();
+        albums.sort_by(|a, b| {
+            let ka = release_sort_key(a.released.as_deref());
+            let kb = release_sort_key(b.released.as_deref());
+            ka.is_none()
+                .cmp(&kb.is_none())
+                .then_with(|| ka.cmp(&kb))
+                .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+                .then_with(|| a.published_at.cmp(&b.published_at))
+        });
         let tracks = self
             .tracks
             .iter()
@@ -1450,5 +1525,91 @@ mod tests {
         // A virtual key from before still opens the album that took its place.
         let old = virtual_album_key("A", "Greatest Hits");
         assert!(snap.album_detail(&old).is_some());
+    }
+
+    #[test]
+    fn preview_tracks_and_preview_only_albums_and_artists_are_hidden() {
+        let pk = "cc".repeat(32);
+        let full = sample_track(
+            "full-1",
+            "full-1",
+            &pk,
+            "Full Track",
+            "Full Artist",
+            Some("Full LP"),
+            None,
+            Some(1),
+            100,
+        );
+        let mut paywall = sample_track(
+            "prev-1",
+            "prev-1",
+            &pk,
+            "Preview Track",
+            "Preview Only Artist",
+            Some("Preview LP"),
+            None,
+            Some(1),
+            200,
+        );
+        paywall.preview_only = true;
+        let mut preview_url_only = sample_track(
+            "prev-2",
+            "prev-2",
+            &pk,
+            "Snippet",
+            "Full Artist",
+            Some("Paywall EP"),
+            None,
+            Some(1),
+            300,
+        );
+        preview_url_only.audio_urls =
+            vec!["https://stream.wavlake.com/v1/audio/99?preview=true".to_owned()];
+
+        let mut db = AudioCatalogDb::open_in_memory().unwrap();
+        db.upsert_tracks(&[full, paywall, preview_url_only])
+            .unwrap();
+        let snap = db.snapshot().unwrap();
+        assert_eq!(
+            snap.counts(),
+            CatalogCounts {
+                tracks: 1,
+                albums: 1,
+                artists: 1
+            }
+        );
+        assert_eq!(snap.tracks[0].title, "Full Track");
+        assert!(snap.artist_detail("Preview Only Artist").is_none());
+        assert_eq!(
+            db.search_fts("Preview", AudioSourceFilter::All, 20)
+                .unwrap(),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn artist_albums_sort_by_release_year_and_date_ascending() {
+        let pk = "dd".repeat(32);
+        let make = |id: &str, album: &str, released: Option<&str>, ts: u64| AudioTrack {
+            released: released.map(str::to_owned),
+            ..sample_track(id, id, &pk, id, "Chrono", Some(album), None, Some(1), ts)
+        };
+        let snap = AudioCatalogSnapshot::build(
+            vec![
+                make("1", "Undated", None, 900),
+                make("2", "Late 2024", Some("2024-11-01"), 100),
+                make("3", "Early 2024", Some("2024-02-15"), 800),
+                make("4", "Debut", Some("2018"), 500),
+                make("5", "Mid", Some("2021-06"), 300),
+            ],
+            Vec::new(),
+        );
+        let detail = snap.artist_detail("Chrono").unwrap();
+        let titles: Vec<&str> = detail.albums.iter().map(|a| a.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            vec!["Debut", "Mid", "Early 2024", "Late 2024", "Undated"]
+        );
     }
 }

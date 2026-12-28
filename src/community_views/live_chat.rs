@@ -626,13 +626,7 @@ impl NosTubeApp {
                     .into_any_element()
             } else {
                 let focused = matches!(self.community.active_input, ActiveCommunityInput::LiveChat);
-                let chat_in_flight = self
-                    .community
-                    .delivery
-                    .get(&format!("chat:{}", self.community.live_chat.stream_address))
-                    .is_some_and(|op| {
-                        matches!(op.phase, OperationPhase::Signing | OperationPhase::Sending)
-                    });
+                let chat_in_flight = self.chat_in_flight();
                 let can_send = !chat_in_flight && !chat_draft.trim().is_empty();
                 div()
                     .flex()
@@ -641,29 +635,40 @@ impl NosTubeApp {
                     .child({
                         let mut buf = self.community.live_chat_editor.clone();
                         buf.sync_text(&chat_draft);
-                        crate::ui_controls::text_input(
-                            "live-chat-input",
-                            &buf,
-                            tr(lang, "live.chat_placeholder"),
-                            focused,
-                            true,
-                        )
-                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                            this.blur_community_input(ActiveCommunityInput::LiveChat, cx);
-                        }))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.search_focused = false;
-                            this.community.active_input = ActiveCommunityInput::LiveChat;
-                            this.focus_handle.focus(window, cx);
-                            cx.notify();
-                        }))
+                        if chat_in_flight {
+                            crate::ui_controls::text_input_disabled(
+                                "live-chat-input",
+                                &buf,
+                                tr(lang, "live.chat_placeholder"),
+                                true,
+                            )
+                        } else {
+                            crate::ui_controls::text_input(
+                                "live-chat-input",
+                                &buf,
+                                tr(lang, "live.chat_placeholder"),
+                                focused,
+                                true,
+                            )
+                            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                                this.blur_community_input(ActiveCommunityInput::LiveChat, cx);
+                            }))
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    this.search_focused = false;
+                                    this.community.active_input = ActiveCommunityInput::LiveChat;
+                                    this.focus_handle.focus(window, cx);
+                                    cx.notify();
+                                },
+                            ))
+                        }
                     })
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(self.render_chat_emoji_button(cx))
+                            .child(self.render_chat_emoji_button(chat_in_flight, cx))
                             .child(div().flex_1())
                             .children(zap_button)
                             .child(
@@ -685,7 +690,10 @@ impl NosTubeApp {
                                                     this.submit_live_chat(cx);
                                                 }))
                                         } else {
-                                            el.bg(rgb(BG_BUTTON)).text_color(rgb(TEXT_MUTED))
+                                            el.bg(rgb(BG_BUTTON))
+                                                .opacity(0.6)
+                                                .cursor_default()
+                                                .text_color(rgb(TEXT_MUTED))
                                         }
                                     })
                                     .child(if chat_in_flight {
@@ -695,36 +703,55 @@ impl NosTubeApp {
                                     }),
                             ),
                     )
-                    .children(self.chat_emoji_category.map(|category| {
-                        let app = cx.entity();
-                        emoji_panel(category, move |pick, window, cx| {
-                            app.update(cx, |this, cx| this.pick_chat_emoji(pick, window, cx));
-                        })
-                    }))
+                    .children(
+                        (!chat_in_flight)
+                            .then_some(self.chat_emoji_category)
+                            .flatten()
+                            .map(|category| {
+                                let app = cx.entity();
+                                emoji_panel(category, move |pick, window, cx| {
+                                    app.update(cx, |this, cx| {
+                                        this.pick_chat_emoji(pick, window, cx)
+                                    });
+                                })
+                            }),
+                    )
                     .into_any_element()
             })
             .into_any_element()
     }
 
-    fn render_chat_emoji_button(&self, cx: &Context<Self>) -> AnyElement {
-        let open = self.chat_emoji_category.is_some();
+    /// Whether a message for the current live chat is being signed or sent.
+    pub(crate) fn chat_in_flight(&self) -> bool {
+        let key = format!("chat:{}", self.community.live_chat.stream_address);
+        self.community
+            .delivery
+            .get(&key)
+            .is_some_and(|op| matches!(op.phase, OperationPhase::Signing | OperationPhase::Sending))
+    }
+
+    fn render_chat_emoji_button(&self, disabled: bool, cx: &Context<Self>) -> AnyElement {
+        let open = !disabled && self.chat_emoji_category.is_some();
         let tip: SharedString = tr(self.settings.language, "live.chat_emoji").into();
         div()
             .id("live-chat-emoji")
             .p_1()
             .rounded_md()
-            .cursor_pointer()
             .text_color(rgb(if open { accent::text() } else { TEXT_MUTED }))
-            .when(open, |el| el.bg(rgba(accent::tint(0x33))))
-            .hover(|s| s.bg(rgb(BG_BUTTON_HOVER)))
-            .tooltip(move |_, cx| Self::tooltip_view(tip.clone(), cx))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.chat_emoji_category = match this.chat_emoji_category {
-                    Some(_) => None,
-                    None => Some(0),
-                };
-                cx.notify();
-            }))
+            .when(disabled, |el| el.opacity(0.5).cursor_default())
+            .when(!disabled, |el| {
+                el.cursor_pointer()
+                    .when(open, |el| el.bg(rgba(accent::tint(0x33))))
+                    .hover(|s| s.bg(rgb(BG_BUTTON_HOVER)))
+                    .tooltip(move |_, cx| Self::tooltip_view(tip.clone(), cx))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.chat_emoji_category = match this.chat_emoji_category {
+                            Some(_) => None,
+                            None => Some(0),
+                        };
+                        cx.notify();
+                    }))
+            })
             .child(crate::icons::icon(Icon::Smile, 16.0))
             .into_any_element()
     }
@@ -736,6 +763,9 @@ impl NosTubeApp {
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
+        if self.chat_in_flight() {
+            return;
+        }
         match pick {
             EmojiPick::Category(category) => self.chat_emoji_category = Some(category),
             EmojiPick::Emoji(emoji) => {

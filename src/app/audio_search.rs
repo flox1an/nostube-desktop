@@ -257,7 +257,7 @@ impl NosTubeApp {
         let cols = cols.max(1);
         let content: AnyElement = match scope {
             AudioSearchScope::All => {
-                let preview_cards = cols.clamp(3, 6);
+                let preview_cards = cols;
                 let mut sections = div().flex().flex_col().gap_6().px_5().pb_6();
 
                 if !results.artists.is_empty() {

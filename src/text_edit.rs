@@ -1,4 +1,7 @@
+mod pointer;
 mod system_input;
+
+pub use pointer::PointerSelection;
 
 const MAX_UNDO_ENTRIES: usize = 64;
 
@@ -379,7 +382,7 @@ impl TextEditBuffer {
             .push((self.text.clone(), self.cursor, self.anchor));
     }
 
-    fn clamp_boundary(&self, idx: usize) -> usize {
+    pub(super) fn clamp_boundary(&self, idx: usize) -> usize {
         let mut i = idx.min(self.text.len());
         while i > 0 && !self.text.is_char_boundary(i) {
             i -= 1;
@@ -387,7 +390,7 @@ impl TextEditBuffer {
         i
     }
 
-    fn prev_char_boundary(&self, idx: usize) -> usize {
+    pub(super) fn prev_char_boundary(&self, idx: usize) -> usize {
         let mut i = self.clamp_boundary(idx);
         if i == 0 {
             return 0;
@@ -399,7 +402,7 @@ impl TextEditBuffer {
         i
     }
 
-    fn next_char_boundary(&self, idx: usize) -> usize {
+    pub(super) fn next_char_boundary(&self, idx: usize) -> usize {
         let mut i = self.clamp_boundary(idx);
         if i >= self.text.len() {
             return self.text.len();
